@@ -221,7 +221,7 @@ impl Store {
                 failed(e);
                 "could not create or update the database tables"
             }
-            _ => "the database was updated by another version of Mira. Use the newest one",
+            _ => "the database was updated by another version of Mithrandiff. Use the newest one",
         })
     }
 

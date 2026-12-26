@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -10,6 +11,17 @@ from pathlib import Path
 import pytest
 
 HERE = Path(__file__).parent
+
+
+def renamed(answer):
+    """What Python says, with our name in it."""
+    if isinstance(answer, str):
+        return re.sub(r"\bMira\b", "Mithrandiff", answer)
+    if isinstance(answer, dict):
+        return {key: renamed(value) for key, value in answer.items()}
+    if isinstance(answer, (list, tuple)):
+        return type(answer)(map(renamed, answer))
+    return answer
 
 
 @pytest.fixture(scope="session")

@@ -33,7 +33,7 @@ const EVENTS: [[&str; 3]; 4] = [
     [
         COMPLETED,
         "Review completed",
-        "After Mira finishes reviewing a pull request.",
+        "After Mithrandiff finishes reviewing a pull request.",
     ],
     [
         SEVERE,
@@ -114,7 +114,7 @@ fn message(event: &str, data: &Value) -> (String, String, &'static str) {
             if outcome.is_null() {
                 let (comments, issues) = (count(&data["comments"]), count(&data["key_issues"]));
                 let text = format!("{link}{comments} comment(s), {issues} key issue(s)");
-                return (format!("✅ Mira reviewed {pr}"), text, "2EB67D");
+                return (format!("✅ Mithrandiff reviewed {pr}"), text, "2EB67D");
             }
             let word = |key: &str| outcome[key].as_str().unwrap_or("unknown");
             let (status, coverage) = (word("status"), word("coverage"));
@@ -130,7 +130,7 @@ fn message(event: &str, data: &Value) -> (String, String, &'static str) {
                  {failed} not delivered, {unknown} unconfirmed. \
                  Review {coverage}; finding delivery {status}."
             );
-            (format!("{sign} Mira reviewed {pr}"), text, color)
+            (format!("{sign} Mithrandiff reviewed {pr}"), text, color)
         }
         SEVERE => {
             let found = SEVERITIES.iter().filter_map(|(_, name)| {
@@ -138,18 +138,22 @@ fn message(event: &str, data: &Value) -> (String, String, &'static str) {
                 Some(format!("{count} {name}"))
             });
             let found = found.collect::<Vec<_>>().join(", ");
-            let title = format!("🛑 Mira found high-severity issues in {pr}");
+            let title = format!("🛑 Mithrandiff found high-severity issues in {pr}");
             (title, format!("{link}{found}"), "E01E5A")
         }
         FAILED => {
             let text = format!("{link}review failed: {}", text("error"));
-            (format!("❌ Mira review failed for {pr}"), text, "E01E5A")
+            (
+                format!("❌ Mithrandiff review failed for {pr}"),
+                text,
+                "E01E5A",
+            )
         }
         _ => {
             let files = count(&data["files_indexed"]);
             let text =
                 format!("*{repo}* is indexed — {files} file(s) ready for cross-repo context.");
-            let title = format!("📚 Mira finished indexing {repo}");
+            let title = format!("📚 Mithrandiff finished indexing {repo}");
             (title, text, "2EB67D")
         }
     }

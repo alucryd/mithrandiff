@@ -226,7 +226,7 @@ fn help(bot: &str, history: bool) -> String {
         String::new()
     };
     format!(
-        "### Mira commands\n\n\
+        "### Mithrandiff commands\n\n\
         Mention `@{bot}` in a PR comment followed by one of these verbs:\n\n\
         | Command | What it does |\n\
         |---|---|\n\
@@ -437,7 +437,7 @@ async fn dismiss(target: &Target<'_>, inline: &Inline) -> Result<Thread> {
         .await?;
     let thread = find(target, &root)
         .await?
-        .ok_or("thread is resolved or not Mira's")?;
+        .ok_or("thread is resolved or not Mithrandiff's")?;
     target.resolve(&thread.id).await?;
     Ok(thread)
 }

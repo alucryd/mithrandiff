@@ -10,7 +10,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "mira", about = "Mira Rust preview")]
+#[command(
+    name = "mira",
+    about = "Mithrandiff, a pull request reviewer. Bugs shall not pass."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

@@ -1,6 +1,6 @@
 # Guide
 
-Mira reviews GitHub pull requests with an OpenAI-compatible model. It only reports its
+Mithrandiff reviews GitHub pull requests with an OpenAI-compatible model. It only reports its
 results locally until you add [`--publish`](#publish-github-reviews-and-checks). It also
 serves the [dashboard](#try-the-dashboard) and
 [tools for coding agents](#connect-coding-agents-over-mcp). GitHub is the only platform so
@@ -12,7 +12,7 @@ covers the switch. "As in Python" in this guide refers to that version.
 
 ## Run a read-only server
 
-Start with a test repository and its own webhook. Mira sends the title, description and
+Start with a test repository and its own webhook. Mithrandiff sends the title, description and
 selected diffs of pull requests to your configured model. Treat the endpoint and deployment
 file as trusted.
 
@@ -76,7 +76,7 @@ out by `filter.exclude_patterns` or because they are generated do not count.
 Publishing or setting a positive minimum turns on the walkthrough unless
 explicitly disabled. It adds a sequential model call after chunk reviews.
 The model returns a PR summary and an integer `confidence_score.score`.
-Mira adjusts this score using retained findings, coverage and unresolved
+Mithrandiff adjusts this score using retained findings, coverage and unresolved
 bot threads. A blocker caps an optimistic score at 2. A missing score,
 disabled walkthrough or unavailable thread history fails an enabled gate.
 
@@ -90,23 +90,23 @@ before, adding `--publish` only when you want writes.
 target/release/mira serve --config /path/to/mira.yaml --port 8800 --publish
 ```
 
-Mira starts a check named `Mira` on the fetched head SHA. It rechecks the head
+Mithrandiff starts a check named `Mithrandiff` on the fetched head SHA. It rechecks the head
 before posting a comment-only review with inline findings and suggestions.
 Low confidence fails the check without casting a changes-requested vote.
 A separate walkthrough comment describes the whole pull request.
 A review waiting for [others to finish](#controlling-load) shows the same check as
 queued, on the latest commit. `review-rest` does not.
-To enforce the result, require the `Mira` check in the target branch's rules.
+To enforce the result, require the `Mithrandiff` check in the target branch's rules.
 Verify `check_published` first. A missing permission can leave a review visible
 without a check. The local `conclusion` describes the intended result.
 
 - `delivery` distinguishes delivered, partial, failed, unknown and skipped
-  writes. On a batch validation rejection (422), Mira tries individual
+  writes. On a batch validation rejection (422), Mithrandiff tries individual
   comments. It avoids resending a write whose result is unknown.
 - A new push or shutdown cancels outstanding review work and attempts to
   close the check. GitHub may have accepted a write before cancellation.
   Inspect `check_error` and stderr if GitHub did not confirm a check update.
-- Mira suppresses a finding matching an open bot thread by path,
+- Mithrandiff suppresses a finding matching an open bot thread by path,
   anchor, severity and title.
 
 ### Summary and walkthrough
@@ -116,40 +116,40 @@ the pull request holds the walkthrough. That has the model's description, the
 merge score with its reason, and any files that failed or were skipped.
 
 - Each review updates the same comment, including one Python posted with the same
-  account. Mira never edits a comment by someone else.
+  account. Mithrandiff never edits a comment by someone else.
 - The summary takes one more model request and only covers findings that are about
   to be posted. A review without new findings posts no summary, only the
-  walkthrough. If the request fails, Mira keeps the review's first summary.
+  walkthrough. If the request fails, Mithrandiff keeps the review's first summary.
 - Set `review.include_summary: false` or `review.walkthrough: false` in the YAML
   to skip either.
 - Set `review.show_unverified_findings: true` to also list findings the self-check
   could not confirm. They keep the score below 5 if nothing else is found.
-- If the reply has no description, Mira asks up to twice more. With a minimum
+- If the reply has no description, Mithrandiff asks up to twice more. With a minimum
   score, it does the same for a missing score.
 - A small diagram shows how the changed files relate, unless
-  `review.walkthrough_sequence_diagram` is `false`. Mira only posts flowcharts it
+  `review.walkthrough_sequence_diagram` is `false`. Mithrandiff only posts flowcharts it
   can rewrite in a form GitHub displays, and drops anything else.
 - **Key files to review** lists the model's most critical findings, if they were
   kept, and threads still open from earlier reviews. Unlike Python, Rust does not
   repeat them in the review's own summary.
 - **Blast Radius** lists indexed repositories that depend on this one, unless
   `review.blast_radius` is `false`. A review only names private repositories if its own
-  repository is private. Mira learns that a repository became private from its next
+  repository is private. Mithrandiff learns that a repository became private from its next
   review or when the App is installed on it. **Until then, reviews of public repositories
   can still name it.**
 - `review.pr_summary` adds release notes to the pull request's description, with
   one more model request. It is `disable` by default. `append` keeps the author's
-  text and updates Mira's own block. `replace` **overwrites the whole description**.
+  text and updates Mithrandiff's own block. `replace` **overwrites the whole description**.
   `review-rest` leaves the description alone.
 - `walkthrough_published` is `false` if GitHub did not accept the comment. The
   reason is on stderr and the check is unaffected.
 - Unlike Python, the comment only appears once the review is done. Until then the
-  `Mira` check shows progress. If every chunk fails, the comment is not updated.
+  `Mithrandiff` check shows progress. If every chunk fails, the comment is not updated.
 
 ## Guide reviews
 
 Set `review.custom_instructions` in the deployment YAML to control the language,
-tone and style of everything Mira writes, for example `Write in French.` The
+tone and style of everything Mithrandiff writes, for example `Write in French.` The
 limit is 4,000 characters. As in Python, the prompt tells the model that these
 instructions never change which findings it reports.
 
@@ -184,7 +184,7 @@ dashboard replace those in the deployment YAML. Either server can save them.
 
 Changes apply to the next webhook or review. A new `max_concurrent_reviews`
 applies to reviews already waiting once the next webhook arrives. If the database
-is unavailable or a stored value is invalid, Mira logs it and keeps the last
+is unavailable or a stored value is invalid, Mithrandiff logs it and keeps the last
 usable settings, so an outage does not lift the merge gate or the review limit.
 
 Like the Python server, Rust does not read `.mira.yaml` from the repositories it
@@ -192,7 +192,7 @@ reviews.
 
 ## Resolve fixed threads
 
-Before each review, Mira asks the model whether its own unresolved findings are
+Before each review, Mithrandiff asks the model whether its own unresolved findings are
 fixed in the current files, then resolves the confirmed ones. Resolved blockers no
 longer lower the merge confidence. Set `review.auto_resolve_conversations: false`
 to disable it.
@@ -205,7 +205,7 @@ to disable it.
   `fixed` to judge the model first.
 - Threads stay open if the file is deleted, renamed, unreadable or too large, if
   the model's answer is unusable, or if the head commit changed meanwhile.
-- Only comments by the bot account with Mira's severity badge are considered.
+- Only comments by the bot account with Mithrandiff's severity badge are considered.
 
 The verdict comes from a model reading untrusted code. Require human review for
 changes where a wrongly resolved finding would matter.
@@ -238,26 +238,26 @@ denies the command. Denials and failures are logged to stderr, not posted.
 ### Reply to findings
 
 Reply to a finding with `@mira reject` to resolve its thread. `dismiss`,
-`resolve` and `ignore` do the same. With any other text Mira answers in the
+`resolve` and `ignore` do the same. With any other text Mithrandiff answers in the
 thread. If it reads the reply as a disagreement, it also resolves the finding,
 provided the author may use `reject`. Threads started by people are never
 resolved.
 
 With the [shared database](#set-up-the-database), replies appear in
 the Python dashboard and each rejection is stored with the finding's category,
-severity and title, so that Mira can [learn from it](#learn-from-feedback).
+severity and title, so that Mithrandiff can [learn from it](#learn-from-feedback).
 
 Questions and replies need `--publish` and the `ask` permission. They use the
 review model one at a time, so allow for one request on top of the
 [review limits](#controlling-load). A diff that exceeds `max_context_tokens` is
-cut at the end. Everything Mira posts in answer to a comment carries a hidden
+cut at the end. Everything Mithrandiff posts in answer to a comment carries a hidden
 `<!-- mira:reply -->` marker, which keeps it from answering itself when it runs
 with a personal token.
 
 ## Learn from feedback
 
 With `--publish` and the [shared database](#set-up-the-database),
-Mira suggests rules in the same way as Python. Each waits in the dashboard until
+Mithrandiff suggests rules in the same way as Python. Each waits in the dashboard until
 an admin approves it. Subscribe to **Pull requests** so merges reach the server.
 
 - When a pull request is merged, findings nobody rejected count as accepted.
@@ -276,11 +276,11 @@ stderr says so. Author and branch filters do not apply to learning.
 
 ## Record statistics
 
-With `--publish` and the shared database, Mira records what the dashboard's
+With `--publish` and the shared database, Mithrandiff records what the dashboard's
 contributor and review pages show, in the same rows as Python. Subscribe to **Pull
 requests**, **Pull request reviews** and **Pushes**.
 
-- Pull requests count when Mira reviews them automatically, and again when merged.
+- Pull requests count when Mithrandiff reviews them automatically, and again when merged.
   Their state and requested reviewers follow every event, whatever the filters.
 - Reviews by people count, except on their own pull requests. An approval without
   a real comment is marked as such. Unlike Python, it is not if GitHub fails to
@@ -289,13 +289,13 @@ requests**, **Pull request reviews** and **Pushes**.
   `filter.allowed_authors` or `filter.blocked_authors` excludes who pushed them.
 - A repeated delivery is counted once. A failed write is logged on stderr.
 
-Activity from before Mira was installed is read from GitHub when a repository is added,
+Activity from before Mithrandiff was installed is read from GitHub when a repository is added,
 and for every repository when an admin presses **Refresh from GitHub** on the reviewers
 page. The App needs read access to **Contents** and **Pull requests**.
 
 - Repositories take turns in the background. Nothing shows the progress. If something could
   not be read, stderr says that the history is incomplete.
-- Each pull request takes two or three requests to GitHub. Mira pauses when fewer than 200
+- Each pull request takes two or three requests to GitHub. Mithrandiff pauses when fewer than 200
   are left in the hour, so large repositories can take hours.
 - A restart stops it. Refresh again to finish. Nothing is counted twice.
 - GitHub does not say when a pending review was requested, so the pull request's creation
@@ -308,7 +308,7 @@ code index of a repository that was indexed before. Subscribe to **Pushes**. The
 needs read access to **Contents**. Admins start the first index
 [in the dashboard](#index-repositories-from-the-dashboard).
 
-- Mira reads the changed files at the branch's latest commit, asks the model for
+- Mithrandiff reads the changed files at the branch's latest commit, asks the model for
   summaries and describes their folders again. Files without changes, or with less
   than 600 characters, need no model request.
 - More than 50 changed files, or a forced push, compare the whole repository, from
@@ -323,7 +323,7 @@ needs read access to **Contents**. Admins start the first index
   `filter.exclude_patterns` apply too.
 - Each run prints one JSON line with the numbers of updated, removed and missing files.
   `missing_files` gives the reason for each.
-- Mira lists the packages in manifests and lockfiles of up to 16 MiB, whatever
+- Mithrandiff lists the packages in manifests and lockfiles of up to 16 MiB, whatever
   `filter.exclude_patterns` says. This needs no model request.
 - Team conventions come from `AGENTS.md`, `CONTRIBUTING.md`, `CONVENTIONS.md`,
   `STYLE.md`, `STYLEGUIDE.md`, `.github/copilot-instructions.md` and `.cursorrules`.
@@ -336,7 +336,7 @@ request also has:
 
 - Summaries of these folders, of the changed files and of files they import.
 - Functions and types from the changed files, and the functions that use them,
-  directly or through one other file. Mira reads up to 20 files at the reviewed
+  directly or through one other file. Mithrandiff reads up to 20 files at the reviewed
   commit for this.
 - Other repositories that depend on this one, under the same privacy rule as the
   walkthrough.
@@ -367,13 +367,13 @@ default and takes several model requests** for each part of a diff, one after th
   `llm.max_context_tokens`. Set that to what your model can take. If nothing is left, the
   review is a single request.
 - The endpoint must support tool calls. With vLLM, that takes
-  `--enable-auto-tool-choice` and a `--tool-call-parser`. If it refuses tools, Mira says
+  `--enable-auto-tool-choice` and a `--tool-call-parser`. If it refuses tools, Mithrandiff says
   so on stderr, reviews in a single request and does not try them again until it restarts.
 - Common credential patterns in the files are masked, as in the diff.
 
 ### Scan indexed packages for vulnerabilities
 
-With `--publish` and `DATABASE_URL`, Mira looks up the packages of every indexed
+With `--publish` and `DATABASE_URL`, Mithrandiff looks up the packages of every indexed
 repository on [OSV.dev](https://osv.dev) at startup, every hour, and for one repository
 after its manifests changed. The dashboard's vulnerability pages show the result.
 
@@ -381,7 +381,7 @@ after its manifests changed. The dashboard's vulnerability pages show the result
   those an npm or Cargo file marks as coming from elsewhere. Set
   `MIRA_VULN_POLL_INTERVAL=0` to turn scans off, or to another number of seconds.
   `review.osv_scan` only controls [the lookup in reviews](#vulnerability-lookup).
-- The version in a lockfile counts, not the range in the manifest. Without a lockfile, Mira
+- The version in a lockfile counts, not the range in the manifest. Without a lockfile, Mithrandiff
   looks up the version in the range, which can report a vulnerability you do not have.
 - Alerts disappear when the version is no longer used or OSV.dev no longer lists it. If a
   lookup fails, they stay and stderr says that the scan is incomplete.
@@ -396,14 +396,14 @@ does not offer it.
 - When the App is installed or gets more repositories, open dashboards ask admins
   whether to index them and show an estimated cost. GitHub sends these events to
   every App.
-- Mira also compares its list with GitHub at the start, and when an admin opens the
+- Mithrandiff also compares its list with GitHub at the start, and when an admin opens the
   dashboard. This adds repositories it missed while it was stopped. Only the dashboard's
   comparison takes repositories off the list, and only if GitHub's list could be read
   completely. **Their reviews and index stay in the database.** Older activity of
   repositories added this way needs a refresh on the reviewers page.
 - When a repository is renamed, its settings, rules, reviews and index move to the new
   name, once a running index has finished. This needs the App's **Repository** event. If
-  Mira was stopped at that moment, redeliver the event from the App's settings on GitHub.
+  Mithrandiff was stopped at that moment, redeliver the event from the App's settings on GitHub.
   Nothing moves if both names already have data for the same pull request or file.
 - A repository's page can update its index, or summarize every file again. Until a new
   summary is stored, the old one stays.
@@ -419,19 +419,19 @@ does not offer it.
 
 ## Send webhooks
 
-With `--publish` and the shared database, Mira tells other services when a review
+With `--publish` and the shared database, Mithrandiff tells other services when a review
 completes, fails or finds a blocker or warning, and when an admin's index finishes. Add the
 addresses under **Settings › Webhooks**. Slack, Discord's `/slack` addresses and Microsoft
 Teams get a message, and others get JSON. Python's webhooks keep working.
 
-- Mira only connects to public addresses. List internal hosts, such as a chat server, in
+- Mithrandiff only connects to public addresses. List internal hosts, such as a chat server, in
   `MIRA_WEBHOOK_ALLOWED_HOSTS`, separated by commas. IP addresses and `localhost` cannot be
   listed. Unlike Python, this also applies to `100.64.0.0/10`, which some VPNs use.
 - Proxy settings are ignored, because a proxy would look the host up again.
 - Reviews started with a comment count too, which they do not in Python.
 - The JSON is the same as in Python without `outcome.diagnostics`, which holds model names,
   file paths and errors.
-- If the connection fails or the server answers with a 5xx error, Mira tries once more. If
+- If the connection fails or the server answers with a 5xx error, Mithrandiff tries once more. If
   there is no answer within 10 seconds, it does not, as the message may have arrived.
 - A failure is logged on stderr. A restart loses messages that are under way.
 - **Send test** also works without `--publish`.
@@ -466,7 +466,7 @@ DATABASE_URL=... target/release/mira serve --config /path/to/mira.yaml
 - Saving settings or a branch policy fails if Rust could not use the value in a
   review, for example an invalid branch pattern. Python accepts some of these.
 - The API style can be saved for Python, but Rust always uses Chat Completions.
-- The list of models comes from `{llm.base_url}/models`. If that fails, Mira offers
+- The list of models comes from `{llm.base_url}/models`. If that fails, Mithrandiff offers
   the models it knows.
 - The packages page finds repositories by package and version. Unlike in Python, `_`
   and `%` stand for themselves.
@@ -527,7 +527,7 @@ env_vars = ["MIRA_SESSION"]
 ## Set up the database
 
 Set `DATABASE_URL` to a PostgreSQL database, either an empty one or the one your Python
-server used. Mira creates or updates its tables when the server starts. Back up an
+server used. Mithrandiff creates or updates its tables when the server starts. Back up an
 existing database first.
 
 - For a new database, also set `ADMIN_PASSWORD`. It creates the user `admin`. Once there
@@ -556,12 +556,12 @@ transaction. `review-rest` continues from it, also after a review by Python.
 
 ### Security pass
 
-As in Python, Mira reads each diff a second time, looking only for
+As in Python, Mithrandiff reads each diff a second time, looking only for
 vulnerabilities. Tests, docs, styles and lockfiles are left out unless nothing
 else changed. Findings join the review and go through the same filters.
 
 - Set `llm.security_model`, or choose a model in the dashboard, to use another
-  model. If it fails, Mira tries once more with the review model.
+  model. If it fails, Mithrandiff tries once more with the review model.
 - If the pass fails, the review and its check are marked incomplete and the
   merge score is at most 3. `model_errors` has the reason. Use the `review`
   command to retry, because `review-rest` only covers failed review chunks.
@@ -573,7 +573,7 @@ else changed. Findings join the review and go through the same filters.
 
 ### Secrets scan
 
-As in Python, Mira searches added lines for well-known key formats and for
+As in Python, Mithrandiff searches added lines for well-known key formats and for
 passwords and tokens in quotes. No model is involved.
 
 - Findings are blockers and never quote the credential. Each kind is reported
@@ -598,7 +598,7 @@ duplicate one the repository already uses.
 
 ### Vulnerability lookup
 
-As in Python, Mira looks up the packages a pull request adds or updates on
+As in Python, Mithrandiff looks up the packages a pull request adds or updates on
 [OSV.dev](https://osv.dev) and comments on those with known vulnerabilities. No
 model is involved. The names and versions of these packages leave your network,
 including those of private packages.
@@ -606,7 +606,7 @@ including those of private packages.
 - It reads `Cargo.toml`, `package.json`, `pyproject.toml`, `requirements*.txt`,
   `composer.json` and `go.mod`. Unlike Python, it does not read lockfiles.
 - Cargo and npm packages are only looked up if the file names an exact version,
-  such as `=1.2.3` for Cargo. For Python and Composer ranges, Mira looks up the
+  such as `=1.2.3` for Cargo. For Python and Composer ranges, Mithrandiff looks up the
   version in the requirement and reports at most a warning.
 - An exact version with a critical or high advisory is a blocker. Anything else
   is a warning.
@@ -623,7 +623,7 @@ rules are included, so findings that enforce them are not graded as style.
   kept if they are warnings or blockers with a confidence of at least 0.75.
 - Dropped findings are not posted, saved or counted in the merge score, unless
   `review.show_unverified_findings` lists them in the walkthrough.
-- If the call fails or returns no grades, Mira keeps every finding and adds
+- If the call fails or returns no grades, Mithrandiff keeps every finding and adds
   a `self_critique` entry to `model_errors`.
 - Set `review.self_critique: false` in the YAML, or turn it off in the dashboard,
   to skip it.
@@ -646,7 +646,7 @@ Three steps can have their own mode, also in the dashboard:
 | `walkthrough_reasoning_effort` | Walkthrough and merge score | Same as reviews |
 
 - `llm.temperature` is not sent while thinking, because some models refuse it.
-- If the endpoint answers 400 and mentions reasoning, Mira logs it and continues
+- If the endpoint answers 400 and mentions reasoning, Mithrandiff logs it and continues
   without thinking for that model and mode until it restarts.
 - Thinking uses up `llm.max_tokens` and `llm.request_timeout`. A reply cut off by
   a budget below 16,384 tokens is retried once at 16,384. For slow local
@@ -654,7 +654,7 @@ Three steps can have their own mode, also in the dashboard:
 
 ### Hosted and fallback models
 
-Mira uses Python's [provider table](../mira-server/src/providers.json), matched by
+Mithrandiff uses Python's [provider table](../mira-server/src/providers.json), matched by
 `llm.base_url`, for the model name, headers, output budget field, thinking mode
 and Anthropic prompt caching through OpenRouter. The code under review goes to
 whatever endpoint you set. Unlike Python, the server has no default endpoint, and its
@@ -666,7 +666,7 @@ key only comes from the variable named in `llm.api_key_env`.
 - `llm.fallback_model` is asked on the same endpoint when a model stays
   unavailable or its reply is unusable. A refused request, such as a wrong key,
   does not use it. Each switch is logged on stderr.
-- If the endpoint refuses `llm.max_tokens`, Mira uses the limit it names, or 4,096
+- If the endpoint refuses `llm.max_tokens`, Mithrandiff uses the limit it names, or 4,096
   tokens, for that model until it restarts.
 - Set `llm.prompt_caching: false` to turn caching off.
 - The Responses API, Bedrock, Codex CLI and `MIRA_PROVIDERS_JSON_PATH` are not
@@ -684,7 +684,7 @@ llm:
   request_timeout: 900
 ```
 
-If the time runs out, the diagnostics say `model timeout`. Unlike Python, Mira does not
+If the time runs out, the diagnostics say `model timeout`. Unlike Python, Mithrandiff does not
 send the same request again, as it would most likely take as long. It asks
 `llm.fallback_model` if there is one. Failed connections and server errors are still
 retried, up to `llm.max_retries` attempts.
@@ -763,7 +763,7 @@ calls between Python files (`review.python_call_verification`), which is not por
 git diff | target/release/mira review --stdin
 ```
 
-This sends the diff to the model and posts nothing. Mira does not know which repository the
+This sends the diff to the model and posts nothing. Mithrandiff does not know which repository the
 diff belongs to, so there are no team conventions, repository rules or index. With
 `DATABASE_URL`, the dashboard's settings and models apply, as in Python. If the database
 cannot be read, the command fails instead of using other settings. Add `--recording` to
@@ -844,7 +844,7 @@ Coverage, delivery and provider status still need separate handling.
 | `max_concurrent_chunks` | 5 | Yes, 1 to 20 | Reported only |
 | `review_on_synchronize` | true | Yes | Reported only |
 
-Other keys are ignored. This tool cannot validate a full Mira deployment.
+Other keys are ignored. This tool cannot validate a full Mithrandiff deployment.
 Use synthetic inputs. Repository settings are untrusted.
 
 - [Scheduler](../mira-core/src/scheduler.rs) events use the platform, full repository
@@ -870,7 +870,7 @@ compat/.venv/bin/pytest -q compat
 The tests in [compat](../compat) run the built binary with synthetic GitHub data, model
 answers and credentials, on temporary loopback ports. No external accounts or running models
 are needed. Many compare the answers with the last Python version, which `uv` installs from a
-[pinned commit](../compat/pyproject.toml). When Mira should differ from it on purpose, replace
+[pinned commit](../compat/pyproject.toml). When Mithrandiff should differ from it on purpose, replace
 the comparison with the expected result.
 
 The [database tests](../compat/test_store.py) start a temporary PostgreSQL cluster. They are

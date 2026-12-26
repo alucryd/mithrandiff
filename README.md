@@ -1,0 +1,59 @@
+<p align="center">
+  <img src=".github/assets/logo.png" alt="" width="120" />
+</p>
+
+<h1 align="center">Mithrandiff</h1>
+
+<p align="center"><strong>Bugs shall not pass.</strong></p>
+
+Mithrandiff reviews your GitHub pull requests with a model you choose, such as one running on
+your own machine. It is a single program written in Rust, with its dashboard built in.
+
+- **Reviews with context.** It reads the diff, looks around in the repository, knows your code
+  from an index and follows your team's conventions. A security pass, a secrets scan and a
+  check for vulnerable dependencies come with it.
+- **Few, useful comments.** Findings are checked again before they are posted, and those
+  without enough confidence are left out.
+- **A merge check.** Set a minimum confidence, and pull requests below it do not pass.
+- **Gentle on a local model.** Reviews wait in a queue with the limits you set. A new push
+  cancels the review of the old commit.
+- **Learns.** It suggests rules from the feedback on its comments, and you decide which apply.
+- **For coding agents too.** The same data is available over MCP, and `mira review` checks a
+  branch before you push it.
+
+## Start
+
+You need a PostgreSQL database, an OpenAI-compatible model endpoint, and a GitHub App or token.
+To build it, you need Rust and Node.js.
+
+```sh
+(cd ui/mira && npm ci && npm run build)
+cargo build --release --locked -p mira-cli --features ui
+cp serve.example.yaml mira.yaml   # Set llm.base_url and llm.model.
+
+export DATABASE_URL=postgresql://user:password@localhost/mira
+export ADMIN_PASSWORD=...         # For the first start only.
+export MIRA_WEBHOOK_SECRET=...
+export MIRA_GITHUB_APP_ID=... MIRA_GITHUB_PRIVATE_KEY=@/path/to/key.pem
+target/release/mira serve --config mira.yaml --port 8800
+```
+
+Open `http://localhost:8800` and send the App's webhooks to `/github/webhook`. Nothing is
+posted to GitHub until you add `--publish`.
+
+- [Guide](docs/guide.md): every feature and setting
+- [Arch Linux package](packaging/arch/README.md), with a systemd service
+- [Plan](docs/plan.md): what comes next
+
+Commands, settings and the service still use the project's earlier name, `mira`.
+
+## Origin
+
+Mithrandiff started as a fork of [Mira](https://github.com/miracodeai/mira) by the Mira
+contributors, and was rewritten in Rust. Its dashboard, prompts and logo come from there. Mira
+also supports GitLab, Forgejo and Bitbucket. [How the port went](docs/port.md) lists what
+differs. The last version in Python is commit
+[`98a1749`](https://github.com/alucryd/mira/tree/98a1749d52a60b251a64c92b5cc783a117293a30).
+
+Licensed under [Apache 2.0](LICENSE). This project is not affiliated with Mira's authors, nor
+with the Tolkien Estate or Middle-earth Enterprises.

@@ -3,7 +3,7 @@
 This list comes from the first reviews by the Rust server, after it replaced Python on
 2026-12-26, and from the reviews Python did before. Work from the top.
 
-Mira has to **take over an installation of the Python version**: its database, configuration,
+Mithrandiff has to **take over an installation of the Python version**: its database, configuration,
 webhook URLs and MCP clients. It may change the database, as nobody has to go back.
 [How the port went](port.md) lists every intentional difference.
 
@@ -18,7 +18,7 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
    pull request says that a review is coming. The queued check becomes the review's own. It
    moves to the new commit on a push, and closes on a merge or shutdown.
 3. **Done.** **Learnings written by a person come first.** Ten reach the prompt, sorted by the
-   number of comments behind them. That is zero for written ones, so approving Mira's
+   number of comments behind them. That is zero for written ones, so approving Mithrandiff's
    suggestions pushes them out.
 
 ## Settings
@@ -39,14 +39,14 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
    tables and two pages for the same thing: text added to the prompt. The self-check
    already joins them. What differs is where they apply and who wrote them:
 
-   | | All repositories | Title | Suggested by Mira, needs approval | Limit |
+   | | All repositories | Title | Suggested by Mithrandiff, needs approval | Limit |
    | --- | --- | --- | --- | --- |
    | Global rules | Yes | Yes | No | 20 |
    | Repository rules | No | Yes | No | None |
    | Learnings | No | No | Yes | 10 |
 
    Keep one list, where each rule applies to one or all repositories, was written by a
-   person or suggested by Mira, and is suggested, active or off. Suggestions still need
+   person or suggested by Mithrandiff, and is suggested, active or off. Suggestions still need
    approval. The prompt gets one section, with written rules first. Consider dropping the
    suggestions that only say a category is well received ("continue flagging issues in
    this category"), as they tell the model nothing new. Conventions stay separate, since

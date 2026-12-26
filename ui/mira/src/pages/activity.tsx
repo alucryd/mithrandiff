@@ -283,14 +283,14 @@ function AuthorAvatar({
 function MiraMark({ className }: { className?: string }) {
   return (
     <span
-      title="Mira"
+      title="Mithrandiff"
       className={cn(
         "inline-flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 ring-1 ring-primary/20",
         className,
       )}
     >
-      <img src="/logo.png" alt="Mira" className="hidden h-3.5 w-3.5 dark:block" />
-      <img src="/logo-light.png" alt="Mira" className="h-3.5 w-3.5 dark:hidden" />
+      <img src="/logo.png" alt="Mithrandiff" className="hidden h-3.5 w-3.5 dark:block" />
+      <img src="/logo-light.png" alt="Mithrandiff" className="h-3.5 w-3.5 dark:hidden" />
     </span>
   )
 }
@@ -495,7 +495,7 @@ export function ActivityPage() {
   const hasFilters = debouncedSearch || repo !== ALL_REPOS || windowSel !== "any"
   const emptyMessage = skipped
     ? "No skipped webhooks recorded yet."
-    : "Mira hasn't reviewed any PRs yet."
+    : "Mithrandiff hasn't reviewed any PRs yet."
   const noMatches = skipped
     ? "No skipped webhooks match your filters."
     : "No PRs match your filters."
@@ -532,7 +532,7 @@ export function ActivityPage() {
           <p className="text-sm text-muted-foreground">
             {skipped
               ? "The latest 500 skipped webhooks and the filters that stopped them."
-              : "Every PR Mira has reviewed, across all repositories."}
+              : "Every PR Mithrandiff has reviewed, across all repositories."}
           </p>
         </div>
         <div className="flex gap-1" hidden={skipped}>
@@ -1089,7 +1089,7 @@ function ReviewEntry({
         <div className="flex min-w-0 items-center gap-2">
           <MiraMark />
           <span className="truncate text-sm font-medium">
-            Mira reviewed {plural(review.files_reviewed, "file")}
+            Mithrandiff reviewed {plural(review.files_reviewed, "file")}
           </span>
         </div>
         <span

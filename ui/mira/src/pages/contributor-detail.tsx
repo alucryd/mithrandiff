@@ -197,11 +197,11 @@ export function ContributorDetailPage() {
           </CardContent>
         </Card>
 
-        {/* Review quality — Mira's differentiated signal */}
+        {/* Review quality — Mithrandiff's differentiated signal */}
         <Card>
           <CardHeader>
             <CardTitle>Review quality</CardTitle>
-            <CardDescription>How Mira&apos;s reviews landed on their PRs</CardDescription>
+            <CardDescription>How Mithrandiff&apos;s reviews landed on their PRs</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-3 gap-4">

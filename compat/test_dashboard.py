@@ -18,6 +18,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
+from conftest import renamed
 from mira import config
 from mira.config import FilterConfig, ReviewConfig
 from mira.dashboard.auth import AuthMiddleware, create_auth_router
@@ -757,7 +758,7 @@ def test_rules_answer_like_python(serve, history, clean, pages):  # noqa: F811
     with serve(database=url, pages=pages) as sim:
         ours = rules_journey(rust_client(sim), app)
     for mine, python in zip(ours, theirs, strict=True):
-        assert mine == python
+        assert mine == renamed(python)
 
 
 STEPS = ("security", "critique", "walkthrough")

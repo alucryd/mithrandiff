@@ -233,7 +233,7 @@ impl<'a> Review<'a> {
 
     pub async fn post(&self, target: &Target<'_>) -> Receipt {
         let total = self.comments.len();
-        let text = format!("**Mira Review Summary**\n\n{}", self.summary);
+        let text = format!("**Mithrandiff Review Summary**\n\n{}", self.summary);
         let body = json!({"commit_id":target.sha,"event":"COMMENT","body":text.trim_end(),"comments":self.comments});
         match target.post("reviews", &body).await {
             Some(200..=299) => return Receipt::new(Delivery::Delivered, total, 0),

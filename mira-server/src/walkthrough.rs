@@ -136,7 +136,7 @@ pub(crate) fn render(
 ) -> Option<String> {
     let summary = report.described.summary.as_ref()?;
     let outcome = &report.outcome;
-    let mut parts = vec![format!("{MARKER}\n## Mira PR Walkthrough")];
+    let mut parts = vec![format!("{MARKER}\n## Mithrandiff PR Walkthrough")];
     if review.verdict.gate_failed {
         let retry = match (review.verdict.score, minimum) {
             (None, Some(_)) => format!(" Comment `@{bot} review` to retry."),
@@ -203,7 +203,7 @@ pub(crate) fn render(
             lines.push(format!("- _…and {} more_", unverified.len() - 5));
         }
         parts.push(format!(
-            "<details>\n<summary><b>Worth a look (not verified)</b> — {}</summary>\n\n_Possible issues Mira's self-check could not confirm from the diff. Not posted as comments; check them yourself._\n\n{}\n\n</details>",
+            "<details>\n<summary><b>Worth a look (not verified)</b> — {}</summary>\n\n_Possible issues Mithrandiff's self-check could not confirm from the diff. Not posted as comments; check them yourself._\n\n{}\n\n</details>",
             unverified.len(),
             lines.join("\n")
         ));
@@ -283,7 +283,10 @@ pub(crate) fn authored(body: &str) -> String {
 /// The new description with these release notes.
 pub(crate) fn describe(body: &str, notes: &str, mode: Mode) -> String {
     let notes = notes.replace(START, "").replace(END, "");
-    let block = format!("{START}\n## Summary by Mira\n\n{}\n{END}", notes.trim());
+    let block = format!(
+        "{START}\n## Summary by Mithrandiff\n\n{}\n{END}",
+        notes.trim()
+    );
     if mode == Mode::Replace {
         return block;
     }

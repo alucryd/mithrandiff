@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import renamed
 from mira import config
 from mira.analysis.feedback import synthesize_from_human_reviews, synthesize_rules
 from mira.config import MiraConfig
@@ -211,7 +212,7 @@ def test_refuses_an_unusable_database(mira, tmp_path, database):
     url, app, _ = database
     app._exec("UPDATE _sqlx_migrations SET version = version + 1000")
     try:
-        assert "updated by another version of Mira" in start(mira, tmp_path, url)
+        assert "updated by another version of Mithrandiff" in start(mira, tmp_path, url)
     finally:
         app._exec("UPDATE _sqlx_migrations SET version = version - 1000")
     error = start(mira, tmp_path, "sqlite:///secret-path/app.db")
@@ -1057,7 +1058,7 @@ def test_skipped_webhooks_match_python(serve, database, monkeypatch, settings): 
         )
         for args in tasks.found:
             asyncio.run(_record(*args))
-    assert rust == skipped(app)
+    assert rust == renamed(skipped(app))
     assert keys == sorted(app._rows(f"SELECT {columns} FROM webhook_skips"))
     assert len(rust) > 15
 

@@ -40,7 +40,7 @@ pub(crate) const BUSY: Reason = (
     "A review is already queued or running for this request.",
 );
 pub(crate) const BOT: Reason = ("bot", "Bot activity is ignored to prevent loops.");
-pub(crate) const NO_MENTION: Reason = ("mention", "The comment does not mention Mira.");
+pub(crate) const NO_MENTION: Reason = ("mention", "The comment does not mention Mithrandiff.");
 pub(crate) const NOT_PR: Reason = ("comment", "The comment is not on a pull or merge request.");
 pub(crate) const DEFAULT_BRANCH: Reason = (
     "default_branch",

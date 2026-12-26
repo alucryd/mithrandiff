@@ -208,7 +208,7 @@ async fn set_policy(store: &Store, owner: &str, repo: &str, body: &Value) -> Rep
     .bind(repo)
     .bind(text(&policy.to_string()));
     if read(query.execute(&store.pool)).await?.rows_affected() == 0 {
-        return not_found("Repository not registered with this Mira instance".into());
+        return not_found("Repository not registered with this Mithrandiff instance".into());
     }
     Ok(Json(policy).into_response())
 }

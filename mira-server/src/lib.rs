@@ -337,7 +337,7 @@ async fn listen(mut options: Options) -> Result<()> {
         .await
         .map_err(|_| "cannot bind server")?;
     eprintln!(
-        "Mira {} preview listening on {}",
+        "Mithrandiff {} listening on {}",
         if publish { "publishing" } else { "read-only" },
         listener
             .local_addr()

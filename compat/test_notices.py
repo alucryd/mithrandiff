@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import renamed
 from mira import outbound_webhooks as python
 from test_dashboard import clean, pages, rust_client, sign_in  # noqa: F401
 from test_indexing import INDEX
@@ -26,7 +27,7 @@ EVENTS = [event["value"] for event in python.AVAILABLE_EVENTS]
 def test_python_agrees_with_the_shared_cases():
     for case in CASES["messages"]:
         for name in ("slack", "teams"):
-            assert python.render(case["event"], case["data"], name) == case[name]
+            assert renamed(python.render(case["event"], case["data"], name)) == case[name]
     for case in CASES["urls"]:
         assert python.detect_format(case["url"]) == case["format"]
         assert python.mask_url(case["url"]) == case["masked"]
@@ -240,7 +241,7 @@ def test_admin_pages_like_python(both, hooks):  # noqa: F811
 
         def same(method, path, **options):
             ours, other = ask(method, path, **options)
-            assert ours == other
+            assert ours == renamed(other)
             return ours
 
         status, listed = same("GET", HOOKS)

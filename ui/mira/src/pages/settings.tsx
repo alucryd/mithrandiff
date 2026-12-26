@@ -196,7 +196,7 @@ export function SettingsPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
         <p className="text-sm text-muted-foreground">
-          Configure Mira models and behavior
+          Configure Mithrandiff models and behavior
         </p>
       </div>
 

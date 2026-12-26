@@ -249,7 +249,7 @@ const GROUPS: { title: string; fields: Field[] }[] = [
       review(
         "auto_resolve_conversations",
         "Resolve fixed threads",
-        "Resolve Mira's own threads once the model confirms the fix."
+        "Resolve Mithrandiff's own threads once the model confirms the fix."
       ),
       review(
         "custom_instructions",

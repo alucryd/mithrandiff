@@ -1,4 +1,4 @@
-# Mira Rust preview on Arch Linux
+# Mithrandiff on Arch Linux
 
 This package builds the committed `rewrite/rust` branch for x86-64. It installs
 `/usr/bin/mira-rust`, `mira-rust.service` and a `mira-rust` system account. The

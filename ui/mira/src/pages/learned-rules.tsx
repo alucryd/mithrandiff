@@ -89,12 +89,12 @@ function AddedBy({
     )
   }
   return (
-    <span className="flex items-center gap-1.5" title="Synthesized by Mira">
+    <span className="flex items-center gap-1.5" title="Synthesized by Mithrandiff">
       <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 ring-1 ring-primary/20">
-        <img src="/logo.png" alt="Mira" className="hidden h-3 w-3 dark:block" />
-        <img src="/logo-light.png" alt="Mira" className="h-3 w-3 dark:hidden" />
+        <img src="/logo.png" alt="Mithrandiff" className="hidden h-3 w-3 dark:block" />
+        <img src="/logo-light.png" alt="Mithrandiff" className="h-3 w-3 dark:hidden" />
       </span>
-      {withName && <span className="truncate text-xs text-muted-foreground">Mira</span>}
+      {withName && <span className="truncate text-xs text-muted-foreground">Mithrandiff</span>}
     </span>
   )
 }
@@ -324,7 +324,7 @@ export function LearnedRulesPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Learnings</h1>
           <p className="text-sm text-muted-foreground">
-            What Mira has learned from your team's PR feedback. Approved learnings
+            What Mithrandiff has learned from your team's PR feedback. Approved learnings
             inject into every review automatically.
           </p>
         </div>

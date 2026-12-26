@@ -331,8 +331,8 @@ impl Target<'_> {
     /// Show that a review is waiting for others to finish.
     pub async fn queue(&self) -> Result<u64> {
         self.check(json!({
-            "name":"Mira","head_sha":self.sha,"status":"queued",
-            "output":{"title":"Code Review Queued","summary":"Mira will start when other reviews finish."}
+            "name":"Mithrandiff","head_sha":self.sha,"status":"queued",
+            "output":{"title":"Code Review Queued","summary":"Mithrandiff will start when other reviews finish."}
         }))
         .await
     }
@@ -340,8 +340,8 @@ impl Target<'_> {
     /// Start a check, or continue the one that was queued.
     pub async fn start(&self, queued: Option<u64>) -> Result<u64> {
         let mut body = json!({
-            "name":"Mira","status":"in_progress","started_at":now()?,
-            "output":{"title":"Code Review In Progress","summary":"Mira is analyzing your code changes…"}
+            "name":"Mithrandiff","status":"in_progress","started_at":now()?,
+            "output":{"title":"Code Review In Progress","summary":"Mithrandiff is analyzing your code changes…"}
         });
         let Some(id) = queued else {
             body["head_sha"] = json!(self.sha);

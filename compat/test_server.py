@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jinja2 import Environment, PackageLoader
 
+from conftest import renamed
 from mira.analysis.severity import classify_severity
 from mira.core.diff_parser import parse_diff
 from mira.core.engine import (
@@ -769,7 +770,7 @@ def test_publish_review_and_confidence_check(serve):
         assert all(w[2] == "Bearer installation-key" for w in sim.writes)
         assert start[0] == "/repos/demo/repo/check-runs"
         assert start[1]["status"] == "in_progress" and start[1]["head_sha"] == sim.sha
-        assert start[1]["name"] == "Mira"
+        assert start[1]["name"] == "Mithrandiff"
         assert review[0] == "/repos/demo/repo/pulls/1/reviews"
         assert review[1]["commit_id"] == sim.sha and review[1]["event"] == "COMMENT"
         assert described[0] == "/repos/demo/repo/issues/1/comments"
@@ -1229,7 +1230,7 @@ def test_pause_resume_and_help(serve):
         assert sim.writes[0][1:] == ({"labels": ["mira-paused"]}, "Bearer installation-key")
         assert "`@miracodeai review`" in sim.writes[1][1]["body"]
         assert sim.writes[3][1]["body"] == f"Automatic reviews resumed.\n\n{MARKER}"
-        assert sim.writes[6][1]["body"].startswith("### Mira commands")
+        assert sim.writes[6][1]["body"].startswith("### Mithrandiff commands")
         assert [p for p, _ in sim.gets].count("/app") == 1
         assert sim.webhook(3, description="@acme-reviewer ignore")[1]["status"] == "ignored"
 
@@ -1447,7 +1448,7 @@ def test_shutdown_interrupts_a_question(serve):
 
 def test_reject_resolves_only_miras_open_findings(serve):
     with serve(publish=True) as sim:
-        sim.expected_error = "thread is resolved or not Mira's"
+        sim.expected_error = "thread is resolved or not Mithrandiff's"
         add_thread(sim, "finding", outdated=True)
         add_thread(sim, "human", login="dev")
         add_thread(sim, "stuck")
@@ -1989,7 +1990,7 @@ def test_summary_covers_the_posted_findings(serve):
         assert call.body["temperature"] == 0 and "response_format" not in call.body
         call.reply("<think>private-canary</think>Totals are wrong.")
         assert sim.result()["result"]["delivery"] == "delivered"
-        assert sim.writes[1][1]["body"] == "**Mira Review Summary**\n\nTotals are wrong."
+        assert sim.writes[1][1]["body"] == "**Mithrandiff Review Summary**\n\nTotals are wrong."
 
         # Without a new summary the review keeps its own.
         sim.webhook(2)
@@ -1998,7 +1999,7 @@ def test_summary_covers_the_posted_findings(serve):
         result = sim.result()["result"]
         assert result["model_errors"] == [{"stage": "summary", "reason": "model HTTP 400"}]
         body = sim.writes[-2][1]["body"]
-        assert body.startswith("**Mira Review Summary**\n\n") and "canary" not in body
+        assert body.startswith("**Mithrandiff Review Summary**\n\n") and "canary" not in body
 
         # Nothing is posted for a clean review, so there is nothing to summarize.
         sim.webhook(3)
@@ -2040,7 +2041,7 @@ def test_walkthrough_comment_like_python(serve, severity):
             reviewed_files=1,
             total_comments=len(comments),
         )
-        assert lines(body["body"]) == lines(expected)
+        assert lines(body["body"]) == lines(renamed(expected))
 
 
 @pytest.mark.parametrize("shown", [True, False])
@@ -2106,7 +2107,7 @@ def test_release_notes_in_the_description_like_python(serve, mode):
     groups = [{"label": "Cart", "files": files}, "text"]
 
     def block(notes):
-        return f"{PR_SUMMARY_START}\n## Summary by Mira\n\n{notes}\n{PR_SUMMARY_END}"
+        return f"{PR_SUMMARY_START}\n## Summary by Mithrandiff\n\n{notes}\n{PR_SUMMARY_END}"
 
     old = f"Mine.\n\n{block('- Old notes')}\n\nAfter."
     review = {"pr_summary": mode, "custom_instructions": "Be brief."}
@@ -2179,7 +2180,7 @@ def test_partial_review_is_explained_like_python(serve):
         )
         ours = lines(sim.writes[-2][1]["body"])
         assert ours == [
-            s.replace(" to retry the failed files.", " to retry.") for s in lines(expected)
+            s.replace(" to retry the failed files.", " to retry.") for s in lines(renamed(expected))
         ]
 
 
@@ -2263,7 +2264,7 @@ def test_unconfirmed_findings_are_listed_like_python(serve, show):
         _clamp_confidence_to_findings(python, [], len(held))
         assert result["confidence"]["score"] == python.confidence_score.score == (4 if show else 5)
         expected = python.to_markdown(reviewed_files=1, unverified_findings=held)
-        assert lines(sim.writes[-2][1]["body"]) == lines(expected)
+        assert lines(sim.writes[-2][1]["body"]) == lines(renamed(expected))
 
 
 @pytest.mark.parametrize("stage", ["dependency", "check", "walkthrough", "summary", "pr_summary"])

@@ -10,13 +10,13 @@
     "key_issues": 1
    },
    "slack": {
-    "text": "✅ Mira reviewed acme/app #7",
+    "text": "✅ Mithrandiff reviewed acme/app #7",
     "blocks": [
      {
       "type": "section",
       "text": {
        "type": "mrkdwn",
-       "text": "*✅ Mira reviewed acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — 3 comment(s), 1 key issue(s)"
+       "text": "*✅ Mithrandiff reviewed acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — 3 comment(s), 1 key issue(s)"
       }
      }
     ]
@@ -24,9 +24,9 @@
    "teams": {
     "@type": "MessageCard",
     "@context": "http://schema.org/extensions",
-    "summary": "✅ Mira reviewed acme/app #7",
+    "summary": "✅ Mithrandiff reviewed acme/app #7",
     "themeColor": "2EB67D",
-    "title": "✅ Mira reviewed acme/app #7",
+    "title": "✅ Mithrandiff reviewed acme/app #7",
     "text": "*<https://github.com/acme/app/pull/7|acme/app #7>* — 3 comment(s), 1 key issue(s)"
    }
   },
@@ -47,13 +47,13 @@
     }
    },
    "slack": {
-    "text": "✅ Mira reviewed acme/app #7",
+    "text": "✅ Mithrandiff reviewed acme/app #7",
     "blocks": [
      {
       "type": "section",
       "text": {
        "type": "mrkdwn",
-       "text": "*✅ Mira reviewed acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — 3 retained, 3 confirmed delivered, 0 not delivered, 0 unconfirmed. Review complete; finding delivery complete."
+       "text": "*✅ Mithrandiff reviewed acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — 3 retained, 3 confirmed delivered, 0 not delivered, 0 unconfirmed. Review complete; finding delivery complete."
       }
      }
     ]
@@ -61,9 +61,9 @@
    "teams": {
     "@type": "MessageCard",
     "@context": "http://schema.org/extensions",
-    "summary": "✅ Mira reviewed acme/app #7",
+    "summary": "✅ Mithrandiff reviewed acme/app #7",
     "themeColor": "2EB67D",
-    "title": "✅ Mira reviewed acme/app #7",
+    "title": "✅ Mithrandiff reviewed acme/app #7",
     "text": "*<https://github.com/acme/app/pull/7|acme/app #7>* — 3 retained, 3 confirmed delivered, 0 not delivered, 0 unconfirmed. Review complete; finding delivery complete."
    }
   },
@@ -84,13 +84,13 @@
     }
    },
    "slack": {
-    "text": "⚠️ Mira reviewed acme/app #7",
+    "text": "⚠️ Mithrandiff reviewed acme/app #7",
     "blocks": [
      {
       "type": "section",
       "text": {
        "type": "mrkdwn",
-       "text": "*⚠️ Mira reviewed acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — 3 retained, 1 confirmed delivered, 2 not delivered, 0 unconfirmed. Review complete; finding delivery partial."
+       "text": "*⚠️ Mithrandiff reviewed acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — 3 retained, 1 confirmed delivered, 2 not delivered, 0 unconfirmed. Review complete; finding delivery partial."
       }
      }
     ]
@@ -98,9 +98,9 @@
    "teams": {
     "@type": "MessageCard",
     "@context": "http://schema.org/extensions",
-    "summary": "⚠️ Mira reviewed acme/app #7",
+    "summary": "⚠️ Mithrandiff reviewed acme/app #7",
     "themeColor": "ECB22E",
-    "title": "⚠️ Mira reviewed acme/app #7",
+    "title": "⚠️ Mithrandiff reviewed acme/app #7",
     "text": "*<https://github.com/acme/app/pull/7|acme/app #7>* — 3 retained, 1 confirmed delivered, 2 not delivered, 0 unconfirmed. Review complete; finding delivery partial."
    }
   },
@@ -121,13 +121,13 @@
     }
    },
    "slack": {
-    "text": "⚠️ Mira reviewed acme/app #7",
+    "text": "⚠️ Mithrandiff reviewed acme/app #7",
     "blocks": [
      {
       "type": "section",
       "text": {
        "type": "mrkdwn",
-       "text": "*⚠️ Mira reviewed acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — 0 retained, 0 confirmed delivered, 0 not delivered, 0 unconfirmed. Review skipped; finding delivery complete."
+       "text": "*⚠️ Mithrandiff reviewed acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — 0 retained, 0 confirmed delivered, 0 not delivered, 0 unconfirmed. Review skipped; finding delivery complete."
       }
      }
     ]
@@ -135,9 +135,9 @@
    "teams": {
     "@type": "MessageCard",
     "@context": "http://schema.org/extensions",
-    "summary": "⚠️ Mira reviewed acme/app #7",
+    "summary": "⚠️ Mithrandiff reviewed acme/app #7",
     "themeColor": "ECB22E",
-    "title": "⚠️ Mira reviewed acme/app #7",
+    "title": "⚠️ Mithrandiff reviewed acme/app #7",
     "text": "*<https://github.com/acme/app/pull/7|acme/app #7>* — 0 retained, 0 confirmed delivered, 0 not delivered, 0 unconfirmed. Review skipped; finding delivery complete."
    }
   },
@@ -154,13 +154,13 @@
     }
    },
    "slack": {
-    "text": "🛑 Mira found high-severity issues in acme/app #7",
+    "text": "🛑 Mithrandiff found high-severity issues in acme/app #7",
     "blocks": [
      {
       "type": "section",
       "text": {
        "type": "mrkdwn",
-       "text": "*🛑 Mira found high-severity issues in acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — 1 blocker, 2 warning, 4 nitpick"
+       "text": "*🛑 Mithrandiff found high-severity issues in acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — 1 blocker, 2 warning, 4 nitpick"
       }
      }
     ]
@@ -168,9 +168,9 @@
    "teams": {
     "@type": "MessageCard",
     "@context": "http://schema.org/extensions",
-    "summary": "🛑 Mira found high-severity issues in acme/app #7",
+    "summary": "🛑 Mithrandiff found high-severity issues in acme/app #7",
     "themeColor": "E01E5A",
-    "title": "🛑 Mira found high-severity issues in acme/app #7",
+    "title": "🛑 Mithrandiff found high-severity issues in acme/app #7",
     "text": "*<https://github.com/acme/app/pull/7|acme/app #7>* — 1 blocker, 2 warning, 4 nitpick"
    }
   },
@@ -183,13 +183,13 @@
     "error": "model request failed"
    },
    "slack": {
-    "text": "❌ Mira review failed for acme/app #7",
+    "text": "❌ Mithrandiff review failed for acme/app #7",
     "blocks": [
      {
       "type": "section",
       "text": {
        "type": "mrkdwn",
-       "text": "*❌ Mira review failed for acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — review failed: model request failed"
+       "text": "*❌ Mithrandiff review failed for acme/app #7*\n*<https://github.com/acme/app/pull/7|acme/app #7>* — review failed: model request failed"
       }
      }
     ]
@@ -197,9 +197,9 @@
    "teams": {
     "@type": "MessageCard",
     "@context": "http://schema.org/extensions",
-    "summary": "❌ Mira review failed for acme/app #7",
+    "summary": "❌ Mithrandiff review failed for acme/app #7",
     "themeColor": "E01E5A",
-    "title": "❌ Mira review failed for acme/app #7",
+    "title": "❌ Mithrandiff review failed for acme/app #7",
     "text": "*<https://github.com/acme/app/pull/7|acme/app #7>* — review failed: model request failed"
    }
   },
@@ -210,13 +210,13 @@
     "files_indexed": 128
    },
    "slack": {
-    "text": "📚 Mira finished indexing acme/app",
+    "text": "📚 Mithrandiff finished indexing acme/app",
     "blocks": [
      {
       "type": "section",
       "text": {
        "type": "mrkdwn",
-       "text": "*📚 Mira finished indexing acme/app*\n*acme/app* is indexed — 128 file(s) ready for cross-repo context."
+       "text": "*📚 Mithrandiff finished indexing acme/app*\n*acme/app* is indexed — 128 file(s) ready for cross-repo context."
       }
      }
     ]
@@ -224,9 +224,9 @@
    "teams": {
     "@type": "MessageCard",
     "@context": "http://schema.org/extensions",
-    "summary": "📚 Mira finished indexing acme/app",
+    "summary": "📚 Mithrandiff finished indexing acme/app",
     "themeColor": "2EB67D",
-    "title": "📚 Mira finished indexing acme/app",
+    "title": "📚 Mithrandiff finished indexing acme/app",
     "text": "*acme/app* is indexed — 128 file(s) ready for cross-repo context."
    }
   }

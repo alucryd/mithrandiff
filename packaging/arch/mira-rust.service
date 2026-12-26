@@ -1,5 +1,5 @@
 [Unit]
-Description=Mira pull request reviewer (Rust preview)
+Description=Mithrandiff pull request reviewer
 Wants=network-online.target
 After=network-online.target
 
