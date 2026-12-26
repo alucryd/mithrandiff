@@ -1165,26 +1165,40 @@ impl Model {
                             .as_u64()
                             .unwrap_or(0);
                         let total = used["completion_tokens"].as_u64().unwrap_or(0);
-                        let stop = effort.is_some()
-                            && thought > 0
-                            && thought.saturating_mul(10) >= total.saturating_mul(9)
-                            && self.provider["reasoning_off_payload"].is_object();
+                        let mostly =
+                            thought > 0 && thought.saturating_mul(10) >= total.saturating_mul(9);
                         let larger = RETRY_TOKENS.min(self.budget_cap());
                         let raise = body[field].as_u64() < Some(larger.into());
-                        if stop {
-                            body = self.plain(&base);
+                        let switch = self.provider["reasoning_off_payload"].is_object();
+                        // Local servers rarely report how much was thinking.
+                        let less = effort.is_some() && (!raise || (mostly && switch));
+                        if less {
+                            eprintln!("Mira model reply was cut off, retrying with less thinking");
+                            body = if switch {
+                                self.plain(&base)
+                            } else {
+                                // Without a switch, leaving the mode out may not lower it.
+                                effort = Some("low");
+                                self.thinking(&base, "low")
+                            };
                         }
                         if raise {
                             body[field] = json!(larger);
                         }
-                        if stop || raise {
+                        if less || raise {
                             continue;
                         }
                     }
                     if matches!(reason, Some("length" | "content_filter")) {
+                        let filtered = reason == Some("content_filter");
+                        let reason = if filtered {
+                            "filtered model response"
+                        } else {
+                            "model response cut off by the output limit"
+                        };
                         return Err(Refusal {
-                            reason: "truncated or filtered model response".into(),
-                            definitive: reason == Some("content_filter"),
+                            reason: reason.into(),
+                            definitive: filtered,
                         });
                     }
                     return Ok(choice["message"].clone());

@@ -249,6 +249,18 @@ def test_refused_choice_and_failure_after_evidence(review, github, shop):  # noq
     assert "Cart total" in out and "canary" not in out + err
 
 
+def test_cut_off_submission_is_repeated_with_less_thinking(review, github, shop):  # noqa: F811
+    with review(base="main", config=settings(github, {"review_reasoning_effort": "high"})) as run:
+        use(github.call(), read("src/total.rs"))
+        call = github.call()
+        assert call.body["reasoning_effort"] == "high"
+        call.reply("Still thinking", finish="length")
+        call = github.call()
+        assert call.body["reasoning_effort"] == "low" and "cart()" in answers(call)[0]
+        use(call, ("submit_review", REPLY))
+        assert "Cart total" in run.finish()[0]
+
+
 def test_broken_submission_is_repeated(review, github, shop):  # noqa: F811
     with review(base="main", config=settings(github)) as run:
         use(github.call(), ("submit_review", '{"comments": ['), read("src/total.rs"))

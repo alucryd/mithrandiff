@@ -2341,7 +2341,10 @@ def test_refused_output_budget_is_lowered_and_remembered(serve):
         sim.webhook(2)
         call = sim.call()
         assert call.body["max_tokens"] == 4096
-        # A cut-off reply cannot get more than the endpoint allows.
+        # A cut-off reply cannot get more than the endpoint allows, only think less.
+        call.reply(finish="length")
+        call = sim.call()
+        assert (call.body["max_tokens"], call.body["reasoning_effort"]) == (4096, "low")
         call.reply(finish="length")
         assert sim.result()["result"]["status"] == "incomplete"
 
