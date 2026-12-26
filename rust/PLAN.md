@@ -390,6 +390,87 @@ Repeat the GitHub cancellation and merge tests for each platform. Verify
 that identical repository names and PR numbers on different platforms stay
 independent.
 
+## After the switch: improving reviews
+
+The Rust server replaced Python on the live installation on 2026-12-26. This list comes
+from its first review, of a refactoring that moved 1,400 lines to a new module, and from
+the reviews Python did before. Work from the top.
+
+There is no going back to Python here. From now on, Rust only has to **take over a Python
+installation**: its database, configuration, webhook URLs and MCP clients. Python no longer
+has to read what Rust writes, and Rust may change the database. The compatibility target
+and rollback steps in this document describe the port and no longer limit new work.
+
+### Small fixes
+
+1. **Files that were not reviewed fail the merge check.** With a minimum confidence of 5,
+   that first review passed at 5/5 after reading only a JSON file, because both Rust files
+   were over `review.max_file_size`. Files left out by `filter.max_files` were not even
+   reported. Python does the same. Without a minimum, the check still passes and gives the
+   number of files.
+2. **Waiting reviews show a queued check.** With `max_concurrent_reviews`, nothing on the
+   pull request says that a review is coming. The queued check becomes the review's own. It
+   moves to the new commit on a push, and closes on a merge or shutdown.
+3. **Learnings written by a person come first.** Ten reach the prompt, sorted by the
+   number of comments behind them. That is zero for written ones, so approving Mira's
+   suggestions pushes them out.
+
+### Settings
+
+4. **Edit every review setting in the dashboard.** The page shows 15 of about 47 filter
+   and review settings. The API already checks the rest against `options.json`, so build
+   the page from it. Hide settings Rust does not use, such as `overlap` and
+   `max_chunks_per_review`. The database, keys, model endpoint and command permissions
+   stay in the file.
+5. **Thinking per step.** Today one level covers the review, the security pass and the
+   walkthrough. The self-check never thinks, although it decides which findings to drop.
+   Add levels for security, the self-check and the walkthrough. By default, nothing
+   changes. The dependency check, summaries and thread resolution stay without.
+
+### One list of rules
+
+6. **Merge rules and learnings.** Global rules, repository rules and learnings are three
+   tables and two pages for the same thing: text added to the prompt. The self-check
+   already joins them. What differs is where they apply and who wrote them:
+
+   | | All repositories | Title | Suggested by Mira, needs approval | Limit |
+   | --- | --- | --- | --- | --- |
+   | Global rules | Yes | Yes | No | 20 |
+   | Repository rules | No | Yes | No | None |
+   | Learnings | No | No | Yes | 10 |
+
+   Keep one list, where each rule applies to one or all repositories, was written by a
+   person or suggested by Mira, and is suggested, active or off. Suggestions still need
+   approval. The prompt gets one section, with written rules first. Consider dropping the
+   suggestions that only say a category is well received ("continue flagging issues in
+   this category"), as they tell the model nothing new. Conventions stay separate, since
+   they are read from the repository's own files.
+
+   This changes the database, so Rust must first be able to create and update its own
+   tables, starting from an empty database or from Python's. Copy the old rows and leave
+   the old tables. Keep the MCP learning tools working.
+
+### Better reviews
+
+7. **Keep dropped findings and why.** The last 12 reviews by Python drafted 44 findings
+   and kept 6. Nothing says whether the other 38 were wrong. Rust does not even store the
+   number of drafts. Store each one with what dropped it and show them in the dashboard.
+8. **Recognise moved code.** In that first review, 1,360 of the 1,390 added lines in the
+   new module were also among the removed lines. Mark moved blocks in the prompt so the
+   model spends its time on what changed.
+9. **A test set from past pull requests.** Replay accepted and rejected findings to
+   compare models, thinking levels and prompts. Do this before tuning any of them.
+10. **Files cut to fit the context.** A single file larger than `max_context_tokens` loses
+    its last hunks, yet counts as reviewed. Split it over several requests.
+
+### Embeddings: not now
+
+- Grouping chunks: recent reviews fit in one chunk. For larger ones, the index already
+  knows which files import and call each other.
+- Choosing rules: all of them fit in the prompt.
+- Finding similar rejected findings is the best use. Look at it again after 7, which
+  collects the examples.
+
 ## Full replacement and rollback
 
 Use this procedure for the eventual migration of the UI and existing data.
