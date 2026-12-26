@@ -1536,6 +1536,27 @@ def test_reviews_and_questions_think(serve):
         assert "reasoning_effort" not in verify.body and verify.body["temperature"] == 0
 
 
+def test_steps_think_as_much_as_they_are_told(serve):
+    llm = {
+        "review_reasoning_effort": "high",
+        "security_reasoning_effort": "off",
+        "critique_reasoning_effort": "low",
+        "walkthrough_reasoning_effort": "max",
+    }
+    review = {"security_pass": True, "self_critique": True, "max_concurrent_chunks": 1}
+    with serve(publish=True, llm=llm, review=review) as sim:
+        sim.webhook(1)
+        calls = [sim.call()]
+        calls[0].reply()
+        for reply in (CLEAN, json.dumps({"verdicts": []}), '{"summary":"Updates totals."}'):
+            calls.append(sim.call())
+            calls[-1].reply(reply)
+        sim.result()
+    efforts = [call.body.get("reasoning_effort") for call in calls]
+    assert efforts == ["high", None, "low", "max"]
+    assert [call.body.get("temperature") for call in calls] == [None, 0, None, None]
+
+
 def test_thinking_refused_by_the_endpoint(serve):
     llm = {"review_reasoning_effort": "high", "max_retries": 1, "temperature": 0.4}
     with serve(llm=llm, review={"walkthrough": False}) as sim:

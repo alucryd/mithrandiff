@@ -50,7 +50,7 @@ def clean(database):
     app._exec("DELETE FROM sessions")
     app._exec("DELETE FROM mcp_api_keys")
     app._exec(
-        "DELETE FROM settings WHERE key IN ('bot_name', 'setup_complete', 'global_review_overrides', 'indexing_model', 'review_model', 'security_model', 'indexing_temperature', 'review_thinking_mode', 'api_style')"
+        "DELETE FROM settings WHERE key IN ('bot_name', 'setup_complete', 'global_review_overrides', 'indexing_model', 'review_model', 'security_model', 'indexing_temperature', 'review_thinking_mode', 'security_thinking_mode', 'critique_thinking_mode', 'walkthrough_thinking_mode', 'api_style')"
     )
     app.update_password(1, PASSWORD)
     app.set_user_theme(1, "dark")
@@ -605,6 +605,29 @@ def test_setting_limits_match_python():
     assert json.loads(copy.read_text()) == expected
 
 
+# What Rust ignores, and what the Review Policy tab of a repository shows.
+HIDDEN = {
+    "allowed_base_branch_overrides",
+    "ensemble_runs",
+    "ensemble_temperature",
+    "jit_java_go",
+    "max_chunks_per_review",
+    "overlap",
+    "python_call_verification",
+    "second_look",
+}
+
+
+def test_the_settings_page_shows_every_setting():
+    root = Path(__file__).parents[2]
+    options = json.loads((root / "rust/mira-server/src/options.json").read_text())
+    page = (root / "ui/mira/src/components/review-settings.tsx").read_text()
+    for section, limits in options["limits"].items():
+        shown = re.findall(rf'\b{section}\(\s*"(\w+)"', page)
+        assert len(shown) == len(set(shown))
+        assert set(shown) == set(limits["fields"]) - HIDDEN
+
+
 def same_errors(status, body):
     """Validation messages are written differently, but name the same field."""
     if status == 422:
@@ -738,6 +761,16 @@ def test_rules_answer_like_python(serve, history, clean, pages):  # noqa: F811
         assert mine == python
 
 
+STEPS = ("security", "critique", "walkthrough")
+
+
+def drop_steps(models):
+    """Python has one thinking mode for all of these."""
+    for name in STEPS:
+        for key in (f"{name}_thinking_mode", f"config_{name}_thinking_mode"):
+            models.pop(key, None)
+
+
 SETTINGS = [
     {"filter": {"max_comments": 7}, "review": {"pr_summary": False, "unknown": 1}},
     {"filter": {"allowed_base_branch_overrides": {"demo/repo": ["main"]}}},
@@ -774,7 +807,11 @@ def test_settings_answer_like_python(serve, history, clean, pages, monkeypatch, 
         {"indexing_model": "", "review_model": ""},
     ]
     monkeypatch.setenv("TEST_MODEL_KEY", "model-key")
-    llm = {"indexing_model": "indexer", "indexing_temperature": 0.25}
+    llm = {
+        "indexing_model": "indexer",
+        "indexing_temperature": 0.25,
+        "walkthrough_reasoning_effort": "xhigh",
+    }
     with serve(database=url, pages=pages, llm=llm, filters={"max_comments": 9}) as sim:
         monkeypatch.setattr(config, "_global_defaults", {})
         config.set_global_defaults(tmp_path / "deployment.yaml")
@@ -786,6 +823,7 @@ def test_settings_answer_like_python(serve, history, clean, pages, monkeypatch, 
             def both(method, path, body=None):
                 answers = [c.request(method, path, json=body) for c in (rust, python)]
                 ours, theirs = [(a.status_code, a.json()) for a in answers]
+                drop_steps(ours[1])
                 assert (ours[0], same_errors(*ours)) == (theirs[0], same_errors(*theirs)), body
                 return ours[1]
 
@@ -796,7 +834,13 @@ def test_settings_answer_like_python(serve, history, clean, pages, monkeypatch, 
                     assert ours["effective"][section] == theirs["effective"][section]
                 return ours
 
-            assert settings()["effective"]["filter"]["max_comments"] == 9
+            found = settings()
+            assert found["effective"]["filter"]["max_comments"] == 9
+            assert found["limits"]["review"]["fields"]["pr_summary"]["enum"][0] == "disable"
+            rust.put("/api/admin/settings", json={"overrides": {"filter": {"max_comments": 4}}})
+            found = rust.get("/api/admin/settings").json()
+            assert found["effective"]["filter"]["max_comments"] == 4
+            assert found["configured"]["filter"]["max_comments"] == 9
             for overrides in SETTINGS:
                 both("PUT", "/api/admin/settings", {"overrides": overrides})
                 settings()
@@ -811,6 +855,20 @@ def test_settings_answer_like_python(serve, history, clean, pages, monkeypatch, 
                 both("PUT", "/api/settings/models", change)
                 both("GET", "/api/settings/models")
             assert app.get_setting("setup_complete") == "true"
+
+            def steps(**change):
+                answer = rust.put("/api/settings/models", json={**models, **change})
+                found = rust.get("/api/settings/models").json()
+                return answer.status_code, [found[f"{name}_thinking_mode"] for name in STEPS]
+
+            assert steps() == (200, ["", "", ""])
+            assert steps(critique_thinking_mode="low") == (200, ["", "low", ""])
+            # What is not sent stays, and an empty value clears it.
+            assert steps(security_thinking_mode="max") == (200, ["max", "low", ""])
+            assert steps(critique_thinking_mode="huge") == (400, ["max", "low", ""])
+            assert steps(critique_thinking_mode="") == (200, ["max", "", ""])
+            found = rust.get("/api/settings/models").json()
+            assert found["config_walkthrough_thinking_mode"] == "xhigh"
 
             assert member.get("/api/settings/models").status_code == 200
             assert member.put("/api/settings/models", json=models).status_code == 403
@@ -831,6 +889,7 @@ def test_models_without_a_list(serve, history, pages, monkeypatch, tmp_path):  #
             sign_in(rust)
             sign_in(python)
             ours, theirs = [c.get("/api/settings/models").json() for c in (rust, python)]
+    drop_steps(ours)
     assert ours == theirs
     assert ours["review_options"][0]["recommended"]
 
@@ -998,6 +1057,7 @@ def test_mcp_answers_like_python(mira, serve, history, clean, pages, monkeypatch
         for *_, texts, data in calls:
             rows = data.get("result", [data]) if data else []
             for row in [*rows, *(t for t in texts if isinstance(t, dict))]:
+                drop_steps(row)
                 if row.get("rule_text"):
                     row["updated_at"] = 0
                 if row.get("last_indexed"):

@@ -37,6 +37,13 @@ const EFFORTS: [(&str, &str); 6] = [
     ("xhigh", "XHigh"),
     ("max", "Max"),
 ];
+/// Steps whose thinking can differ from the review's: what the API and the
+/// database call it, and the YAML.
+const STEPS: [(&str, &str); 3] = [
+    ("security_thinking_mode", "security_reasoning_effort"),
+    ("critique_thinking_mode", "critique_reasoning_effort"),
+    ("walkthrough_thinking_mode", "walkthrough_reasoning_effort"),
+];
 const STYLES: [(&str, &str); 2] = [("chat", "Chat Completions"), ("responses", "Responses API")];
 
 /// The first value that breaks a limit, as its path and the reason.
@@ -103,8 +110,13 @@ async fn overrides(store: &Store) -> Result<Value> {
 
 async fn settings(State(app): State<App>) -> Reply {
     let overrides = overrides(store(&app)?).await?;
-    let effective = effective(&app.document, &overrides);
-    Ok(Json(json!({"overrides":overrides,"effective":effective})).into_response())
+    Ok(Json(json!({
+        "effective": effective(&app.document, &overrides),
+        "overrides": overrides,
+        "configured": effective(&app.document, &Value::Null),
+        "limits": OPTIONS["limits"],
+    }))
+    .into_response())
 }
 
 /// Python explains these inline, next to the field.
@@ -279,7 +291,7 @@ async fn models(State(app): State<App>) -> Reply {
         config("review_reasoning_effort"),
         Some("medium"),
     ]);
-    let body = json!({
+    let mut body = json!({
         "indexing_model": first(&[set("indexing_model"), indexing]),
         "review_model": first(&[set("review_model"), review]),
         "security_model": first(&[set("security_model"), security, set("review_model"), review]),
@@ -301,6 +313,11 @@ async fn models(State(app): State<App>) -> Reply {
         "api_style": style.unwrap_or("chat"),
         "api_style_options": options(&STYLES),
     });
+    // Empty means the step's own default.
+    for (name, yaml) in STEPS {
+        body[name] = json!(store.setting(name).await?.unwrap_or_default());
+        body[format!("config_{name}")] = json!(config(yaml).unwrap_or_default());
+    }
     Ok(Json(body).into_response())
 }
 
@@ -359,6 +376,20 @@ async fn save_models(
         ("api_style", style),
         ("setup_complete", "true".into()),
     ];
+    // Older clients do not send these, which must not reset them.
+    for (name, _) in STEPS {
+        let Some(effort) = body.rest.get(name) else {
+            continue;
+        };
+        let known = EFFORTS.iter().map(|(value, _)| *value).chain([""]);
+        match effort.as_str().filter(|s| known.clone().any(|k| k == *s)) {
+            Some(effort) => values.push((name, effort.into())),
+            None => {
+                let reason = format!("{effort} is not a valid {name}.");
+                return fail(StatusCode::BAD_REQUEST, reason);
+            }
+        }
+    }
     match body.rest.get("indexing_temperature") {
         None => {}
         Some(Value::Null) => values.push(("indexing_temperature", String::new())),

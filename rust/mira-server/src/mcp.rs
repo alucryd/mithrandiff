@@ -373,7 +373,14 @@ impl Caller<'_> {
                 let id = rule_id.to_string();
                 self.get(path(LEARNED, &owner, &repo, &[&id])?).await
             }
-            Tool::GetSettings {} => self.settings().await,
+            Tool::GetSettings {} => {
+                let mut settings = self.settings().await?;
+                // For the dashboard's form.
+                if let Some(settings) = settings.as_object_mut() {
+                    settings.retain(|key, _| matches!(&**key, "effective" | "overrides"));
+                }
+                Ok(settings)
+            }
             Tool::GetModels { include_catalog } => {
                 let mut models = self.get(local("/api/settings/models")).await?;
                 if let Some(models) = models.as_object_mut().filter(|_| !include_catalog) {

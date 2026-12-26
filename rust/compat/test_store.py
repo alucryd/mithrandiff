@@ -390,6 +390,7 @@ def dashboard(database):
     app.set_setting("review_model", "")
     app.set_setting("security_model", "")
     app.set_setting("review_thinking_mode", "")
+    app.set_setting("walkthrough_thinking_mode", "")
     app._exec("DELETE FROM repos")
 
 
@@ -443,6 +444,21 @@ def test_dashboard_settings_apply_without_a_restart(serve, database, dashboard):
         assert call.body["model"] == "from-dashboard"
         call.reply(two)
         assert sim.result()["result"]["confidence"]["gate_failed"] is True
+
+
+def test_steps_think_as_the_dashboard_says(serve, database, dashboard):  # noqa: F811
+    url, app, _ = database
+    app.set_setting("walkthrough_thinking_mode", "low")
+    llm = {"walkthrough_reasoning_effort": "max"}
+    with serve(publish=True, database=url, llm=llm) as sim:
+        sim.webhook(59)
+        review = sim.call()
+        review.reply()
+        described = sim.call()
+        described.reply('{"summary":"Updates totals."}')
+        sim.result()
+    assert review.body["reasoning_effort"] == "medium"
+    assert described.body["reasoning_effort"] == "low"
 
 
 def test_failed_security_pass_from_the_dashboard_model(serve, database, dashboard):  # noqa: F811

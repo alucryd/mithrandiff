@@ -7,6 +7,7 @@ use crate::{
     command::{Actor, Inline},
     delivery::metadata,
     github::Thread,
+    model::Steps,
     settings::Dashboard,
 };
 use mira_core::{
@@ -278,6 +279,9 @@ impl Store {
              (SELECT value FROM settings WHERE key='review_model'), \
              (SELECT value FROM settings WHERE key='security_model'), \
              (SELECT value FROM settings WHERE key='review_thinking_mode'), \
+             (SELECT value FROM settings WHERE key='security_thinking_mode'), \
+             (SELECT value FROM settings WHERE key='critique_thinking_mode'), \
+             (SELECT value FROM settings WHERE key='walkthrough_thinking_mode'), \
              (SELECT value FROM settings WHERE key='indexing_model'), \
              (SELECT value FROM settings WHERE key='indexing_temperature'), \
              (SELECT base_branch_policy FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3)",
@@ -287,16 +291,31 @@ impl Store {
         .bind(name)
         .fetch_one(&self.pool);
         // Webhooks wait for this and GitHub gives up after 10 seconds.
-        let (overrides, model, security, thinking, indexing, temperature, branches) =
-            tokio::time::timeout(Duration::from_secs(3), query)
-                .await
-                .map_err(|_| "database timed out")?
-                .map_err(failed)?;
+        let (
+            overrides,
+            model,
+            security,
+            thinking,
+            guarding,
+            critique,
+            walkthrough,
+            indexing,
+            temperature,
+            branches,
+        ) = tokio::time::timeout(Duration::from_secs(3), query)
+            .await
+            .map_err(|_| "database timed out")?
+            .map_err(failed)?;
         Ok(Dashboard {
             overrides,
             model,
             security,
             thinking,
+            steps: Steps {
+                security: guarding,
+                critique,
+                walkthrough,
+            },
             indexing,
             temperature,
             branches,

@@ -1,6 +1,12 @@
 //! Settings an admin can change while the server runs. The dashboard's values
 //! replace the deployment YAML's, as in Python.
-use crate::{Result, local::Local, model::Model, walkthrough::Mode, webhook::Policy};
+use crate::{
+    Result,
+    local::Local,
+    model::{Model, Steps},
+    walkthrough::Mode,
+    webhook::Policy,
+};
 use mira_core::{
     confidence::Score,
     review::{Config, Plan},
@@ -15,6 +21,7 @@ pub(crate) struct Dashboard {
     pub model: Option<String>,
     pub security: Option<String>,
     pub thinking: Option<String>,
+    pub steps: Steps,
     pub indexing: Option<String>,
     /// For indexing, as JSON.
     pub temperature: Option<String>,
@@ -140,6 +147,7 @@ impl Settings {
             &set(&dashboard.security),
             &set(&dashboard.thinking),
         );
+        let model = model.with_steps(&dashboard.steps);
         let model = model.with_indexing(&set(&dashboard.indexing), &set(&dashboard.temperature));
         let model = match local {
             Some(local) => model.with(&local.model, "", ""),

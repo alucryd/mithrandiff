@@ -175,11 +175,11 @@ Rules and conventions come on top of `llm.max_context_tokens`, so leave room for
 With the [shared database](#share-review-history-with-python), values set in the
 dashboard replace those in the deployment YAML. Either server can save them.
 
-- **Settings page:** every `filter` and `review` option Rust supports. Lists
-  replace the YAML's list. Endpoints, credentials and `commands` come only from
-  the YAML.
-- **Models page:** the review model, which Rust uses for every request, and the
-  [thinking mode](#thinking-mode). The API style and the other models are ignored.
+- **Settings > Review:** every `filter` and `review` option Rust supports. Lists
+  replace the YAML's list. **Reset** goes back to the YAML's value. Endpoints,
+  credentials and `commands` come only from the YAML. The page needs the Rust server.
+- **Settings > Models:** the models for reviews, the security pass and indexing, and the
+  [thinking modes](#thinking-mode). The API style is ignored.
 - **Review Policy tab of a repository:** its destination branches for automatic
   reviews.
 
@@ -625,7 +625,15 @@ rules are included, so findings that enforce them are not graded as style.
 As in Python, reviews, walkthroughs and questions ask the model to think with
 `reasoning_effort: medium`. Set `llm.review_reasoning_effort` to `low`, `high`,
 `xhigh`, `max` or `off`, or choose a mode in the dashboard. Fix verification,
-the self-check, thread replies and rule learning never ask for thinking.
+thread replies and rule learning never ask for thinking.
+
+Three steps can have their own mode, also in the dashboard:
+
+| Setting under `llm` | Step | Default |
+| --- | --- | --- |
+| `security_reasoning_effort` | Security pass | Same as reviews |
+| `critique_reasoning_effort` | [Self-check](#check-findings-before-posting) | `off` |
+| `walkthrough_reasoning_effort` | Walkthrough and merge score | Same as reviews |
 
 - `llm.temperature` is not sent while thinking, because some models refuse it.
 - If the endpoint answers 400 and mentions reasoning, Mira logs it and continues

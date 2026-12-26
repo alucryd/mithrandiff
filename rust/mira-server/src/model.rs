@@ -32,6 +32,19 @@ static PROVIDERS: LazyLock<Value> = LazyLock::new(|| {
         .expect("valid embedded providers")
 });
 
+/// How hard to think in the steps that can differ from the review. Empty means
+/// unset.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Steps {
+    #[serde(rename = "security_reasoning_effort")]
+    pub security: Option<String>,
+    #[serde(rename = "critique_reasoning_effort")]
+    pub critique: Option<String>,
+    #[serde(rename = "walkthrough_reasoning_effort")]
+    pub walkthrough: Option<String>,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
@@ -47,6 +60,9 @@ pub(crate) struct Settings {
     fallback_model: Option<String>,
     prompt_caching: bool,
     review_reasoning_effort: Option<String>,
+    /// These replace it for one step. The self-check does not think without one.
+    #[serde(flatten)]
+    steps: Steps,
     api_key_env: String,
     temperature: f64,
     max_tokens: u32,
@@ -70,6 +86,7 @@ impl Default for Settings {
             fallback_model: None,
             prompt_caching: true,
             review_reasoning_effort: None,
+            steps: Steps::default(),
             api_key_env: String::new(),
             temperature: 0.2,
             max_tokens: 16384,
@@ -407,6 +424,30 @@ impl Model {
         self
     }
 
+    /// Apply the dashboard's choices for single steps.
+    pub fn with_steps(mut self, chosen: &Steps) -> Self {
+        let steps = &mut self.settings.steps;
+        for (step, chosen) in [
+            (&mut steps.security, &chosen.security),
+            (&mut steps.critique, &chosen.critique),
+            (&mut steps.walkthrough, &chosen.walkthrough),
+        ] {
+            if chosen.as_deref().is_some_and(|s| !s.is_empty()) {
+                step.clone_from(chosen);
+            }
+        }
+        self
+    }
+
+    /// The same model for one step, which may think more or less.
+    fn step(&self, effort: Option<&String>) -> Self {
+        let mut model = self.clone();
+        if let Some(effort) = effort.filter(|s| !s.is_empty()) {
+            model.settings.review_reasoning_effort = Some(effort.clone());
+        }
+        model
+    }
+
     pub fn with_indexing(mut self, name: &str, stored: &str) -> Self {
         if !name.is_empty() {
             self.settings.indexing_model = Some(name.into());
@@ -576,7 +617,7 @@ impl Model {
     /// The model for the security pass, and the review model to fall back to if
     /// they differ. Neither uses the configured temperature.
     fn security(&self) -> (Self, Option<Self>) {
-        let mut review = self.clone();
+        let mut review = self.step(self.settings.steps.security.as_ref());
         review.settings.temperature = 0.0;
         let name = self.settings.security_model.as_deref().unwrap_or_default();
         if name.trim().is_empty() || name == self.name() {
@@ -668,7 +709,12 @@ impl Model {
         if let Some(critic) = critic
             && let Some(messages) = critic.messages(&outcome.comments)
         {
-            let reply = self.complete(messages, &usage, Some(0.0), true).await;
+            let effort = self.settings.steps.critique.as_ref();
+            let mut model = self.step(effort);
+            model.settings.temperature = 0.0;
+            // A given temperature means not thinking.
+            let fixed = effort.is_none_or(|s| s.is_empty()).then_some(0.0);
+            let reply = model.complete(messages, &usage, fixed, true).await;
             // A failed check says nothing about the findings, so keep them all.
             if let Err(reason) =
                 reply.and_then(|s| critic.apply(&s, &mut outcome).map_err(Into::into))
@@ -681,7 +727,8 @@ impl Model {
         if let Some(messages) = prompt
             && outcome.failed_chunks < outcome.total_chunks
         {
-            let (found, error) = self.describe(messages, &usage, gated).await;
+            let model = self.step(self.settings.steps.walkthrough.as_ref());
+            let (found, error) = model.describe(messages, &usage, gated).await;
             described = found;
             if let Some(reason) = error {
                 errors.push(json!({"stage":"walkthrough","reason":reason}));

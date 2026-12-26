@@ -403,29 +403,29 @@ and rollback steps in this document describe the port and no longer limit new wo
 
 ### Small fixes
 
-1. **Files that were not reviewed fail the merge check.** With a minimum confidence of 5,
+1. **Done.** **Files that were not reviewed fail the merge check.** With a minimum confidence of 5,
    that first review passed at 5/5 after reading only a JSON file, because both Rust files
    were over `review.max_file_size`. Files left out by `filter.max_files` were not even
    reported. Python does the same. Without a minimum, the check still passes and gives the
    number of files.
-2. **Waiting reviews show a queued check.** With `max_concurrent_reviews`, nothing on the
+2. **Done.** **Waiting reviews show a queued check.** With `max_concurrent_reviews`, nothing on the
    pull request says that a review is coming. The queued check becomes the review's own. It
    moves to the new commit on a push, and closes on a merge or shutdown.
-3. **Learnings written by a person come first.** Ten reach the prompt, sorted by the
+3. **Done.** **Learnings written by a person come first.** Ten reach the prompt, sorted by the
    number of comments behind them. That is zero for written ones, so approving Mira's
    suggestions pushes them out.
 
 ### Settings
 
-4. **Edit every review setting in the dashboard.** The page shows 15 of about 47 filter
-   and review settings. The API already checks the rest against `options.json`, so build
-   the page from it. Hide settings Rust does not use, such as `overlap` and
-   `max_chunks_per_review`. The database, keys, model endpoint and command permissions
-   stay in the file.
-5. **Thinking per step.** Today one level covers the review, the security pass and the
-   walkthrough. The self-check never thinks, although it decides which findings to drop.
-   Add levels for security, the self-check and the walkthrough. By default, nothing
-   changes. The dependency check, summaries and thread resolution stay without.
+4. **Done.** **Edit every review setting in the dashboard.** The page takes types and
+   limits from the API. It shows 36 settings and leaves out the ones Rust ignores:
+   `overlap`, `max_chunks_per_review`, `second_look`, `ensemble_runs`,
+   `ensemble_temperature`, `jit_java_go` and `python_call_verification`. A test compares
+   the page with `options.json`. The database, keys, model endpoint and command
+   permissions stay in the file. The page no longer works with the Python server.
+5. **Done.** **[Thinking per step](README.md#thinking-mode).** The security pass, the
+   self-check and the walkthrough have their own level. By default, nothing changes. The
+   MCP tool `set_models` leaves them as they are.
 
 ### One list of rules
 
@@ -460,7 +460,10 @@ and rollback steps in this document describe the port and no longer limit new wo
    model spends its time on what changed.
 9. **A test set from past pull requests.** Replay accepted and rejected findings to
    compare models, thinking levels and prompts. Do this before tuning any of them.
-10. **Files cut to fit the context.** A single file larger than `max_context_tokens` loses
+10. **Second look.** The live installation turns on `review.second_look`, which Rust
+    ignores. After a review is submitted, it asks once more for defects the model held
+    back. Port it from `_second_look` in `src/mira/core/passes.py`.
+11. **Files cut to fit the context.** A single file larger than `max_context_tokens` loses
     its last hunks, yet counts as reviewed. Split it over several requests.
 
 ### Embeddings: not now
