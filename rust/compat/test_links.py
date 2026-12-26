@@ -54,8 +54,7 @@ def org(clean, tmp_path, monkeypatch):  # noqa: F811
     yield url, app, add, lambda: TestClient(server)
     for table in ("repos", "files", "symbols", "symbol_refs", "external_refs"):
         app._exec(f"DELETE FROM {table}")
-    for table in ("relationship_overrides", "custom_edges"):
-        app._exec(f"DROP TABLE IF EXISTS {table}")
+    app._exec("TRUNCATE relationship_overrides, custom_edges RESTART IDENTITY")
 
 
 def normal(body):
@@ -185,10 +184,8 @@ def test_only_admins_edit_links(org, both):
 
     for method, path, body in edits:
         assert same(method, path, "ann", **body)[0] == 403
-    # Nothing was edited yet, and reading does not create the tables.
     for path in ("overrides", "custom"):
         assert same("GET", f"{URL}/{path}") == (200, [])
-    assert app._rows("SELECT to_regclass('custom_edges')") == [(None,)]
 
     assert same(*edits[0][:2], "admin", **edits[0][2])[0] == 200
     assert same("GET", URL)[1]["edges"] == []

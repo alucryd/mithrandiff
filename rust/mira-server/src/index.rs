@@ -52,15 +52,6 @@ impl Store {
     pub async fn begin_index(&self, repo: &str) -> Result<bool> {
         let (owner, repo) = names(repo)?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        // Python also creates this table on its first run. The lock is there
-        // because simultaneous attempts fail.
-        for query in [
-            "SELECT pg_advisory_xact_lock(hashtext('mira.index_runs'), 371)",
-            "CREATE TABLE IF NOT EXISTS index_runs (owner TEXT NOT NULL, repo TEXT NOT NULL, \
-             token TEXT NOT NULL, pending BOOLEAN NOT NULL, PRIMARY KEY (owner, repo))",
-        ] {
-            sqlx::query(query).execute(&mut *tx).await.map_err(failed)?;
-        }
         let unfinished: Option<bool> =
             sqlx::query_scalar("SELECT pending FROM index_runs WHERE owner=$1 AND repo=$2")
                 .bind(owner)

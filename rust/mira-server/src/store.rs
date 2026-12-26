@@ -1,5 +1,4 @@
-//! Review history in the Python service's database, so either backend can
-//! continue from the other. Never creates or migrates tables, except `index_runs`.
+//! The database, which can be one that the Python server used before.
 // shortcut: PostgreSQL only. SQLite needs a second implementation, because it
 // splits these tables across `_app.db` and one file per repository.
 use crate::{
@@ -20,7 +19,11 @@ use mira_core::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Postgres, Transaction, postgres::PgPoolOptions};
+use sqlx::{
+    PgPool, Postgres, SqlSafeStr, Transaction,
+    migrate::{MigrateError, Migration, MigrationType, Migrator},
+    postgres::PgPoolOptions,
+};
 use std::{
     collections::BTreeSet,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -188,46 +191,38 @@ impl Store {
             .connect(url)
             .await
             .map_err(failed)?;
-        for check in [
-            "SELECT owner, repo, rule_text, source_signal, category, path_pattern, sample_count, active, status, created_by FROM learned_rules LIMIT 0",
-            "SELECT owner, repo, title, content, updated_at FROM review_context LIMIT 0",
-            "SELECT title, content, enabled, updated_at FROM global_rules LIMIT 0",
-            "SELECT key, value FROM settings LIMIT 0",
-            "SELECT id, owner, repo, name, kind, version, file_path, is_dev, updated_at, scan_eligible FROM package_manifests LIMIT 0",
-            "SELECT platform, owner, repo, status, index_mode, files_indexed, file_count_estimate, installation_id, error, last_indexed_at, private, base_branch_policy, conventions FROM repos LIMIT 0",
-            "SELECT owner, repo, path, language, summary, content_hash, loc, updated_at FROM files LIMIT 0",
-            "SELECT owner, repo, file_path, name, kind, signature, description FROM symbols LIMIT 0",
-            "SELECT owner, repo, source_path, target_path FROM imports LIMIT 0",
-            "SELECT owner, repo, source_path, source_symbol, target_path, target_symbol FROM symbol_refs LIMIT 0",
-            "SELECT owner, repo, file_path, kind, target, description FROM external_refs LIMIT 0",
-            "SELECT owner, repo, path, summary, file_count, updated_at FROM directories LIMIT 0",
-            "SELECT owner, repo, package_name, package_version, cve_id, severity, last_seen_at FROM vulnerabilities LIMIT 0",
-            "SELECT created_at, platform, repository, pr_number, event, filter_name, reason, delivery_hash, installation_id FROM webhook_skips LIMIT 0",
-            "SELECT scope_hash, deleted_at FROM webhook_skip_deletions LIMIT 0",
-            "SELECT installation_id, owner FROM pending_uninstalls LIMIT 0",
-            "SELECT owner, repo, pr_number, comment_category, signal, actor, pr_author FROM feedback_events LIMIT 0",
-            "SELECT owner, repo, pr_number, author_avatar_url, github_comment_id, in_reply_to_id FROM pr_replies LIMIT 0",
-            "SELECT owner, repo, pr_number, author, author_avatar_url, reviewed_paths, outcome_json FROM review_events LIMIT 0",
-            "SELECT id, username, password_hash, is_admin, theme, last_login_at FROM users LIMIT 0",
-            "SELECT token, user_id, expires_at FROM sessions LIMIT 0",
-            "SELECT id, token_hash, user_id, name, access, created_at, expires_at FROM mcp_api_keys LIMIT 0",
-            "SELECT id, provider, external_login, external_id, avatar_url, is_bot FROM contributors LIMIT 0",
-            "SELECT contributor_id, owner, repo, kind, external_key, event_at, event_day FROM contributions LIMIT 0",
-            "SELECT contributor_id, day, commits, prs_opened, prs_merged, reviews, total FROM contribution_days LIMIT 0",
-            "SELECT owner, repo, number, state, draft, first_review_at, merged_at, closed_at FROM pull_requests LIMIT 0",
-            "SELECT owner, repo, pr_number, reviewer, requested_at, responded_at, state, bare_approval FROM pr_reviewers LIMIT 0",
-            "SELECT owner, repo, review_id, severity, github_comment_id FROM review_comments LIMIT 0",
-            "SELECT platform, owner, repo, pr_number, total_paths, reviewed_paths, skipped_paths, chunk_index, last_reviewed_sha FROM pr_review_progress LIMIT 0",
-        ] {
-            sqlx::query(check).execute(&pool).await.map_err(|e| {
-                if matches!(e, sqlx::Error::Database(_)) {
-                    "database schema is missing or outdated. Start the Python server on it once"
-                } else {
-                    failed(e)
-                }
-            })?;
-        }
         Ok(Self { pool })
+    }
+
+    /// Create or update the tables, whether Python or an older version made them.
+    pub async fn migrate(&self) -> Result<()> {
+        // Released ones must never change, not even a comment. Add another instead.
+        let migrations = [(
+            1,
+            "tables of the Python server",
+            include_str!("../migrations/0001_python.sql"),
+        )];
+        let migrations = migrations.map(|(version, name, sql)| {
+            let sql = sql.into_sql_str();
+            Migration::new(version, name.into(), MigrationType::Simple, sql, false)
+        });
+        let done = Migrator::with_migrations(migrations.into())
+            .run(&self.pool)
+            .await;
+        done.map_err(|error| match error {
+            MigrateError::Execute(e) | MigrateError::ExecuteMigration(e, _) => {
+                failed(e);
+                "could not create or update the database tables"
+            }
+            _ => "the database was updated by another version of Mira. Use the newest one",
+        })
+    }
+
+    pub async fn has_admin(&self) -> Result<bool> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE is_admin)")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(failed)
     }
 
     pub async fn progress(&self, pr: &PullRequest) -> Result<Option<Progress>> {

@@ -209,11 +209,11 @@ def start(mira, tmp_path, url):
 
 def test_refuses_an_unusable_database(mira, tmp_path, database):
     url, app, _ = database
-    app._exec("ALTER TABLE pr_review_progress RENAME COLUMN chunk_index TO moved")
+    app._exec("UPDATE _sqlx_migrations SET version = version + 1000")
     try:
-        assert "schema is missing or outdated" in start(mira, tmp_path, url)
+        assert "updated by another version of Mira" in start(mira, tmp_path, url)
     finally:
-        app._exec("ALTER TABLE pr_review_progress RENAME COLUMN moved TO chunk_index")
+        app._exec("UPDATE _sqlx_migrations SET version = version - 1000")
     error = start(mira, tmp_path, "sqlite:///secret-path/app.db")
     assert "SQLite is not supported yet" in error and "secret-path" not in error
 

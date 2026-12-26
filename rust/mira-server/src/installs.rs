@@ -230,11 +230,6 @@ const RENAMED: [&str; 18] = [
     "pr_reviewers",
 ];
 
-async fn exists(tx: &mut PgConnection, table: &str) -> Result<bool> {
-    let query = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL").bind(table);
-    query.fetch_one(tx).await.map_err(failed)
-}
-
 /// Clear skipped webhooks with one of these scopes. The marks stop decisions
 /// still under way from coming back, also in Python.
 async fn forget(tx: &mut PgConnection, scopes: &[String]) -> Result<()> {
@@ -340,30 +335,26 @@ impl Store {
                 "UPDATE {table} SET repo=$3 WHERE owner=$1 AND repo=$2"
             ));
         }
-        if exists(&mut tx, "index_runs").await? {
-            statements.push(
-                "DELETE FROM index_runs WHERE owner=$1 AND repo=$3 \
-                 AND EXISTS (SELECT 1 FROM index_runs WHERE owner=$1 AND repo=$2)"
-                    .into(),
-            );
-            statements.push("UPDATE index_runs SET repo=$3 WHERE owner=$1 AND repo=$2".into());
-        }
-        if exists(&mut tx, "relationship_overrides").await? {
-            for (end, other) in [
-                ("source_repo", "target_repo"),
-                ("target_repo", "source_repo"),
-            ] {
-                // A decision under the new name wins.
+        statements.push(
+            "DELETE FROM index_runs WHERE owner=$1 AND repo=$3 \
+             AND EXISTS (SELECT 1 FROM index_runs WHERE owner=$1 AND repo=$2)"
+                .into(),
+        );
+        statements.push("UPDATE index_runs SET repo=$3 WHERE owner=$1 AND repo=$2".into());
+        for (end, other) in [
+            ("source_repo", "target_repo"),
+            ("target_repo", "source_repo"),
+        ] {
+            // A decision under the new name wins.
+            statements.push(format!(
+                "DELETE FROM relationship_overrides o WHERE {end}=$1||'/'||$2 AND EXISTS \
+                 (SELECT 1 FROM relationship_overrides n WHERE n.{end}=$1||'/'||$3 \
+                 AND n.{other}=o.{other})"
+            ));
+            for table in ["relationship_overrides", "custom_edges"] {
                 statements.push(format!(
-                    "DELETE FROM relationship_overrides o WHERE {end}=$1||'/'||$2 AND EXISTS \
-                     (SELECT 1 FROM relationship_overrides n WHERE n.{end}=$1||'/'||$3 \
-                     AND n.{other}=o.{other})"
+                    "UPDATE {table} SET {end}=$1||'/'||$3 WHERE {end}=$1||'/'||$2"
                 ));
-                for table in ["relationship_overrides", "custom_edges"] {
-                    statements.push(format!(
-                        "UPDATE {table} SET {end}=$1||'/'||$3 WHERE {end}=$1||'/'||$2"
-                    ));
-                }
             }
         }
         for statement in statements {

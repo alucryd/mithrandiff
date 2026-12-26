@@ -133,7 +133,7 @@ one at a time.
   authorization rules. Two intentional differences: a handle must match in
   full, so `@mira-bot review` works when the bot is also named `mira`, and
   `help` lists only the commands Rust supports.
-- Done for PostgreSQL. [Shared review history](README.md#share-review-history-with-python)
+- Done for PostgreSQL. [Shared review history](README.md#set-up-the-database)
   stores delivery outcomes, diagnostics, findings and file progress in Python's
   tables, and `review-rest` continues from either backend.
 - Not needed here, as this fork runs on PostgreSQL. Add SQLite as a second implementation inside
@@ -215,8 +215,9 @@ answered within 10 ms, and a push stopped the old request in 11 ms. Repeat it wi
 ### 5 · Existing data, dashboard and MCP
 
 - Done for existing PostgreSQL databases: the tests share one with Python in both
-  directions. Still open: create the tables and the first admin of a new one, which
-  Python does.
+  directions. Rust also creates the tables and the first admin of a new one, and updates
+  those of any earlier Python version. Unlike Python, it needs `ADMIN_PASSWORD` for the
+  first admin and never writes a generated password to a file.
 - Only for SQLite: respect `MIRA_INDEX_DIR`. Without it the dashboard uses `./data/indexes/_app.db`
   relative to the working directory while repository indexes default to
   `/data/indexes`. Preserve `_relationships.db`, platform prefixes such as
@@ -446,9 +447,9 @@ and rollback steps in this document describe the port and no longer limit new wo
    this category"), as they tell the model nothing new. Conventions stay separate, since
    they are read from the repository's own files.
 
-   This changes the database, so Rust must first be able to create and update its own
-   tables, starting from an empty database or from Python's. Copy the old rows and leave
-   the old tables. Keep the MCP learning tools working.
+   This changes the database. Rust now creates and updates its own tables, starting from an
+   empty database or from Python's, so add a migration. Copy the old rows and leave the
+   old tables. Keep the MCP learning tools working.
 
 ### Better reviews
 

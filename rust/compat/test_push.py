@@ -30,9 +30,9 @@ def repo(database):
         "directories",
         "package_manifests",
         "webhook_skips",
+        "index_runs",
     ):
         app._exec(f"DELETE FROM {table}")
-    app._exec("DROP TABLE IF EXISTS index_runs")
     app._exec("DELETE FROM repos")
     app._exec("DELETE FROM settings WHERE key IN ('indexing_model', 'indexing_temperature')")
     app.register_repo("demo", "repo", 17)

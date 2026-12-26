@@ -132,6 +132,22 @@ async fn hash(password: String) -> Result<String> {
     .await
 }
 
+/// A database without an admin gets one.
+pub(crate) async fn first_admin(store: &Store, password: Option<String>) -> Result<()> {
+    if store.has_admin().await? {
+        return Ok(());
+    }
+    let password = password
+        .filter(|p| !p.is_empty())
+        .ok_or("the database has no admin yet. Set ADMIN_PASSWORD to create one")?;
+    store
+        .create_user("admin", &hash(password).await?, true)
+        .await?
+        .ok_or("the user admin exists but is not an admin")?;
+    eprintln!("Mira created the user admin with ADMIN_PASSWORD");
+    Ok(())
+}
+
 async fn authenticate(store: &Store, name: &str, password: String) -> Result<Option<User>> {
     let (user, stored) = match store.credentials(name).await? {
         Some((user, stored)) => (Some(user), stored),

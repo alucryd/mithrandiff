@@ -37,14 +37,6 @@ macro_rules! ready {
     };
 }
 
-/// No rows if no admin has edited a link yet, as the first edit creates the tables.
-fn edited<T>(rows: sqlx::Result<Vec<T>>) -> sqlx::Result<Vec<T>> {
-    match rows {
-        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("42P01") => Ok(vec![]),
-        rows => rows,
-    }
-}
-
 impl Store {
     /// The indexed repositories and the links between them, or only the links to
     /// one repository.
@@ -80,11 +72,11 @@ impl Store {
                 (repo, reference)
             });
         let custom = query_as("SELECT source_repo, target_repo FROM custom_edges");
-        let custom = edited(custom.fetch_all(pool).await)?;
+        let custom = custom.fetch_all(pool).await?;
         let denied = query_as(
             "SELECT source_repo, target_repo FROM relationship_overrides WHERE status='denied'",
         );
-        let denied = edited(denied.fetch_all(pool).await)?;
+        let denied = denied.fetch_all(pool).await?;
         let denied = denied.into_iter().collect();
         let mut edges = edges(&repos, refs.collect(), custom, &denied);
         edges.retain(|edge| to.is_none_or(|to| edge.target == to));
@@ -121,24 +113,6 @@ impl Store {
         ))
         .fetch_all(&self.pool)
         .await
-    }
-
-    /// Python keeps these in a SQLite file, which Rust does not read. The lock is
-    /// there because simultaneous attempts fail.
-    async fn create_link_tables(&self) -> sqlx::Result<()> {
-        let mut tx = self.pool.begin().await?;
-        for statement in [
-            "SELECT pg_advisory_xact_lock(hashtext('mira.links'), 371)",
-            "CREATE TABLE IF NOT EXISTS relationship_overrides (source_repo TEXT NOT NULL, \
-             target_repo TEXT NOT NULL, status TEXT NOT NULL, \
-             created_at DOUBLE PRECISION NOT NULL, PRIMARY KEY (source_repo, target_repo))",
-            "CREATE TABLE IF NOT EXISTS custom_edges (id SERIAL PRIMARY KEY, \
-             source_repo TEXT NOT NULL, target_repo TEXT NOT NULL, reason TEXT NOT NULL, \
-             created_at DOUBLE PRECISION NOT NULL)",
-        ] {
-            query(statement).execute(&mut *tx).await?;
-        }
-        tx.commit().await
     }
 }
 
@@ -270,7 +244,7 @@ async fn overrides(State(app): State<App>) -> Reply {
     let rows = query_scalar::<_, Value>(
         "SELECT to_jsonb(o) FROM relationship_overrides o ORDER BY created_at",
     );
-    let rows = read(async { edited(rows.fetch_all(&store.pool).await) }).await?;
+    let rows = read(rows.fetch_all(&store.pool)).await?;
     Ok(Json(rows).into_response())
 }
 
@@ -285,7 +259,6 @@ async fn set_override(
         return Err(Failure(StatusCode::BAD_REQUEST, "detail", message));
     }
     let store = store(&app)?;
-    read(store.create_link_tables()).await?;
     let row = query_scalar::<_, Value>(
         "INSERT INTO relationship_overrides AS o VALUES ($1, $2, $3, $4) \
          ON CONFLICT (source_repo, target_repo) DO UPDATE SET status=EXCLUDED.status, \
@@ -305,7 +278,6 @@ async fn remove_override(
 ) -> Reply {
     admin(&user)?;
     let store = store(&app)?;
-    read(store.create_link_tables()).await?;
     let row = query("DELETE FROM relationship_overrides WHERE source_repo=$1 AND target_repo=$2")
         .bind(text(&link.source_repo))
         .bind(text(&link.target_repo));
@@ -316,7 +288,7 @@ async fn remove_override(
 async fn customs(State(app): State<App>) -> Reply {
     let store = store(&app)?;
     let rows = query_scalar::<_, Value>("SELECT to_jsonb(c) FROM custom_edges c ORDER BY id");
-    let rows = read(async { edited(rows.fetch_all(&store.pool).await) }).await?;
+    let rows = read(rows.fetch_all(&store.pool)).await?;
     Ok(Json(rows).into_response())
 }
 
@@ -327,7 +299,6 @@ async fn add_custom(
 ) -> Reply {
     admin(&user)?;
     let store = store(&app)?;
-    read(store.create_link_tables()).await?;
     let row = query_scalar::<_, Value>(
         "INSERT INTO custom_edges AS c (source_repo, target_repo, reason, created_at) \
          VALUES ($1, $2, $3, $4) RETURNING to_jsonb(c)",
@@ -346,7 +317,6 @@ async fn remove_custom(
 ) -> Reply {
     admin(&user)?;
     let store = store(&app)?;
-    read(store.create_link_tables()).await?;
     let row = query("DELETE FROM custom_edges WHERE id=$1").bind(id);
     read(row.execute(&store.pool)).await?;
     done()

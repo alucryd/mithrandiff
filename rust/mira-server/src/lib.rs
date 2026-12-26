@@ -76,6 +76,8 @@ pub struct Options {
     pub show_findings: bool,
     pub publish: bool,
     pub database_url: Option<String>,
+    /// For the first admin of a new database.
+    pub admin_password: Option<String>,
     /// The built dashboard. Without it only webhooks are served.
     pub ui_dist: Option<PathBuf>,
     /// Serves tools at `/mcp`. True if they may also change things.
@@ -235,7 +237,15 @@ async fn prepare(
     let settings = Settings::new(&document, model.clone(), options.publish || local.is_some())?;
     let store = match options.database_url.as_deref().map(str::trim) {
         None | Some("") => None,
-        Some(url) => Some(store::Store::open(url).await?),
+        Some(url) => {
+            let store = store::Store::open(url).await?;
+            // The command line only uses what the server set up.
+            if local.is_none() {
+                store.migrate().await?;
+                dashboard::first_admin(&store, options.admin_password).await?;
+            }
+            Some(store)
+        }
     };
     let (tx, rx) = mpsc::channel(256);
     let (scans, indexed) = mpsc::unbounded_channel();

@@ -442,7 +442,7 @@ def test_renamed_repository_keeps_everything(connect, repo):  # noqa: F811
     with launch(app=True) as sim, admin(sim) as client, psycopg.connect(url) as conn:
         conn.autocommit = True
         conn.execute("SET session_replication_role = replica")  # Without foreign keys.
-        PgIndexStore("demo", "repo", url).claim_index_run()  # Creates its table.
+        PgIndexStore("demo", "repo", url).claim_index_run()
         edge = {"source_repo": "demo/repo", "target_repo": "demo/lib", "reason": "why"}
         made = client.post("/api/relationships/custom", json=edge)
         assert made.status_code == 200, made.text
@@ -490,6 +490,6 @@ def test_renamed_repository_keeps_everything(connect, repo):  # noqa: F811
         finally:
             for table in tables:
                 conn.execute(f"DELETE FROM {table} WHERE owner='demo'")
-            conn.execute("DROP TABLE IF EXISTS relationship_overrides, custom_edges")
+            conn.execute("TRUNCATE relationship_overrides, custom_edges RESTART IDENTITY")
     with launch(publish=False) as sim:
         assert rename("a", "b") == "ignored"

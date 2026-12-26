@@ -15,7 +15,7 @@ Use a test repository with its own webhook. Routing the same events to Python
 and Rust doubles model traffic. The preview sends the PR title, description
 and selected diffs to your configured model. Treat the endpoint and deployment
 file as trusted. It can
-[share Python's PostgreSQL database](#share-review-history-with-python).
+[share Python's PostgreSQL database](#set-up-the-database).
 
 1. Copy [serve.example.yaml](serve.example.yaml) outside the repository. Set
    `llm.base_url` to the API root including any `/v1` suffix, and `llm.model`
@@ -154,7 +154,7 @@ tone and style of everything Mira writes, for example `Write in French.` The
 limit is 4,000 characters. As in Python, the prompt tells the model that these
 instructions never change which findings it reports.
 
-With the [shared database](#share-review-history-with-python), each review also
+With the [shared database](#set-up-the-database), each review also
 follows what is set in the dashboard, served by either server.
 
 - Custom instructions on the [Settings page](#change-settings-in-the-dashboard)
@@ -172,7 +172,7 @@ Rules and conventions come on top of `llm.max_context_tokens`, so leave room for
 
 ## Change settings in the dashboard
 
-With the [shared database](#share-review-history-with-python), values set in the
+With the [shared database](#set-up-the-database), values set in the
 dashboard replace those in the deployment YAML. Either server can save them.
 
 - **Settings > Review:** every `filter` and `review` option Rust supports. Lists
@@ -244,7 +244,7 @@ thread. If it reads the reply as a disagreement, it also resolves the finding,
 provided the author may use `reject`. Threads started by people are never
 resolved.
 
-With the [shared database](#share-review-history-with-python), replies appear in
+With the [shared database](#set-up-the-database), replies appear in
 the Python dashboard and each rejection is stored with the finding's category,
 severity and title, so that Mira can [learn from it](#learn-from-feedback).
 
@@ -257,7 +257,7 @@ with a personal token.
 
 ## Learn from feedback
 
-With `--publish` and the [shared database](#share-review-history-with-python),
+With `--publish` and the [shared database](#set-up-the-database),
 Mira suggests rules in the same way as Python. Each waits in the dashboard until
 an admin approves it. Subscribe to **Pull requests** so merges reach the server.
 
@@ -523,22 +523,27 @@ env_vars = ["MIRA_SESSION"]
 - `--allow-writes` adds the tools that change learnings, settings and models.
 - It answers one request at a time.
 
-## Share review history with Python
+## Set up the database
 
-Set `DATABASE_URL` to the PostgreSQL URL the Python server uses. With `--publish`,
-each finished review adds its outcome, findings and file progress in one
-transaction. The Python dashboard and `review-rest` can then continue from it, and
-Rust continues from Python's progress in the same way. Back up the database first.
+Set `DATABASE_URL` to a PostgreSQL database, either an empty one or the one your Python
+server used. Mira creates or updates its tables when the server starts. Back up an
+existing database first.
 
-- Rust never creates or migrates tables, except `index_runs` for indexing, and
-  `relationship_overrides` and `custom_edges` when an admin first edits a link. It refuses
-  to start if they are missing or outdated. Start the current Python server on the
-  database once to fix that.
+- For a new database, also set `ADMIN_PASSWORD`. It creates the user `admin`. Once there
+  is an admin, it is ignored and you can remove it.
+- The database user must own the tables, and be allowed to create more.
+- If an update fails, nothing changes and the server does not start. It also refuses a
+  database that a newer version has updated.
+- `mira review` never changes the tables. Start the server on the database first.
+
+With `--publish`, each finished review adds its outcome, findings and file progress in one
+transaction. `review-rest` continues from it, also after a review by Python.
+
 - With `--publish`, both servers must use the same GitHub App. Opening the dashboard takes
   repositories off the list that the App cannot see. For a trial with another App, use
   [a copy](packaging/arch/TRIAL.md).
-- Without `--publish` the database is only read, so a trial cannot change the
-  progress Python relies on.
+- Without `--publish`, reviews write nothing to the database. Only the tables are updated,
+  and what people change in the dashboard is saved.
 - An unset `DATABASE_URL` disables history. SQLite is not supported yet and a
   SQLite URL is refused.
 - A failed write does not undo the review. Check `history_saved` in the JSON

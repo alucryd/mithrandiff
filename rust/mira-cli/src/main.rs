@@ -55,9 +55,13 @@ enum Command {
         /// Publish GitHub checks and comment-only reviews on the reviewed commit.
         #[arg(long)]
         publish: bool,
-        /// PostgreSQL database shared with the Python server. Written only with --publish.
+        /// PostgreSQL database for settings, history, the index and the dashboard. Its tables
+        /// are created or updated at the start.
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: Option<String>,
+        /// Password of the user admin, which is created if the database has no admin.
+        #[arg(long, env = "ADMIN_PASSWORD", hide_env_values = true)]
+        admin_password: Option<String>,
         /// Directory of the built dashboard. Serves it with its accounts. A binary that
         /// contains the pages serves those without this, if it has DATABASE_URL.
         #[arg(long, env = "MIRA_UI_DIST")]
@@ -166,6 +170,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
             show_findings,
             publish,
             database_url,
+            admin_password,
             ui_dist,
             mcp,
         } => {
@@ -185,6 +190,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
                 show_findings,
                 publish,
                 database_url,
+                admin_password,
                 ui_dist,
                 mcp: (mcp != "off").then(|| mcp == "read-write"),
             })?;

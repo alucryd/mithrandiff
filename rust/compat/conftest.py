@@ -28,9 +28,28 @@ def mira():
     )
 
 
+def upgrade(mira, root, url, **env):
+    """Start the server once, which creates or updates the tables. Returns its messages."""
+    config = root / "upgrade.yaml"
+    config.write_text("llm: {base_url: 'http://127.0.0.1:9/v1', model: test}")
+    secrets = {"MIRA_GIT_TOKEN": "x", "MIRA_WEBHOOK_SECRET": "x", "DATABASE_URL": url}
+    lines = []
+    with subprocess.Popen(
+        [mira, "serve", "--port", "0", "--config", str(config)],
+        env=secrets | env,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as run:
+        for line in run.stderr:
+            lines.append(line)
+            if "listening on" in line:
+                run.terminate()
+    return "".join(lines)
+
+
 @pytest.fixture(scope="session")
-def database():
-    """A throwaway PostgreSQL cluster holding the schema Python creates."""
+def database(mira):
+    """A throwaway PostgreSQL cluster holding Python's tables, taken over by Rust."""
     installed = sorted(Path("/usr/lib/postgresql").glob("*/bin/initdb"))
     initdb = shutil.which("initdb") or (str(installed[-1]) if installed else None)
     if not initdb:
@@ -51,7 +70,9 @@ def database():
         from mira.index.pg_store import PgIndexStore
 
         app = AppDatabase(url, admin_password="synthetic")
-        yield url, app, PgIndexStore("demo", "repo", url)
+        index = PgIndexStore("demo", "repo", url)
+        assert "listening on" in upgrade(mira, root, url)
+        yield url, app, index
     finally:
         subprocess.run([pg_ctl, "-D", data, "-m", "immediate", "stop"], check=True)
         shutil.rmtree(root)

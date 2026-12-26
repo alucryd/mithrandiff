@@ -31,7 +31,7 @@ Keep both files owned by root with mode 0600. Pacman preserves local edits.
   `llm.model`. The [server guide](../../README.md#run-a-read-only-github-preview)
   explains the settings.
 - `/etc/mira-rust/mira.env` holds the webhook secret, GitHub credentials,
-  optional model key and [database URL](../../README.md#share-review-history-with-python). For a GitHub App, install the PEM where the service
+  optional model key and [database URL](../../README.md#set-up-the-database). For a GitHub App, install the PEM where the service
   account can read it, then set
   `MIRA_GITHUB_PRIVATE_KEY=@/etc/mira-rust/github.pem`.
 
