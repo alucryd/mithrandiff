@@ -124,6 +124,8 @@ pub struct Review {
     pub security_agentic: bool,
     /// How often it may ask for something before it has to submit.
     pub agentic_max_hops: usize,
+    /// Once it did, ask for the findings it held back. Not in the security pass.
+    pub second_look: bool,
     /// Trusted text for every prompt. Never read it from a repository.
     pub custom_instructions: Option<String>,
 }
@@ -149,6 +151,7 @@ impl Default for Review {
             agentic_tools: true,
             security_agentic: true,
             agentic_max_hops: 10,
+            second_look: false,
             custom_instructions: None,
         }
     }

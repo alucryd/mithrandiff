@@ -293,6 +293,21 @@ fn arguments(call: &Value) -> String {
     }
 }
 
+/// Answers a review that the conversation continues after.
+fn receipt(review: &str) -> String {
+    let count = review_object(review).map_or(0, |r| r["comments"].as_array().map_or(0, Vec::len));
+    format!("Recorded {count} comment(s). They will be posted after verification.")
+}
+
+/// The review in a message, submitted or written.
+fn submitted(message: &Value) -> Option<String> {
+    let calls = message["tool_calls"].as_array().into_iter().flatten();
+    calls
+        .filter(|call| call["function"]["name"] == "submit_review")
+        .find_map(|call| submission(&arguments(call)))
+        .or_else(|| submission(message["content"].as_str().unwrap_or_default()))
+}
+
 impl Usage {
     pub fn tokens(&self) -> u64 {
         self.prompt_tokens.load(Relaxed) + self.completion_tokens.load(Relaxed)
@@ -655,13 +670,19 @@ impl Model {
                     let (security, fallback) = (&security, &fallback);
                     async move {
                         let reply = match (pass, fallback) {
-                            (Pass::Review, _) => self.examine(messages, tools, usage).await,
+                            (Pass::Review, _) => {
+                                let again = tools.is_some_and(|t| t.second_look);
+                                self.examine(messages, tools, again, usage).await
+                            }
                             (Pass::Dependency, _) => self.chunk(messages, usage, Some(0.0)).await,
                             (Pass::Security, None) => {
-                                security.examine(messages, guarded, usage).await
+                                security.examine(messages, guarded, false, usage).await
                             }
                             (Pass::Security, Some(fallback)) => {
-                                match security.examine(messages.clone(), guarded, usage).await {
+                                match security
+                                    .examine(messages.clone(), guarded, false, usage)
+                                    .await
+                                {
                                     Err(_) => fallback.chunk(messages, usage, None).await,
                                     reply => reply,
                                 }
@@ -784,11 +805,13 @@ impl Model {
     }
 
     /// Review with tools if there are any and the model can use them. Otherwise,
-    /// or if the endpoint refuses, everything is in one request.
+    /// or if the endpoint refuses, everything is in one request. `again` is for
+    /// a second look, which needs the conversation with tools.
     async fn examine(
         &self,
         messages: Vec<Message>,
         tools: Option<&Tools<'_>>,
+        again: bool,
         usage: &Usage,
     ) -> std::result::Result<String, String> {
         let prompt: usize = messages.iter().map(|m| m.content.chars().count()).sum();
@@ -801,7 +824,13 @@ impl Model {
             && room > 0
             && !self.lacks("tools")
         {
-            match self.investigate(messages.clone(), tools, room, usage).await {
+            let mut talk = messages.clone();
+            let mut turns = vec![];
+            let found = self.investigate(&mut talk, &mut turns, tools, room, again, usage);
+            match found.await {
+                Ok(review) if again => {
+                    return Ok(self.look_again(&talk, turns, review, usage).await);
+                }
                 Ok(review) => return Ok(review),
                 Err(refusal) if !refusal.definitive => return Err(refusal.reason),
                 Err(refusal) => eprintln!(
@@ -814,23 +843,25 @@ impl Model {
     }
 
     /// The model asks for files until it submits its review or runs out of turns.
-    /// `room` is how many characters the conversation may still take.
+    /// `room` is how many characters the conversation may still take. Unless it
+    /// goes `on`, `turns` may end with calls that have no answer.
     async fn investigate(
         &self,
-        mut messages: Vec<Message>,
+        messages: &mut [Message],
+        turns: &mut Vec<Value>,
         tools: &Tools<'_>,
         mut room: usize,
+        on: bool,
         usage: &Usage,
     ) -> std::result::Result<String, Refusal> {
         if let Some(first) = messages.first_mut() {
             first.content += &texts::instructions(tools.turns);
         }
         let mut left = texts::TOTAL;
-        let mut turns: Vec<Value> = vec![];
         let mut answered = false;
         let mut limit = true;
         for _ in 0..tools.turns {
-            let message = match self.turn(&messages, &turns, false, usage).await {
+            let message = match self.turn(messages, turns, false, usage).await {
                 Ok(message) => message,
                 Err(refusal) if !answered => return Err(refusal),
                 // What it has seen is still worth a review.
@@ -852,6 +883,7 @@ impl Model {
             if calls.is_empty() {
                 // Some models write the review instead of submitting it.
                 if let Some(review) = submission(content) {
+                    turns.push(turn);
                     return Ok(review);
                 }
                 if !content.trim().is_empty() {
@@ -863,12 +895,18 @@ impl Model {
             turn["tool_calls"] = json!(calls);
             room = room.saturating_sub(turn.to_string().chars().count());
             turns.push(turn);
+            let mut submitted = None;
             for call in &calls {
                 let name = call["function"]["name"].as_str().unwrap_or_default();
                 let raw = arguments(call);
                 let answer = if name == "submit_review" {
                     match submission(&raw) {
-                        Some(review) => return Ok(review),
+                        Some(review) if !on => return Ok(review),
+                        Some(review) => {
+                            let receipt = receipt(&review);
+                            submitted = Some(review);
+                            receipt
+                        }
                         None => {
                             "[error: the review was not valid JSON with a `comments` array]".into()
                         }
@@ -889,16 +927,16 @@ impl Model {
                     "content":answer}),
                 );
             }
+            if let Some(review) = submitted {
+                return Ok(review);
+            }
         }
         turns.push(json!({"role":"user","content":texts::submit(limit)}));
         for _ in 0..2 {
-            let message = self.turn(&messages, &turns, true, usage).await?;
-            let calls = message["tool_calls"].as_array().into_iter().flatten();
-            let review = calls
-                .filter(|call| call["function"]["name"] == "submit_review")
-                .find_map(|call| submission(&arguments(call)))
-                .or_else(|| submission(message["content"].as_str().unwrap_or_default()));
-            if let Some(review) = review {
+            let message = self.turn(messages, turns, true, usage).await?;
+            if let Some(review) = submitted(&message) {
+                let text = format!("Submitted review:\n{review}");
+                turns.push(json!({"role":"assistant","content":text}));
                 return Ok(review);
             }
             turns.push(json!({"role":"user","content":texts::PROSE}));
@@ -907,6 +945,37 @@ impl Model {
             reason: "no review submitted".into(),
             definitive: true,
         })
+    }
+
+    /// Models often notice a defect and hold it back as minor. Asking about it in
+    /// the same conversation is cheaper than another review. If that fails, the
+    /// review stands.
+    async fn look_again(
+        &self,
+        messages: &[Message],
+        mut turns: Vec<Value>,
+        review: String,
+        usage: &Usage,
+    ) -> String {
+        turns.push(json!({"role":"user","content":texts::second_look()}));
+        let more = match self.turn(messages, &turns, true, usage).await {
+            Ok(message) => submitted(&message).and_then(|raw| review_object(&raw)),
+            Err(refusal) => {
+                eprintln!("Mira second look failed: {}", refusal.reason);
+                None
+            }
+        };
+        let more = more.and_then(|mut found| found["comments"].as_array_mut().map(std::mem::take));
+        let Some(more) = more.filter(|found| !found.is_empty()) else {
+            return review;
+        };
+        let Some(mut whole) = review_object(&review) else {
+            return review;
+        };
+        if let Some(comments) = whole["comments"].as_array_mut() {
+            comments.extend(more);
+        }
+        whole.to_string()
     }
 
     /// The next message of a conversation, from the fallback model if needed.

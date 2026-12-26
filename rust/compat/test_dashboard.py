@@ -614,7 +614,6 @@ HIDDEN = {
     "max_chunks_per_review",
     "overlap",
     "python_call_verification",
-    "second_look",
 }
 
 

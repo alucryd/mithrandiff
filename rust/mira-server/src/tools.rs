@@ -28,6 +28,8 @@ pub(crate) struct Tools<'a> {
     pub turns: usize,
     /// Whether the security pass may use them too.
     pub security: bool,
+    /// Whether to ask for findings the review held back.
+    pub second_look: bool,
     /// Characters of a whole conversation.
     pub room: usize,
     tree: OnceCell<BTreeSet<String>>,
@@ -42,6 +44,7 @@ impl<'a> Tools<'a> {
             changed,
             turns: config.review.agentic_max_hops,
             security: config.review.security_agentic,
+            second_look: config.review.second_look,
             room: config.llm.max_context_tokens.saturating_mul(4),
             tree: OnceCell::new(),
             files: Mutex::default(),

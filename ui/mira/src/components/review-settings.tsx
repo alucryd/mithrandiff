@@ -162,6 +162,11 @@ const GROUPS: { title: string; fields: Field[] }[] = [
         "How often it may ask for something before it has to submit."
       ),
       review(
+        "second_look",
+        "Second look",
+        "Ask once more for problems the model noticed but held back. One more request for each part of the diff. Needs access to the repository."
+      ),
+      review(
         "context_lines",
         "Context lines",
         "Join changes that are at most this far apart."

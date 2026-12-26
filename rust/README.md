@@ -358,6 +358,10 @@ default and takes several model requests** for each part of a diff, one after th
   has to submit what it has.
 - `review.security_agentic: false` turns this off for the security pass only, and
   `review.agentic_tools: false` for all. So does `review.code_context: false`.
+- `review.second_look: true` asks once more, in the same conversation, for problems the
+  model noticed but held back. It finds more, but some of it is noise, and takes one more
+  request for each part of a diff. If it fails, the review stands. It is off by default
+  and does not apply to the security pass or to reviews without tools.
 - The files take up to 80,000 characters, but only what is left of
   `llm.max_context_tokens`. Set that to what your model can take. If nothing is left, the
   review is a single request.

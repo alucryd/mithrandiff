@@ -45,6 +45,7 @@ def vocabulary():
             "definitions": [*agentic_tools.AGENTIC_TOOLS, SUBMIT_REVIEW_TOOL],
             "instructions": passes._tools_system_suffix("{turns}"),
             "submit": passes._FORCED_SUBMIT_PROMPT,
+            "second_look": passes._SECOND_LOOK_PROMPT,
             "skip_extensions": agentic_tools._SKIP_EXTS,
             "skip_folders": agentic_tools._SKIP_DIRS,
             "tests": agentic_tools._TEST_HINTS,

@@ -166,6 +166,77 @@ def test_running_out_of_turns(review, github, shop):  # noqa: F811
     assert talks[0] == talks[1]
 
 
+OTHER = json.dumps(
+    {
+        "summary": "More.",
+        "comments": [
+            {
+                **json.loads(REPLY)["comments"][0],
+                "line": 8,
+                "title": "Held back",
+                "category": "style",
+            }
+        ],
+    }
+)
+
+
+def test_second_look_like_python(review, github, shop):  # noqa: F811
+    """Everything it asked for is answered first, also next to the submission."""
+    talks, results = [], []
+    for command in (None, PYTHON):
+        config = settings(github, second_look=True)
+        with review("--output", "json", base="main", config=config, command=command) as run:
+            use(github.call(), read("src/total.rs"), ("submit_review", REPLY))
+            call = github.call()
+            assert call.body["tool_choice"]["function"] == {"name": "submit_review"}
+            talks.append(call.body["messages"])
+            use(call, ("submit_review", OTHER))
+            out, _ = run.finish()
+        results.append(json.loads(out[out.index("{\n") :]))
+    ours, theirs = talks
+    # Python answers the submission last. Each answer names its call.
+    assert ours[:-3] == theirs[:-3] and ours[-1] == theirs[-1]
+    assert all(message in theirs for message in ours) and len(ours) == len(theirs)
+    results[0]["token_usage"].pop("attempts")
+    assert results[0] == results[1]
+    assert sorted(c["title"] for c in results[0]["comments"]) == [
+        "Cart total adds the quantity",
+        "Held back",
+    ]
+
+
+@pytest.mark.parametrize("answer", ["empty", "prose", "failure"])
+def test_second_look_never_costs_the_review(review, github, shop, answer):  # noqa: F811
+    config = settings(github, second_look=True, agentic_max_hops=1)
+    with review(base="main", config=config) as run:
+        use(github.call(), read("src/total.rs"))
+        use(github.call(), ("submit_review", REPLY))  # Out of turns.
+        call = github.call()
+        assert call.body["messages"][-2]["content"].startswith("Submitted review:")
+        if answer == "empty":
+            use(call, ("submit_review", CLEAN))
+        elif answer == "prose":
+            call.reply("Nothing else.")
+        else:
+            refuse(call, "private-canary", 500)
+        out, err = run.finish()
+    assert "Cart total" in out and "canary" not in out + err
+    assert ("second look failed" in err) == (answer == "failure")
+    assert github.calls.empty()
+
+
+def test_security_pass_has_no_second_look(serve):  # noqa: F811
+    rules = {"agentic_tools": True, "security_pass": True, "walkthrough": False}
+    rules |= {"second_look": True, "max_concurrent_chunks": 1}
+    with serve(review=rules, files={"a.rs": "x\n"}) as sim:
+        sim.webhook(1)
+        for _ in range(3):  # The review, its second look and the security pass.
+            use(sim.call(), ("submit_review", CLEAN))
+        assert sim.result()["result"]["status"] == "completed"
+        assert sim.calls.empty()
+
+
 def test_refused_choice_and_failure_after_evidence(review, github, shop):  # noqa: F811
     with review(base="main", config=settings(github)) as run:
         use(github.call(), read("src/total.rs"))

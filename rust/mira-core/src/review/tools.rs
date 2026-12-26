@@ -26,6 +26,7 @@ pub(crate) struct Texts {
     definitions: Value,
     instructions: String,
     submit: String,
+    second_look: String,
     skip_extensions: Vec<String>,
     skip_folders: Vec<String>,
     tests: Vec<String>,
@@ -51,6 +52,11 @@ pub fn submit(limit: bool) -> String {
         ""
     };
     format!("{lead}{}", DATA.tools.submit)
+}
+
+/// Asks a model that submitted its review for what it left out.
+pub fn second_look() -> &'static str {
+    &DATA.tools.second_look
 }
 
 /// File content as a model may see it.

@@ -363,7 +363,7 @@ repositories without an index. Neither needs the index, and they are not ported 
     submitted, a broken one is asked for again, files only fill what is left of
     `max_context_tokens`, credentials in them are masked, symbolic links are not listed,
     and search patterns have no look-around or backreferences. Not ported:
-    `review.second_look` and `review.ensemble_runs`, which are off by default.
+    `review.ensemble_runs`, which is off by default.
 
 The learning loop was finished with [the server's learning](README.md#learn-from-feedback).
 
@@ -418,11 +418,11 @@ and rollback steps in this document describe the port and no longer limit new wo
 ### Settings
 
 4. **Done.** **Edit every review setting in the dashboard.** The page takes types and
-   limits from the API. It shows 36 settings and leaves out the ones Rust ignores:
-   `overlap`, `max_chunks_per_review`, `second_look`, `ensemble_runs`,
-   `ensemble_temperature`, `jit_java_go` and `python_call_verification`. A test compares
-   the page with `options.json`. The database, keys, model endpoint and command
-   permissions stay in the file. The page no longer works with the Python server.
+   limits from the API. It shows 37 settings and leaves out the ones Rust ignores:
+   `overlap`, `max_chunks_per_review`, `ensemble_runs`, `ensemble_temperature`,
+   `jit_java_go` and `python_call_verification`. A test compares the page with
+   `options.json`. The database, keys, model endpoint and command permissions stay in the
+   file. The page no longer works with the Python server.
 5. **Done.** **[Thinking per step](README.md#thinking-mode).** The security pass, the
    self-check and the walkthrough have their own level. By default, nothing changes. The
    MCP tool `set_models` leaves them as they are.
@@ -460,9 +460,9 @@ and rollback steps in this document describe the port and no longer limit new wo
    model spends its time on what changed.
 9. **A test set from past pull requests.** Replay accepted and rejected findings to
    compare models, thinking levels and prompts. Do this before tuning any of them.
-10. **Second look.** The live installation turns on `review.second_look`, which Rust
-    ignores. After a review is submitted, it asks once more for defects the model held
-    back. Port it from `_second_look` in `src/mira/core/passes.py`.
+10. **Done.** **[Second look](README.md#let-the-model-look-around).** Unlike Python, the
+    request keeps the tools for reading and searching, so that a model server can reuse
+    what it already processed of the conversation.
 11. **Files cut to fit the context.** A single file larger than `max_context_tokens` loses
     its last hunks, yet counts as reviewed. Split it over several requests.
 
