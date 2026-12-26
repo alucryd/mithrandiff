@@ -215,7 +215,8 @@ fn summary(data: &Value) -> Summary {
 }
 
 /// The summaries of these files in a reply. Python drops a file for one bad
-/// entry. This only drops the entry.
+/// entry. This only drops the entry. A single file is recognised by any path, as
+/// models shorten it.
 pub fn summaries(reply: &str, files: &[Source]) -> Vec<Summary> {
     let data = json_in(reply).unwrap_or_default();
     let found = data["files"].as_array().or(data.as_array());
@@ -224,9 +225,18 @@ pub fn summaries(reply: &str, files: &[Source]) -> Vec<Summary> {
         .flatten()
         .filter_map(|file| Some((file["path"].as_str()?, file)))
         .collect();
+    let sole = (files.len() == 1 && found.len() == 1)
+        .then(|| found.values().next())
+        .flatten();
     files
         .iter()
-        .filter_map(|file| found.get(&*file.path).map(|data| summary(data)))
+        .filter_map(|file| {
+            let data = found.get(&*file.path).or(sole)?;
+            Some(Summary {
+                path: file.path.clone(),
+                ..summary(data)
+            })
+        })
         .collect()
 }
 

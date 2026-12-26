@@ -2,7 +2,7 @@
 use crate::{
     Result, Shared,
     fetch::{MIB, Snapshot},
-    index::hash,
+    index::{hash, incomplete},
     indexing::Job,
     model::{Model, Usage},
     notices,
@@ -178,8 +178,7 @@ pub(crate) async fn index(
         Some(Ok((_, 0))) => ("ready", "completed", String::new()),
         Some(Ok((updated, missing))) => {
             let status = if updated > 0 { "ready" } else { "failed" };
-            let reason = format!("{missing} files could not be indexed. Update the index to retry");
-            (status, "failed", reason)
+            (status, "failed", incomplete(missing))
         }
         Some(Err(EMPTY)) => ("empty", "completed", "Repository is empty".into()),
         Some(Err(reason)) => {
@@ -251,7 +250,8 @@ impl Run {
         let repo = &self.repo;
         let github = &self.shared.github;
         // First, so that the next push repairs whatever fails below.
-        let repair = store.begin_index(repo).await?;
+        let (repair, missed) = store.begin_index(repo).await?;
+        let changed: BTreeSet<_> = update.changed.iter().cloned().chain(missed).collect();
         let token = github.token(update.installation).await?;
         let branch = match &update.branch {
             Some(branch) => branch.clone(),
@@ -260,11 +260,11 @@ impl Run {
         let at = github.snapshot(repo, &branch, &token).await?;
         let at = Arc::new(at.ok_or(EMPTY)?);
         let known = store.indexed(repo).await?;
-        let all = repair || update.all || update.changed.len() > SMALL;
+        let all = repair || update.all || changed.len() > SMALL;
         let mut wanted = if all {
             github.files(repo, &at, &token).await?
         } else {
-            update.changed.clone()
+            changed.clone()
         };
         let rules = |path: &str| CONVENTIONS.contains(&path);
         // They are stored as one text, so one change needs all of them.
@@ -281,7 +281,7 @@ impl Run {
         let candidates = if all {
             known.keys().collect()
         } else {
-            update.changed.iter().collect::<Vec<_>>()
+            changed.iter().collect::<Vec<_>>()
         };
         let mut gone: BTreeSet<String> = candidates
             .into_iter()
@@ -353,7 +353,6 @@ impl Run {
 
         let gone: Vec<_> = gone.into_iter().collect();
         store.remove_files(repo, &gone).await?;
-        let total = files.len();
         let (small, files): (Vec<_>, Vec<_>) = files.into_iter().partition(Source::is_trivial);
         let small: Vec<_> = small
             .into_iter()
@@ -361,27 +360,35 @@ impl Run {
             .collect();
         store.save_files(repo, &small).await?;
         self.progress(small.len());
-        let saved = each(batches(files), limit, |batch| self.clone().summarize(batch)).await?;
-        let updated = small.len() + saved.into_iter().sum::<usize>();
-        let missing = total - updated + unread.len();
+        let summarized = files.len();
+        let failed = each(batches(files), limit, |batch| self.clone().summarize(batch)).await?;
+        let mut missing: BTreeMap<_, _> = failed.into_iter().flatten().collect();
+        let updated = small.len() + summarized - missing.len();
+        missing.extend(
+            unread
+                .into_iter()
+                .map(|path| (path, "could not be read".into())),
+        );
 
         if repair {
             // The last run may have stopped before its folders.
             touched.extend(known.keys().map(|path| folder(path).to_owned()));
         }
         let described = self.clone().describe(store, &touched, limit).await?;
-        if missing == 0 {
-            let changed = updated > 0 || !manifests.is_empty() || repair || self.job.is_some();
-            store.finish_index(repo, changed).await?;
-        }
+        let changed = updated > 0
+            || !manifests.is_empty()
+            || missing.is_empty() && (repair || self.job.is_some());
+        let paths: Vec<_> = missing.keys().cloned().collect();
+        store.finish_index(repo, changed, &paths).await?;
         let record = json!({"repo":repo,"index":{
-            "sha":at.commit,"updated":updated,"removed":gone.len(),"missing":missing,
+            "sha":at.commit,"updated":updated,"removed":gone.len(),"missing":missing.len(),
+            "missing_files":missing,
             "folders":described,"token_usage":self.usage,
         }});
         if writeln!(std::io::stdout().lock(), "{record}").is_err() {
             eprintln!("Could not write indexing result");
         }
-        Ok((updated, missing))
+        Ok((updated, missing.len()))
     }
 
     fn progress(&self, files: usize) {
@@ -437,21 +444,29 @@ impl Run {
         Ok((contents, unread))
     }
 
-    async fn ask(&self, messages: Vec<mira_core::review::Message>) -> Option<String> {
+    async fn ask(
+        &self,
+        messages: Vec<mira_core::review::Message>,
+    ) -> std::result::Result<String, String> {
         let reply = self.model.complete(messages, &self.usage, None, true).await;
-        reply
-            .map_err(|reason| eprintln!("Mira summary failed for {}: {reason}", self.repo))
-            .ok()
+        reply.map_err(|reason| {
+            eprintln!("Mira summary failed for {}: {reason}", self.repo);
+            reason.to_string()
+        })
     }
 
     /// Store each reply at once, so that a restart does not ask again. Returns
-    /// how many files it covered.
-    async fn summarize(self: Arc<Self>, batch: Vec<Source>) -> usize {
-        let Ok(messages) = summarize(&batch) else {
-            return 0;
+    /// the files that are still missing, and why.
+    async fn summarize(self: Arc<Self>, batch: Vec<Source>) -> Vec<(String, String)> {
+        let paths: Vec<_> = batch.iter().map(|file| file.path.clone()).collect();
+        let all = |reason: &str| paths.iter().map(|p| (p.clone(), reason.into())).collect();
+        let messages = match summarize(&batch) {
+            Ok(messages) => messages,
+            Err(reason) => return all(reason),
         };
-        let Some(reply) = self.ask(messages).await else {
-            return 0;
+        let reply = match self.ask(messages).await {
+            Ok(reply) => reply,
+            Err(reason) => return all(&reason),
         };
         let mut found: BTreeMap<_, _> = summaries(&reply, &batch)
             .into_iter()
@@ -465,11 +480,14 @@ impl Run {
         match saved.await {
             Ok(()) => {
                 self.progress(files.len());
-                files.len()
+                let saved: BTreeSet<_> = files.iter().map(|(file, _)| &file.path).collect();
+                let missed = paths.iter().filter(|path| !saved.contains(path));
+                let reason = format!("no summary in the reply of {} characters", reply.len());
+                missed.map(|p| (p.clone(), reason.clone())).collect()
             }
             Err(reason) => {
                 eprintln!("Mira summaries not saved for {}: {reason}", self.repo);
-                0
+                all(reason)
             }
         }
     }
@@ -495,7 +513,7 @@ impl Run {
         let saved = each(groups, limit, |group| {
             let run = self.clone();
             async move {
-                let Some(reply) = run.ask(describe(&group)).await else {
+                let Ok(reply) = run.ask(describe(&group)).await else {
                     return Ok(0);
                 };
                 let found = descriptions(&reply, &group);

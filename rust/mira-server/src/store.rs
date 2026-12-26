@@ -197,11 +197,18 @@ impl Store {
     /// Create or update the tables, whether Python or an older version made them.
     pub async fn migrate(&self) -> Result<()> {
         // Released ones must never change, not even a comment. Add another instead.
-        let migrations = [(
-            1,
-            "tables of the Python server",
-            include_str!("../migrations/0001_python.sql"),
-        )];
+        let migrations = [
+            (
+                1,
+                "tables of the Python server",
+                include_str!("../migrations/0001_python.sql"),
+            ),
+            (
+                2,
+                "missing files",
+                include_str!("../migrations/0002_missing_files.sql"),
+            ),
+        ];
         let migrations = migrations.map(|(version, name, sql)| {
             let sql = sql.into_sql_str();
             Migration::new(version, name.into(), MigrationType::Simple, sql, false)

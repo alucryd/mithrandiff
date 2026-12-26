@@ -46,14 +46,22 @@ pub(crate) fn columns<const N: usize>(
     columns
 }
 
+/// What the dashboard says about missing files, or nothing if there are none.
+pub(crate) fn incomplete(missing: usize) -> String {
+    match missing {
+        0 => String::new(),
+        n => format!("{n} files could not be indexed. Update the index to retry"),
+    }
+}
+
 impl Store {
-    /// Start a run. True if the last one did not finish, so that this one has
-    /// to check every file.
-    pub async fn begin_index(&self, repo: &str) -> Result<bool> {
+    /// Start a run. The first value is true if the last one did not finish, so that
+    /// this one has to check every file. The second holds the files it missed.
+    pub async fn begin_index(&self, repo: &str) -> Result<(bool, Vec<String>)> {
         let (owner, repo) = names(repo)?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        let unfinished: Option<bool> =
-            sqlx::query_scalar("SELECT pending FROM index_runs WHERE owner=$1 AND repo=$2")
+        let last: Option<(bool, Vec<String>)> =
+            sqlx::query_as("SELECT pending, missing FROM index_runs WHERE owner=$1 AND repo=$2")
                 .bind(owner)
                 .bind(repo)
                 .fetch_optional(&mut *tx)
@@ -69,22 +77,24 @@ impl Store {
         .await
         .map_err(failed)?;
         tx.commit().await.map_err(failed)?;
-        Ok(unfinished.unwrap_or(false))
+        Ok(last.unwrap_or_default())
     }
 
-    /// The index matches the repository. `changed` moves the time the dashboard
-    /// shows.
-    pub async fn finish_index(&self, repo: &str, changed: bool) -> Result<()> {
+    /// The index matches the repository, except for the missing files. `changed` moves
+    /// the time the dashboard shows.
+    pub async fn finish_index(&self, repo: &str, changed: bool, missing: &[String]) -> Result<()> {
         let (owner, repo) = names(repo)?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        sqlx::query("UPDATE index_runs SET pending=FALSE WHERE owner=$1 AND repo=$2")
+        sqlx::query("UPDATE index_runs SET pending=FALSE, missing=$3 WHERE owner=$1 AND repo=$2")
             .bind(owner)
             .bind(repo)
+            .bind(missing)
             .execute(&mut *tx)
             .await
             .map_err(failed)?;
         sqlx::query(
-            "UPDATE repos SET status='ready', error='', updated_at=NOW(), \
+            "UPDATE repos SET status=CASE $5 WHEN '' THEN 'ready' ELSE status END, \
+             error=$5, updated_at=NOW(), \
              files_indexed=(SELECT COUNT(*) FROM files WHERE owner=$2 AND repo=$3), \
              last_indexed_at=CASE WHEN $4 THEN NOW() ELSE last_indexed_at END \
              WHERE platform=$1 AND owner=$2 AND repo=$3",
@@ -93,6 +103,7 @@ impl Store {
         .bind(owner)
         .bind(repo)
         .bind(changed)
+        .bind(incomplete(missing.len()))
         .execute(&mut *tx)
         .await
         .map_err(failed)?;
@@ -411,10 +422,14 @@ mod tests {
         assert_eq!(known["a/old.py"].summary, "Old");
 
         // Python left its last run unfinished.
-        assert!(store.begin_index(repo).await.unwrap());
-        store.finish_index(repo, false).await.unwrap();
-        assert!(!store.begin_index(repo).await.unwrap());
-        assert!(store.begin_index(repo).await.unwrap());
+        assert!(store.begin_index(repo).await.unwrap().0);
+        let missing = ["b.py".to_owned()];
+        store.finish_index(repo, false, &missing).await.unwrap();
+        let last = store.begin_index(repo).await.unwrap();
+        assert_eq!(last, (false, missing.to_vec()));
+        // An interrupted run does not forget them.
+        let last = store.begin_index(repo).await.unwrap();
+        assert_eq!(last, (true, missing.to_vec()));
 
         let reply = std::env::var("MIRA_TEST_REPLY").unwrap();
         let source = |path: &str, content: &str| Source {
@@ -444,6 +459,6 @@ mod tests {
             .save_folders(repo, &groups[0], &described)
             .await
             .unwrap();
-        store.finish_index(repo, false).await.unwrap();
+        store.finish_index(repo, false, &[]).await.unwrap();
     }
 }

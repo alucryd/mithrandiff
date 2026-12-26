@@ -195,15 +195,15 @@ def test_a_push_updates_packages_and_conventions(serve, repo):  # noqa: F811
         assert finish(sim, 0)[1]["missing"] == 2
         assert packages() == [never, *new]
         assert app.get_repo("demo", "repo").conventions == rules
-        assert pending(app) == [(True,)]
+        assert pending(app) == [(False,)]
 
-        # That one looks at everything, and also finds what no push mentioned.
+        # That one also looks at them again.
         sim.unreadable = set()
         del sim.files["AGENTS.md"], sim.files["STYLE.md"]
         sim.files["package.json"] = "{"
         push(sim, {"modified": ["README.md"]})
         assert finish(sim, 0)[1]["missing"] == 0
-        assert packages() == new[:2]
+        assert packages() == [never, *new[:2]]
         assert app.get_repo("demo", "repo").conventions == ""
         assert pending(app) == [(False,)]
 
@@ -241,7 +241,11 @@ def test_the_next_push_repairs_a_failed_one(serve, repo):  # noqa: F811
         # The folder still changed, because a file is gone.
         asked, report = finish(sim, 1)
         assert (asked, report["missing"], report["removed"]) == ([["a"]], 1, 1)
-        assert pending(app) == [(True,)]
+        assert report["missing_files"] == {"a/new.py": "model HTTP 500"}
+        assert pending(app) == [(False,)]
+        row = app.get_repo("demo", "repo")
+        assert (row.status, row.files_indexed) == ("ready", 2)
+        assert row.error.startswith("1 files could not be indexed")
         # Neither does an unreachable GitHub lose the push.
         sim.branch_status = 500
         push(sim, {"modified": ["b/same.py"]})
@@ -251,8 +255,34 @@ def test_the_next_push_repairs_a_failed_one(serve, repo):  # noqa: F811
         push(sim, {"modified": ["README.md"]})
         asked, report = finish(sim, 2)
         assert asked == [["a/new.py", "b/same.py"], ["a", "b"]]
-        assert pending(app) == [(False,)]
+        assert pending(app) == [(False,)] and app.get_repo("demo", "repo").error == ""
     assert index.all_paths() == set(sim.files)
+
+
+def test_only_missing_files_are_tried_again(serve, repo):  # noqa: F811
+    url, app, index = repo
+    big = {"a/app.py": code("a/app.py", 9), "a/old.py": code("a/old.py", 9)}
+    with serve(publish=True, database=url) as sim:
+        sim.files = big | {"b/same.py": code("b/same.py")}
+        push(sim, {"modified": ["a/app.py", "a/old.py"]})
+        for _ in big:
+            call = sim.call()
+            if "# a/app.py" in call.body["messages"][0]["content"]:
+                call.reply("Sorry")
+            else:  # A shortened path is still clear, as there is one file.
+                call.reply(json.dumps({"files": [{"path": "old.py", "summary": "Rust"}]}))
+        _, report = finish(sim, 1)
+        assert report["updated"] == 1 and app.get_repo("demo", "repo").last_indexed_at
+        reason = "no summary in the reply of 5 characters"
+        assert report["missing_files"] == {"a/app.py": reason}
+        assert index.get_summary("a/old.py").summary == "Rust"
+        sim.gets.clear()
+        push(sim, {"modified": ["README.md"]})
+        asked, report = finish(sim, 2)
+        assert asked == [["a/app.py"], ["a"]] and report["missing_files"] == {}
+        assert not any("/git/trees/" in path or "/tarball/" in path for path, _ in sim.gets)
+        push(sim, {"modified": ["README.md"]})
+        assert finish(sim, 0)[1]["updated"] == 0
 
 
 def test_pushes_take_turns_and_survive_a_restart(serve, repo):  # noqa: F811

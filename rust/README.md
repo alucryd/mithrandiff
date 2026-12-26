@@ -314,14 +314,16 @@ needs read access to **Contents**. Admins start the first index
   than 600 characters, need no model request.
 - More than 50 changed files, or a forced push, compare the whole repository, from
   one download.
-- After a failure or a restart, the next push checks every file and adds what is
-  missing. Until then the old entries stay.
+- Files that could not be read or summarized keep their old entries, and the next push
+  tries them again. The list of repositories shows **Incomplete** until then, with the number
+  of files. After a restart during a run, the next push checks every file.
 - Repositories take turns. Summaries can run next to reviews and add up to
   `index.llm_concurrency` model requests, 8 by default. **Lower it for a local model.**
 - Requests use the dashboard's indexing model and temperature, then
   `llm.indexing_model`, then `llm.model`. `index.max_file_size` and
   `filter.exclude_patterns` apply too.
 - Each run prints one JSON line with the numbers of updated, removed and missing files.
+  `missing_files` gives the reason for each.
 - Mira lists the packages in manifests and lockfiles of up to 16 MiB, whatever
   `filter.exclude_patterns` says. This needs no model request.
 - Team conventions come from `AGENTS.md`, `CONTRIBUTING.md`, `CONVENTIONS.md`,

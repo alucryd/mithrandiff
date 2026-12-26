@@ -148,7 +148,7 @@ def test_failed_and_empty_repositories(connect):
         status, _, error = ended(client)
         assert status == "failed" and error.startswith("1 files") and "canary" not in error
         assert row(app)[0] == "failed" and app.get_repo("demo", "repo").error == error
-        assert pending(app) == [(True,)]
+        assert pending(app) == [(False,)]
         # One of two is worth keeping, and later pushes add the other.
         sim.files["small.py"] = "pass\n"
         client.post(INDEX)

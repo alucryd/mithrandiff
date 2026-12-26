@@ -104,7 +104,9 @@ def test_new_and_old_databases_end_up_the_same(mira, tmp_path, create, python):
 
     ours = schema(new)
     assert ours == schema(current) == schema(old)
-    assert {row for row in ours if row[0] not in OURS} == reference
+    added = {("index_runs", "missing")}
+    kept = {row for row in ours if row[0] not in OURS and row[:2] not in added}
+    assert kept == reference
     with psycopg.connect(old) as conn:
         assert conn.execute("SELECT platform, repo, status FROM repos").fetchall() == [
             ("github", "kept", "ready")
@@ -135,7 +137,8 @@ def test_servers_can_start_together(mira, tmp_path, python):
     assert all("listening on" in run.result() for run in runs)
     with psycopg.connect(url) as conn:
         assert conn.execute("SELECT version, success FROM _sqlx_migrations").fetchall() == [
-            (1, True)
+            (1, True),
+            (2, True),
         ]
 
 

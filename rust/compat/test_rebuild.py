@@ -138,7 +138,7 @@ def test_pushes_lead_to_the_same_index_as_a_rebuild(serve, repo, seed):  # noqa:
             missing = push(sim, "repo", commits)
             sim.unreadable = set()
             if missing:
-                assert rows(app, "repo")["index_runs"] == [(True,)]
+                assert rows(app, "repo")["index_runs"] == [(False,)]
                 continue
             name = f"new{step}"
             app.register_repo("demo", name, 17)
