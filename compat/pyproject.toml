@@ -1,0 +1,28 @@
+# Runs the comparison tests. The reference is the last version of Mira in Python.
+[project]
+name = "compat"
+version = "0"
+requires-python = ">=3.12"
+dependencies = [
+    "mira-reviewer[bedrock,mcp,serve] @ git+https://github.com/alucryd/mira@98a1749d52a60b251a64c92b5cc783a117293a30",
+    "cryptography>=42.0",
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.15",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "B", "C4", "SIM", "PIE", "RET", "T20"]
+ignore = ["E501", "PIE810", "RET504", "N806", "N818"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["mira"]

@@ -1,1 +1,0 @@
-"""Bitbucket Cloud platform integration."""

@@ -40,22 +40,10 @@ Thumbs.db
 .env.*
 !.env.example
 
-# Local Mira data
-# - data/app.db is the SQLite-backed app DB
-# - data/indexes/ contains per-repo code indexes
-# Both are runtime state, never source.
+# Runtime state and packages from earlier versions, never source.
 data/
 
-# Demo / scratch output that ends up in the repo root from local runs
-report.txt
 *.tmp
-
-# Benchmark reports — produced by local eval runs, not part of the release.
-BENCHMARK_REPORT*.md
-tests/benchmarks/runs/
-
-# Local eval-regression fixtures — repo-specific PR URLs and history.
-tests/eval_regressions/
 
 # Frontend
 ui/mira/node_modules/
@@ -65,25 +53,6 @@ ui/mira/.vite/
 # Claude Code workspace artifacts
 .claude/
 
-# Local review experiments and captured third-party PR data (benchmark
-# diagnostics, replay fixtures). Produced by local runs, never released.
-tests/benchmarks/reports/
-tests/fixtures/review_identity/
-tests/fixtures/review_reservation/
-tests/fixtures/review_verification/
-tests/test_eval_gate.py
-tests/test_identity_regressions.py
-tests/test_reservation_control.py
-scripts/eval_gate.py
-scripts/eval_identity.py
-scripts/eval_verification.py
-scripts/evaluate_snapshots.py
-scripts/replay_review.py
-scripts/replay_verification.py
-scripts/score_snapshots.py
-
-# Local feature-trial server (scratch SQLite DB + logs)
-.local-trial/
-
-# Rust rewrite
+# Rust
+/target/
 /rust/target/
