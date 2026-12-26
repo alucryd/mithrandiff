@@ -421,7 +421,7 @@ async fn search(State(app): State<App>, Query(wanted): Query<Search>) -> Reply {
          WHERE strpos(LOWER(p.name), LOWER($1)) > 0 AND strpos(LOWER(version), LOWER($2)) > 0 \
          AND ($3='' OR kind=$3) AND ($4::bool IS NULL OR (is_dev<>0)=$4) \
          ORDER BY shown, repo, kind, LOWER(p.name), file_path ~ $5 DESC, id) found \
-         ORDER BY LOWER(name), owner, repo, kind LIMIT $6"
+         ORDER BY LOWER(name), shown, repo, kind LIMIT $6"
     ))
     .bind(text(&wanted.name))
     .bind(text(&wanted.version))

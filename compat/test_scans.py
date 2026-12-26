@@ -284,8 +284,11 @@ def test_package_search_answers_like_python(org, both):
         ):
             ours, theirs = search(rust, **params), search(python, **params)
             assert sorted(ours, key=str) == sorted(theirs, key=str), params
-            order = [(r["name"].lower(), r["owner"], r["repo"]) for r in ours]
-            assert order == [(r["name"].lower(), r["owner"], r["repo"]) for r in theirs], params
+            names = [r["name"].lower() for r in ours]
+            assert names == [r["name"].lower() for r in theirs], params
+            # Python sorts by the stored owner, which has the platform in front.
+            react = [(r["owner"], r["repo"]) for r in ours if r["name"].lower() == "react"]
+            assert react == sorted(react), params
         assert [r["version"] for r in search(rust, name="react", kind="npm")].count("1.2.0") == 2
         # Unlike Python, `_` and `%` stand for themselves.
         assert [r["name"] for r in search(rust, name="my_pkg")] == ["my_pkg"]

@@ -59,9 +59,12 @@ def upgrade(mira, root, url, **env):
     return "".join(lines)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def database(mira):
-    """A throwaway PostgreSQL cluster holding Python's tables, taken over by Rust."""
+    """A throwaway PostgreSQL cluster holding Python's tables, taken over by Rust.
+
+    Each file has its own, because the files use the same pull request numbers.
+    """
     installed = sorted(Path("/usr/lib/postgresql").glob("*/bin/initdb"))
     initdb = shutil.which("initdb") or (str(installed[-1]) if installed else None)
     if not initdb:

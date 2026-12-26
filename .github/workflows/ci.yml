@@ -16,7 +16,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.12"
+          # From 3.13 on, Python removes the indentation of the MCP tool descriptions.
+          python-version: "3.14"
       - name: Check the workspace
         run: |
           cargo fmt --all -- --check
