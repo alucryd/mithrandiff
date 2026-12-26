@@ -273,6 +273,24 @@ def rules_section(messages):
     return text[start : text.index("\n## ", text.index("## Team Preferences", start))].rstrip()
 
 
+def test_written_learnings_come_before_suggested_ones(serve, database):  # noqa: F811
+    url, _, index = database
+    with index._cursor() as cur:
+        cur.execute("DELETE FROM learned_rules")
+    for n in range(10):
+        rule = index.upsert_learned_rule(f"learned {n}", "human_pattern", f"c{n}", "", n + 1)
+        index.set_learned_rule_status(rule.id, "approved")
+    index.create_learned_rule("WRITTEN", "other", "")
+    with serve(database=url, review={"walkthrough": False}) as sim:
+        sim.webhook(39)
+        call = sim.call()
+        call.reply()
+        sim.result()
+    text = str(call.body["messages"])
+    assert "WRITTEN" in text and text.count("- learned") == 9
+    assert text.index("WRITTEN") < text.index("- learned 9") and "- learned 0" not in text
+
+
 def test_reviews_follow_dashboard_rules_and_instructions(serve, database):  # noqa: F811
     url, app, index = database
     with index._cursor() as cur:

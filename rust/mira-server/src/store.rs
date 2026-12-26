@@ -327,7 +327,8 @@ impl Store {
         let load = async {
             let learned: Vec<String> = sqlx::query_scalar(
                 "SELECT rule_text FROM learned_rules WHERE owner=$1 AND repo=$2 AND active=1 \
-                 AND status='approved' ORDER BY sample_count DESC LIMIT 10",
+                 AND status='approved' \
+                 ORDER BY source_signal='manual' DESC, sample_count DESC LIMIT 10",
             )
             .bind(owner)
             .bind(repo)

@@ -903,6 +903,108 @@ def test_cancel_during_create_joins_check_cleanup_before_replacement(serve):
         assert len([p for p, _, _ in sim.writes if p.endswith("/reviews")]) == 1
 
 
+LONG = (
+    "diff --git a/src/long.rs b/src/long.rs\nnew file mode 100644\n--- /dev/null\n"
+    "+++ b/src/long.rs\n@@ -0,0 +1,200 @@\n" + "+filler\n" * 200
+)
+CLEAN = json.dumps({"summary": "", "comments": []})
+
+
+@pytest.mark.parametrize(("minimum", "expected"), [(3, "failure"), (0, "success")])
+@pytest.mark.parametrize(
+    "cap", [{"review": {"max_file_size": 1000}}, {"filters": {"max_files": 1}}]
+)
+def test_files_left_out_fail_a_required_score(serve, minimum, expected, cap):
+    review = {"min_merge_confidence": minimum, **cap.get("review", {})}
+    with serve(publish=True, review=review, filters=cap.get("filters")) as sim:
+        sim.diff = DIFF + LONG
+        sim.webhook(1)
+        sim.call().reply(CLEAN)
+        sim.call().reply(json.dumps({"summary": "All.", "confidence_score": {"score": 5}}))
+        result = sim.result()["result"]
+        assert result["confidence"] == {"score": 5, "gate_failed": minimum > 0}
+        assert (result["reviewed_files"], result["skipped_files"]) == (1, 1)
+        *_, described, finish = sim.writes
+        assert finish[1]["conclusion"] == expected
+        assert "1 file was not reviewed" in finish[1]["output"]["summary"]
+        assert ("check failed" in described[1]["body"]) == (minimum > 0)
+
+
+def test_a_review_of_no_file_fails_a_required_score(serve):
+    review = {"min_merge_confidence": 3, "max_file_size": 10}
+    with serve(publish=True, review=review) as sim:
+        sim.webhook(1)
+        assert sim.result()["result"]["confidence"]["gate_failed"]
+        assert sim.writes[-1][1]["conclusion"] == "failure"
+        # Excluding every file is a choice.
+    with serve(publish=True, review=review, filters={"exclude_patterns": ["*"]}) as sim:
+        sim.webhook(1)
+        sim.result()
+        assert sim.writes[-1][1]["conclusion"] == "success"
+
+
+def checks(sim):
+    """The commit and states of each check, by ID."""
+    found = {}
+    for n, (path, body, _) in enumerate(list(sim.writes), start=1):
+        if path.endswith("/check-runs"):
+            found[n] = [body["head_sha"][0], body["status"]]
+        elif "/check-runs/" in path:
+            found[int(path.rsplit("/", 1)[1])].append(body.get("conclusion", body["status"]))
+    return list(found.values())
+
+
+def test_waiting_reviews_show_a_queued_check(serve):
+    with serve(publish=True, review={"walkthrough": False}) as sim:
+        sim.webhook(1)
+        first = sim.call()
+        sim.webhook(2)
+        sim.wait_writes(2)
+        assert checks(sim) == [["a", "in_progress"], ["a", "queued"]]
+        sim.webhook(2)  # Already waiting.
+        sim.sha = "f" * 40
+        sim.webhook(2, "synchronize")
+        sim.wait_writes(4)
+        assert checks(sim)[1:] == [["a", "queued", "cancelled"], ["f", "queued"]]
+        sim.webhook(3)
+        sim.wait_writes(5)
+        sim.webhook(3, "closed")  # Merged.
+        sim.wait_writes(6)
+        assert checks(sim)[3] == ["f", "queued", "cancelled"]
+        sim.webhook(4)
+        sim.wait_writes(7)
+        sim.sha = "a" * 40  # So that the first review is not outdated.
+        first.reply(CLEAN)
+        assert sim.result()["result"]["status"] == "completed"
+        second = sim.call()
+        second.reply(CLEAN)
+        assert sim.result()["result"]["status"] == "completed"
+        sim.call()  # Shutdown interrupts the fourth review,
+        sim.webhook(5)
+        deadline = time.monotonic() + 4
+        while len(checks(sim)) < 8 and time.monotonic() < deadline:
+            time.sleep(0.01)
+    # and takes back what still waits.
+    assert len(checks(sim)) == 8
+    assert all(states[-1] in ("success", "cancelled") for states in checks(sim))
+
+
+def test_a_queued_check_becomes_the_check_of_the_review(serve):
+    with serve(publish=True, review={"walkthrough": False}) as sim:
+        sim.webhook(1)
+        first = sim.call()
+        sim.webhook(2)
+        sim.wait_writes(2)
+        first.reply(CLEAN)
+        sim.result()
+        sim.call().reply(CLEAN)
+        assert sim.result()["result"]["check_published"]
+        assert checks(sim) == [
+            ["a", "in_progress", "success"],
+            ["a", "queued", "in_progress", "success"],
+        ]
+
+
 def test_cancel_during_model_and_server_shutdown_close_checks(serve):
     with serve(publish=True) as sim:
         sim.webhook(1)

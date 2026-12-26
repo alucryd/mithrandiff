@@ -69,6 +69,11 @@ Inspect `result.confidence.score`, `result.confidence.gate_failed` and
 Values from 1 to 5 set the lowest passing score. The threshold is independent
 of per-comment filtering. Skipped reviews are exempt.
 
+**With a minimum, the check also fails if a file was left out** because of
+`review.max_file_size`, `review.max_diff_size` or `filter.max_files`, whatever the score.
+Raise the limit, or comment `@mira review-rest` if the file fits on its own. Files left
+out by `filter.exclude_patterns` or because they are generated do not count.
+
 Publishing or setting a positive minimum turns on the walkthrough unless
 explicitly disabled. It adds a sequential model call after chunk reviews.
 The model returns a PR summary and an integer `confidence_score.score`.
@@ -90,6 +95,8 @@ Mira starts a check named `Mira` on the fetched head SHA. It rechecks the head
 before posting a comment-only review with inline findings and suggestions.
 Low confidence fails the check without casting a changes-requested vote.
 A separate walkthrough comment describes the whole pull request.
+A review waiting for [others to finish](#controlling-load) shows the same check as
+queued, on the latest commit. `review-rest` does not.
 To enforce the result, require the `Mira` check in the target branch's rules.
 Verify `check_published` first. A missing permission can leave a review visible
 without a check. The local `conclusion` describes the intended result.
@@ -154,8 +161,8 @@ follows what is set in the dashboard, served by either server.
   replace the ones in the YAML.
 - Enabled global rules (the 20 most recently updated) and all rules of the
   repository are added to the review prompt.
-- [Learned rules](#learn-from-feedback) apply once approved. The ten with the
-  most samples are used.
+- [Learned rules](#learn-from-feedback) apply once approved. Ten are used:
+  the ones a person wrote, then those with the most samples.
 - The team conventions in the [code index](#keep-the-index-up-to-date), up to 8,000
   characters.
 

@@ -32,7 +32,7 @@ use std::{
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
-    task::{Id, JoinSet},
+    task::{Id, JoinHandle, JoinSet},
 };
 
 pub(crate) enum Command {
@@ -56,6 +56,9 @@ struct Job {
     rest: bool,
     origin: skips::From,
 }
+
+/// The check of a waiting review and its commit, once GitHub confirmed it.
+type Queued = Option<(u64, String)>;
 
 struct Worker {
     pr: PullRequest,
@@ -100,6 +103,8 @@ struct Dispatcher {
     limit: usize,
     seen: Deliveries,
     pending: HashMap<PullRequest, Job>,
+    /// Checks of pending reviews. The review takes it over.
+    queued: HashMap<PullRequest, JoinHandle<Queued>>,
     workers: HashMap<Id, Worker>,
     tasks: JoinSet<Result<Value>>,
     /// Dropped on shutdown to interrupt model calls made for comments.
@@ -115,6 +120,42 @@ impl Dispatcher {
         let work = work(self.shared.clone(), self.alive.subscribe());
         self.tasks.spawn(async {
             work.await;
+            Ok(Value::Null)
+        });
+    }
+
+    /// Show on the pull request that its review is waiting. Without a commit,
+    /// this looks up the latest.
+    /// shortcut: `review-rest` gets none. It may have nothing left to do once it
+    /// starts, and closing its check would hide the result of the last review.
+    fn announce(&mut self, pr: &PullRequest, sha: Option<String>) {
+        // It only waits for its own earlier run to stop, and starts right after.
+        if self.pending.len() == 1 && self.workers.values().any(|w| w.pr == *pr) {
+            return;
+        }
+        let waiting = self.pending.get(pr).filter(|job| !job.rest);
+        let Some(job) = waiting.filter(|_| self.shared.publish) else {
+            return;
+        };
+        let work = announce(
+            self.shared.clone(),
+            pr.clone(),
+            job.installation,
+            sha,
+            self.queued.remove(pr),
+        );
+        self.queued.insert(pr.clone(), tokio::spawn(work));
+    }
+
+    /// Close the check of a review that will not start.
+    fn withdraw(&mut self, pr: PullRequest, installation: Option<u64>) {
+        let Some(queued) = self.queued.remove(&pr) else {
+            return;
+        };
+        let shared = self.shared.clone();
+        self.tasks.spawn(async move {
+            let queued = queued.await.ok().flatten();
+            close(&shared, &pr, installation, queued, Check::cancelled()).await;
             Ok(Value::Null)
         });
     }
@@ -166,10 +207,11 @@ impl Dispatcher {
             self.apply(
                 Event::Push {
                     pr: pr.clone(),
-                    sha,
+                    sha: sha.clone(),
                 },
                 Job::default(),
             );
+            self.announce(&pr, Some(sha));
         }
         if let Some(reason) = trigger.skip {
             return if reason == skips::PAUSED {
@@ -193,6 +235,7 @@ impl Dispatcher {
             match action {
                 Action::Start { pr, run } => {
                     let job = self.pending.remove(&pr).unwrap_or_else(|| job.clone());
+                    let queued = self.queued.remove(&pr);
                     let (stop, cancelled) = oneshot::channel();
                     let task = self.tasks.spawn(review(
                         self.shared.clone(),
@@ -200,6 +243,7 @@ impl Dispatcher {
                         pr.clone(),
                         run,
                         job,
+                        queued,
                         cancelled,
                     ));
                     self.workers.insert(
@@ -212,11 +256,13 @@ impl Dispatcher {
                     );
                 }
                 Action::Queue { pr } => {
-                    self.pending.insert(pr, job.clone());
+                    self.pending.insert(pr.clone(), job.clone());
+                    self.announce(&pr, None);
                 }
                 Action::DropMerged { pr } => {
                     if let Some(waiting) = self.pending.remove(&pr) {
                         skips::record(&waiting.origin, skips::MERGED);
+                        self.withdraw(pr, waiting.installation);
                     }
                 }
                 Action::Cancel { run } => {
@@ -232,6 +278,9 @@ impl Dispatcher {
                     if let Some(waiting) = self.pending.get_mut(&pr) {
                         waiting.manual |= job.manual;
                         waiting.rest &= job.rest;
+                    }
+                    if !self.queued.contains_key(&pr) {
+                        self.announce(&pr, None);
                     }
                 }
             }
@@ -270,6 +319,7 @@ pub(crate) async fn serve(
         shared,
         seen: Deliveries::default(),
         pending: HashMap::new(),
+        queued: HashMap::new(),
         workers: HashMap::new(),
         tasks: JoinSet::new(),
         alive: watch::channel(()).0,
@@ -295,6 +345,9 @@ pub(crate) async fn serve(
     // Stop taking work, but let workers close any check already created.
     rx.close();
     dispatcher.workers.clear();
+    for (pr, job) in std::mem::take(&mut dispatcher.pending) {
+        dispatcher.withdraw(pr, job.installation);
+    }
     drop(dispatcher.alive);
     while dispatcher.tasks.join_next().await.is_some() {}
 }
@@ -311,7 +364,84 @@ pub(crate) async fn once(shared: Arc<Shared>, pr: PullRequest) -> Result<Value> 
         ..Job::default()
     };
     let tx = shared.tx.clone();
-    review(shared, tx, pr, RunId::default(), job, cancelled).await
+    review(shared, tx, pr, RunId::default(), job, None, cancelled).await
+}
+
+/// Create the check of a waiting review, or move it to a new commit.
+async fn announce(
+    shared: Arc<Shared>,
+    pr: PullRequest,
+    installation: Option<u64>,
+    sha: Option<String>,
+    earlier: Option<JoinHandle<Queued>>,
+) -> Queued {
+    let earlier = settle(earlier).await;
+    let github = &shared.github;
+    let Ok(token) = github.token(installation).await else {
+        return earlier;
+    };
+    let sha = match sha {
+        Some(sha) => sha,
+        None => match github.state(&pr, &token).await {
+            Ok(state) => state.head.sha,
+            Err(_) => return earlier,
+        },
+    };
+    if earlier.as_ref().is_some_and(|(_, old)| *old == sha) {
+        return earlier;
+    }
+    let target = Target {
+        github,
+        pr: &pr,
+        token: &token,
+        sha: &sha,
+    };
+    let created = target.queue().await;
+    close(&shared, &pr, installation, earlier, Check::cancelled()).await;
+    match created {
+        Ok(id) => Some((id, sha)),
+        Err(reason) => {
+            eprintln!(
+                "Mira queued check unavailable for {}#{}: {reason}",
+                pr.repo, pr.number
+            );
+            None
+        }
+    }
+}
+
+async fn settle(queued: Option<JoinHandle<Queued>>) -> Queued {
+    queued?.await.ok()?
+}
+
+/// Finish a check that no review will use.
+async fn close(
+    shared: &Shared,
+    pr: &PullRequest,
+    installation: Option<u64>,
+    queued: Queued,
+    check: Check,
+) {
+    let Some((id, sha)) = queued else { return };
+    let github = &shared.github;
+    let closed = async {
+        let token = github.token(installation).await?;
+        let target = Target {
+            github,
+            pr,
+            token: &token,
+            sha: &sha,
+        };
+        target
+            .finish(id, check.conclusion, check.title, &check.summary)
+            .await
+    };
+    if let Err(reason) = closed.await {
+        eprintln!(
+            "Mira queued check not closed for {}#{}: {reason}",
+            pr.repo, pr.number
+        );
+    }
 }
 
 async fn eligible(
@@ -344,6 +474,38 @@ async fn review(
     pr: PullRequest,
     run: RunId,
     job: Job,
+    queued: Option<JoinHandle<Queued>>,
+    cancelled: oneshot::Receiver<()>,
+) -> Result<Value> {
+    let installation = job.installation;
+    // Like starting a check, this must not be interrupted.
+    let mut queued = settle(queued).await;
+    let result = perform(
+        shared.clone(),
+        tx,
+        pr.clone(),
+        run,
+        job,
+        &mut queued,
+        cancelled,
+    )
+    .await;
+    // It is still here if the review did not start, or found another commit.
+    let check = match &result {
+        Ok(_) => Check::cancelled(),
+        Err(_) => Check::failed(),
+    };
+    close(&shared, &pr, installation, queued, check).await;
+    result
+}
+
+async fn perform(
+    shared: Arc<Shared>,
+    tx: mpsc::Sender<Command>,
+    pr: PullRequest,
+    run: RunId,
+    job: Job,
+    queued: &mut Queued,
     mut cancelled: oneshot::Receiver<()>,
 ) -> Result<Value> {
     let github = &shared.github;
@@ -380,7 +542,8 @@ async fn review(
     // A check may already exist on GitHub before we receive its ID. Never
     // interrupt its creation or completion, including during server shutdown.
     let started = if shared.publish {
-        Some(target.start().await)
+        let ours = queued.take_if(|(_, sha)| *sha == state.head.sha);
+        Some(target.start(ours.map(|(id, _)| id)).await)
     } else {
         None
     };

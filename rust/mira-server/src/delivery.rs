@@ -194,8 +194,9 @@ impl<'a> Review<'a> {
             unverified: !outcome.unverified.is_empty(),
             skipped,
         };
-        let verdict = findings.evaluate(minimum);
-        let confidence = if skipped {
+        let mut verdict = findings.evaluate(minimum);
+        let left_out = outcome.skipped_paths.len();
+        let mut confidence = if skipped {
             String::new()
         } else {
             match (verdict.score, minimum) {
@@ -207,12 +208,23 @@ impl<'a> Review<'a> {
                 _ => String::new(),
             }
         };
+        if left_out > 0 {
+            // The score says nothing about files nobody read.
+            verdict.gate_failed |= minimum.is_some();
+            let files = if left_out == 1 {
+                "file was"
+            } else {
+                "files were"
+            };
+            confidence +=
+                &format!(" {left_out} {files} not reviewed because of the review limits.");
+        }
         Self {
             key_issues,
             open: threads.len(),
             basis: findings.basis(),
             verdict,
-            confidence,
+            confidence: confidence.trim_start().to_owned(),
             comments: comments.iter().copied().map(inline).collect(),
             kept: comments,
             summary: outcome.summary.clone(),

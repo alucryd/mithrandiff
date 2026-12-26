@@ -280,6 +280,15 @@ impl Github {
     }
 }
 
+/// The time in GitHub's format.
+fn now() -> Result<String> {
+    time::OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .unwrap()
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|_| "invalid time")
+}
+
 fn app_jwt(id: u64, key: &EncodingKey) -> Result<String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -319,11 +328,38 @@ impl Target<'_> {
             .timeout(Duration::from_secs(10))
     }
 
-    pub async fn start(&self) -> Result<u64> {
-        let body = json!({
-            "name":"Mira","head_sha":self.sha,"status":"in_progress",
+    /// Show that a review is waiting for others to finish.
+    pub async fn queue(&self) -> Result<u64> {
+        self.check(json!({
+            "name":"Mira","head_sha":self.sha,"status":"queued",
+            "output":{"title":"Code Review Queued","summary":"Mira will start when other reviews finish."}
+        }))
+        .await
+    }
+
+    /// Start a check, or continue the one that was queued.
+    pub async fn start(&self, queued: Option<u64>) -> Result<u64> {
+        let mut body = json!({
+            "name":"Mira","status":"in_progress","started_at":now()?,
             "output":{"title":"Code Review In Progress","summary":"Mira is analyzing your code changes…"}
         });
+        let Some(id) = queued else {
+            body["head_sha"] = json!(self.sha);
+            return self.check(body).await;
+        };
+        // The check exists even if this fails, so it must still be finished.
+        let updated = self
+            .request(reqwest::Method::PATCH, &format!("check-runs/{id}"))
+            .json(&body)
+            .send()
+            .await;
+        if !updated.is_ok_and(|r| r.status() == 200) {
+            eprintln!("Mira check {id} may still look queued");
+        }
+        Ok(id)
+    }
+
+    async fn check(&self, body: serde_json::Value) -> Result<u64> {
         let response = self
             .request(reqwest::Method::POST, "check-runs")
             .json(&body)
@@ -350,13 +386,8 @@ impl Target<'_> {
         title: &str,
         summary: &str,
     ) -> Result<()> {
-        let completed = time::OffsetDateTime::now_utc()
-            .replace_nanosecond(0)
-            .unwrap()
-            .format(&time::format_description::well_known::Rfc3339)
-            .map_err(|_| "invalid completion time")?;
         let body = json!({
-            "status":"completed","conclusion":conclusion,"completed_at":completed,
+            "status":"completed","conclusion":conclusion,"completed_at":now()?,
             "output":{"title":title,"summary":summary}
         });
         let response = self

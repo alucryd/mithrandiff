@@ -106,11 +106,12 @@ pub(super) fn select(
             && !gitlink(f)
     });
     files.sort_by_key(|f| (f.change, Reverse(f.changes())));
-    files.truncate(filter.max_files);
     let all = files.iter().map(|f| f.path.clone()).collect();
     if let Some(only) = &config.only_paths {
         files.retain(|f| only.contains(&f.path));
     }
+    let extra = files.split_off(filter.max_files.min(files.len()));
+    skipped.extend(extra.into_iter().map(|f| f.path));
     let manifests = if config.review.dependency_overlap || config.review.osv_scan {
         files.iter().filter(|f| manifest(f)).cloned().collect()
     } else {
