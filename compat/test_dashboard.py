@@ -938,7 +938,7 @@ def test_one_list_of_rules(serve, history, clean, pages):  # noqa: F811
                 call(admin, method, path, body, 404)
 
 
-STEPS = ("security", "critique", "walkthrough")
+STEPS = ("security", "critique", "walkthrough", "indexing")
 
 
 def drop_steps(models):
@@ -1038,12 +1038,13 @@ def test_settings_answer_like_python(serve, history, clean, pages, monkeypatch, 
                 found = rust.get("/api/settings/models").json()
                 return answer.status_code, [found[f"{name}_thinking_mode"] for name in STEPS]
 
-            assert steps() == (200, ["", "", ""])
-            assert steps(critique_thinking_mode="low") == (200, ["", "low", ""])
+            assert steps() == (200, ["", "", "", ""])
+            assert steps(critique_thinking_mode="low") == (200, ["", "low", "", ""])
             # What is not sent stays, and an empty value clears it.
-            assert steps(security_thinking_mode="max") == (200, ["max", "low", ""])
-            assert steps(critique_thinking_mode="huge") == (400, ["max", "low", ""])
-            assert steps(critique_thinking_mode="") == (200, ["max", "", ""])
+            assert steps(security_thinking_mode="max") == (200, ["max", "low", "", ""])
+            assert steps(critique_thinking_mode="huge") == (400, ["max", "low", "", ""])
+            assert steps(critique_thinking_mode="") == (200, ["max", "", "", ""])
+            assert steps(indexing_thinking_mode="low") == (200, ["max", "", "", "low"])
             found = rust.get("/api/settings/models").json()
             assert found["config_walkthrough_thinking_mode"] == "xhigh"
 

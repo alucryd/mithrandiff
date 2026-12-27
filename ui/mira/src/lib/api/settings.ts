@@ -54,9 +54,11 @@ export const settingsApi = {
         recommended?: boolean
       }[]
       review_thinking_mode: string
+      indexing_thinking_mode: string
       security_thinking_mode: string
       critique_thinking_mode: string
       walkthrough_thinking_mode: string
+      config_indexing_thinking_mode: string
       config_security_thinking_mode: string
       config_critique_thinking_mode: string
       config_walkthrough_thinking_mode: string
@@ -73,7 +75,12 @@ export const settingsApi = {
     security_model: string,
     review_thinking_mode: string = "off",
     indexing_temperature?: IndexingTemperature | null,
-    steps?: { security: string; critique: string; walkthrough: string }
+    steps?: {
+      indexing: string
+      security: string
+      critique: string
+      walkthrough: string
+    }
   ) =>
     putJson<{ ok: boolean }>("/api/settings/models", {
       indexing_model,
@@ -82,6 +89,7 @@ export const settingsApi = {
       review_thinking_mode,
       // The only one the server uses.
       api_style: "chat",
+      indexing_thinking_mode: steps?.indexing,
       security_thinking_mode: steps?.security,
       critique_thinking_mode: steps?.critique,
       walkthrough_thinking_mode: steps?.walkthrough,

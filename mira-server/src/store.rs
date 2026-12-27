@@ -301,6 +301,7 @@ impl Store {
              (SELECT value FROM settings WHERE key='security_thinking_mode'), \
              (SELECT value FROM settings WHERE key='critique_thinking_mode'), \
              (SELECT value FROM settings WHERE key='walkthrough_thinking_mode'), \
+             (SELECT value FROM settings WHERE key='indexing_thinking_mode'), \
              (SELECT value FROM settings WHERE key='indexing_model'), \
              (SELECT value FROM settings WHERE key='indexing_temperature'), \
              (SELECT base_branch_policy FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3)",
@@ -318,6 +319,7 @@ impl Store {
             guarding,
             critique,
             walkthrough,
+            summarizing,
             indexing,
             temperature,
             branches,
@@ -334,6 +336,7 @@ impl Store {
                 security: guarding,
                 critique,
                 walkthrough,
+                indexing: summarizing,
             },
             indexing,
             temperature,

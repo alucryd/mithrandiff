@@ -38,10 +38,11 @@ const EFFORTS: [(&str, &str); 6] = [
 ];
 /// Steps whose thinking can differ from the review's: what the API and the
 /// database call it, and the YAML.
-const STEPS: [(&str, &str); 3] = [
+const STEPS: [(&str, &str); 4] = [
     ("security_thinking_mode", "security_reasoning_effort"),
     ("critique_thinking_mode", "critique_reasoning_effort"),
     ("walkthrough_thinking_mode", "walkthrough_reasoning_effort"),
+    ("indexing_thinking_mode", "indexing_reasoning_effort"),
 ];
 const STYLES: [(&str, &str); 2] = [("chat", "Chat Completions"), ("responses", "Responses API")];
 

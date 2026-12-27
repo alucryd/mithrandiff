@@ -322,6 +322,9 @@ needs read access to **Contents**. Admins start the first index
 - Requests use the dashboard's indexing model and temperature, then
   `llm.indexing_model`, then `llm.model`. `index.max_file_size` and
   `filter.exclude_patterns` apply too.
+- A summary can use 16,384 output tokens, or `llm.max_tokens` if that is higher. A model
+  Mithrandiff knows gets its own limit instead, up to 32,768. Local models that always think
+  may need more: raise `llm.max_tokens` if `missing_files` says "cut off by the output limit".
 - Each run prints one JSON line with the numbers of updated, removed and missing files.
   `missing_files` gives the reason for each.
 - Mithrandiff lists the packages in manifests and lockfiles of up to 16 MiB, whatever
@@ -673,13 +676,14 @@ As in Python, reviews, walkthroughs and questions ask the model to think with
 `xhigh`, `max` or `off`, or choose a mode in the dashboard. Fix verification,
 thread replies and rule learning never ask for thinking.
 
-Three steps can have their own mode, also in the dashboard:
+Four steps can have their own mode, also in the dashboard:
 
 | Setting under `llm` | Step | Default |
 | --- | --- | --- |
 | `security_reasoning_effort` | Security pass | Same as reviews |
 | `critique_reasoning_effort` | [Self-check](#check-findings-before-posting) | `off` |
 | `walkthrough_reasoning_effort` | Walkthrough and merge score | Same as reviews |
+| `indexing_reasoning_effort` | Summaries for the code index | `off` |
 
 - `llm.temperature` is not sent while thinking, because some models refuse it.
 - If the endpoint answers 400 and mentions reasoning, Mithrandiff logs it and continues

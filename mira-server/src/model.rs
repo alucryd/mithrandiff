@@ -42,6 +42,8 @@ pub(crate) struct Steps {
     pub critique: Option<String>,
     #[serde(rename = "walkthrough_reasoning_effort")]
     pub walkthrough: Option<String>,
+    #[serde(rename = "indexing_reasoning_effort")]
+    pub indexing: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -59,7 +61,8 @@ pub(crate) struct Settings {
     fallback_model: Option<String>,
     prompt_caching: bool,
     review_reasoning_effort: Option<String>,
-    /// These replace it for one step. The self-check does not think without one.
+    /// These replace it for one step. The self-check and indexing do not think
+    /// without one.
     #[serde(flatten)]
     steps: Steps,
     api_key_env: String,
@@ -440,6 +443,7 @@ impl Model {
             (&mut steps.security, &chosen.security),
             (&mut steps.critique, &chosen.critique),
             (&mut steps.walkthrough, &chosen.walkthrough),
+            (&mut steps.indexing, &chosen.indexing),
         ] {
             if chosen.as_deref().is_some_and(|s| !s.is_empty()) {
                 step.clone_from(chosen);
@@ -468,8 +472,8 @@ impl Model {
         self
     }
 
-    /// The model for the code index. It does not think, and has room to
-    /// describe several files.
+    /// The model for the code index. It is only asked to think if the settings say
+    /// so, and has room to describe several files.
     pub fn indexing(&self) -> Self {
         let mut model = self.clone();
         let settings = &mut model.settings;
@@ -477,12 +481,17 @@ impl Model {
         if let Some(name) = name.filter(|s| !s.trim().is_empty()) {
             settings.model = name;
         }
-        settings.review_reasoning_effort = Some("off".into());
+        let effort = settings.steps.indexing.take().filter(|s| !s.is_empty());
+        settings.review_reasoning_effort = Some(effort.unwrap_or_else(|| "off".into()));
         settings.temperature = settings.indexing_temperature.as_f64().unwrap_or_default();
         settings.omit_temperature = settings.indexing_temperature == "omit";
         let known = MODELS.get(&settings.model);
         let most = known.and_then(|m| m["max_output_tokens"].as_u64());
-        settings.max_tokens = most.map_or(16384, |n| u32::try_from(n).unwrap_or(32768).min(32768));
+        settings.max_tokens = match most {
+            Some(n) => u32::try_from(n).unwrap_or(32768).min(32768),
+            // It may think anyway, as some local models always do.
+            None => settings.max_tokens.max(16384),
+        };
         model
     }
 
@@ -1387,6 +1396,15 @@ mod tests {
         let (body, _) = send("http://localhost:1/v1", "anthropic/claude");
         assert_eq!(body["model"], "claude");
         assert_eq!(body["messages"][0]["content"], "text");
+    }
+
+    #[test]
+    fn indexing_with_an_unknown_model_can_use_a_larger_budget() {
+        for (configured, expected) in [(2048, 16384), (65536, 65536)] {
+            let mut model = model("http://localhost:1/v1", "");
+            model.settings.max_tokens = configured;
+            assert_eq!(model.indexing().settings.max_tokens, expected);
+        }
     }
 
     #[test]

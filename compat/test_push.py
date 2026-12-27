@@ -145,6 +145,21 @@ def test_a_push_updates_only_what_changed(serve, repo):  # noqa: F811
         assert finish(sim, 0)[1]["updated"] == 0
 
 
+def test_summaries_think_as_much_as_they_are_told(serve, repo):  # noqa: F811
+    url, app, _ = repo
+    llm = {"indexing_reasoning_effort": "low", "max_tokens": 65536}
+    with serve(publish=True, database=url, llm=llm) as sim:
+        for version, (chosen, effort) in enumerate((("", "low"), ("high", "high")), 2):
+            app.set_setting("indexing_thinking_mode", chosen)
+            sim.files = {"b/same.py": code("b/same.py", version)}
+            push(sim, {"modified": ["b/same.py"]})
+            call = sim.call()
+            assert (call.body["reasoning_effort"], call.body["max_tokens"]) == (effort, 65536)
+            assert "temperature" not in call.body
+            answer(call)
+            finish(sim, 1)
+
+
 def test_a_push_updates_packages_and_conventions(serve, repo):  # noqa: F811
     url, app, index = repo
 

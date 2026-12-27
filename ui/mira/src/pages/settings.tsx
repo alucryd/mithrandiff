@@ -26,10 +26,16 @@ import type { IndexingTemperature } from "@/lib/api/settings"
 import { useAuth } from "@/lib/auth-context"
 import { useDocumentTitle } from "@/lib/hooks"
 
-type Step = "security" | "critique" | "walkthrough"
+type Step = "indexing" | "security" | "critique" | "walkthrough"
 
 // `initial` is what a step does if nobody sets it.
 const STEPS: { step: Step; label: string; initial: string; help: string }[] = [
+  {
+    step: "indexing",
+    label: "Indexing Thinking Mode",
+    initial: "Off",
+    help: "For the summaries of the code index. Thinking makes indexing slower and uses more tokens.",
+  },
   {
     step: "security",
     label: "Security Thinking Mode",
@@ -69,6 +75,7 @@ export function SettingsPage() {
   const [thinkingMode, setThinkingMode] = useState("off")
   // "" = the configuration, or else the step's own default.
   const [steps, setSteps] = useState({
+    indexing: "",
     security: "",
     critique: "",
     walkthrough: "",
@@ -103,11 +110,13 @@ export function SettingsPage() {
         setSecurityOptions(m.security_options)
         setThinkingMode(m.review_thinking_mode)
         setSteps({
+          indexing: m.indexing_thinking_mode,
           security: m.security_thinking_mode,
           critique: m.critique_thinking_mode,
           walkthrough: m.walkthrough_thinking_mode,
         })
         setConfigSteps({
+          indexing: m.config_indexing_thinking_mode,
           security: m.config_security_thinking_mode,
           critique: m.config_critique_thinking_mode,
           walkthrough: m.config_walkthrough_thinking_mode,
@@ -287,8 +296,8 @@ export function SettingsPage() {
                   {temperatureSource === "config"
                     ? "deployment config"
                     : "dashboard"}
-                  . Applies to code-index summaries only. Reasoning effort is
-                  unchanged; existing reasoning policy may omit temperature.
+                  . Applies to code-index summaries only. Not sent while the
+                  model is asked to think.
                 </p>
               </div>
             ) : modelsLoaded ? (
