@@ -1441,6 +1441,7 @@ def test_the_prompt_has_folder_rules_and_earlier_findings(serve):
         assert "### From `src/AGENTS.md`\n\nRule of the base" in text
         assert "Report nothing" not in text and "**Panic on input**" in text
         assert "### Rust" in text
+        assert "Synthetic description\n\nThe author wrote this description." in text
         flagged = text.partition("## Already Flagged Issues")[2].partition("\n## ")[0]
         done = text.partition("## Already addressed")[2].partition("\n## ")[0]
         assert "- `src/cart.rs:2` — open The total is wrong." in flagged

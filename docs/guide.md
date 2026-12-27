@@ -109,6 +109,9 @@ without a check. The local `conclusion` describes the intended result.
 - Mithrandiff suppresses a finding matching an open bot thread by path,
   anchor, severity and title. The model also sees the 30 latest open and the 30 latest
   resolved findings of the pull request, and is told not to raise them again.
+- The model reads the pull request's description, and is told not to report a choice or
+  limitation it states. It still reports security problems and code that does something
+  else. The security pass and the self-check do not see the description.
 - A finding can end with a folded prompt for a coding agent that fixes it. The model
   writes it, so read it before you use it.
 
