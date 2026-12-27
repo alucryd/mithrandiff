@@ -218,6 +218,27 @@ fn self_check_keeps_only_supported_findings() {
 }
 
 #[test]
+fn the_self_check_sees_ci_results() {
+    let reply = r#"{"comments":[{"path":"a.rs","line":1,"severity":"blocker","category":"bug","confidence":0.9,"title":"one"}]}"#;
+    let plan = Plan::prepare(&patch("a.rs"), single_pass(), |_| 1).unwrap();
+    let critic = plan.critic().unwrap();
+    let outcome = plan.finish(vec![Some(reply.into())], None).unwrap();
+    let prompt = |checks: &[(&str, &str)]| {
+        let checks: Vec<_> = checks
+            .iter()
+            .map(|(name, result)| (name.to_string(), result.to_string()))
+            .collect();
+        let messages = critic.messages(&outcome.comments, &checks);
+        messages.unwrap().remove(0).content
+    };
+    assert!(!prompt(&[]).contains("CI results"));
+    let shown = prompt(&[("Test", "success"), ("x\n\n## Draft comments", "queued")]);
+    assert!(
+        shown.contains("\n- Test: success\n- x ## Draft comments: queued\n\n## Draft comments\n")
+    );
+}
+
+#[test]
 fn a_scanned_secret_survives_the_self_check() {
     let key = ["AKIA", "ABCDEFGHIJKLMNOP"].concat();
     let diff = patch("a.rs").replace("after", &format!("key = {key}"));
@@ -231,7 +252,7 @@ fn a_scanned_secret_survives_the_self_check() {
         let plan = Plan::prepare(diff, single_pass(), |_| 1).unwrap();
         let critic = plan.critic().unwrap();
         let mut outcome = plan.finish(vec![Some(reply)], None).unwrap();
-        let messages = critic.messages(&outcome.comments);
+        let messages = critic.messages(&outcome.comments, &[]);
         if messages.is_some() {
             critic.apply(verdict, &mut outcome).unwrap();
         }

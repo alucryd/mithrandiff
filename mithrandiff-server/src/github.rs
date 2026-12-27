@@ -342,6 +342,8 @@ pub fn valid_sha(sha: &str) -> bool {
     matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+const CHECK: &str = "Mithrandiff";
+
 /// Only send mutating requests once. A missing reply does not imply rejection.
 pub(crate) struct Target<'a> {
     pub github: &'a Github,
@@ -360,10 +362,36 @@ impl Target<'_> {
             .timeout(Duration::from_secs(10))
     }
 
+    /// The name and result of each check on this commit but ours.
+    pub async fn checks(&self) -> Result<Vec<(String, String)>> {
+        #[derive(Deserialize)]
+        struct Checks {
+            check_runs: Vec<Run>,
+        }
+        #[derive(Deserialize)]
+        struct Run {
+            name: String,
+            status: String,
+            conclusion: Option<String>,
+        }
+        let path = format!(
+            "repos/{}/commits/{}/check-runs?per_page=100",
+            self.pr.repo, self.sha
+        );
+        let accept = "application/vnd.github+json";
+        let found = self.github.get(&path, self.token, accept).await?;
+        let found: Checks =
+            serde_json::from_slice(&found).map_err(|_| "invalid checks response")?;
+        let others = found.check_runs.into_iter().filter(|r| r.name != CHECK);
+        Ok(others
+            .map(|r| (r.name, r.conclusion.unwrap_or(r.status)))
+            .collect())
+    }
+
     /// Show that a review is waiting for others to finish.
     pub async fn queue(&self) -> Result<u64> {
         self.check(json!({
-            "name":"Mithrandiff","head_sha":self.sha,"status":"queued",
+            "name":CHECK,"head_sha":self.sha,"status":"queued",
             "output":{"title":"Code Review Queued","summary":"Mithrandiff will start when other reviews finish."}
         }))
         .await
@@ -372,7 +400,7 @@ impl Target<'_> {
     /// Start a check, or continue the one that was queued.
     pub async fn start(&self, queued: Option<u64>) -> Result<u64> {
         let mut body = json!({
-            "name":"Mithrandiff","status":"in_progress","started_at":now()?,
+            "name":CHECK,"status":"in_progress","started_at":now()?,
             "output":{"title":"Code Review In Progress","summary":"Mithrandiff is analyzing your code changes…"}
         });
         let Some(id) = queued else {

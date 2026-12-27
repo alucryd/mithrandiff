@@ -158,6 +158,8 @@ class Services(BaseHTTPRequestHandler):
         if self.path.endswith("/branches/main"):
             commit = {"sha": sim.sha, "commit": {"tree": {"sha": "b" * 40}}}
             return self.send(sim.branch_status, {"commit": commit})
+        if self.path.endswith("/check-runs?per_page=100"):
+            return self.send(sim.checks_status, {"check_runs": sim.checks})
         if "/git/trees/" in self.path:
             tree = [{"path": p, "mode": "100644", "type": "blob"} for p in sim.files]
             return self.send(200, {"truncated": False, "tree": tree})
@@ -314,6 +316,7 @@ class Simulation:
         self.files = {}
         self.base = None
         self.since, self.since_status = "diverged", 200
+        self.checks, self.checks_status = [], 200
         self.newer = ""
         self.base_files = {}
         self.unreadable = set()
@@ -1737,6 +1740,41 @@ def python_check(comments, diff, rules=(), custom=()):
         )
     )
     return prompts[0]["content"]
+
+
+def test_self_check_sees_ci_results(serve):
+    """Those of the reviewed commit, as they are once the findings are drafted."""
+    with serve(publish=True, review=CHECKED) as sim:
+        sim.webhook(1)
+        draft = sim.call()
+        assert not any("/check-runs?" in path for path, _ in sim.gets)
+        sim.checks = [
+            {"name": "Test", "status": "completed", "conclusion": "success"},
+            {"name": "Lint", "status": "in_progress", "conclusion": None},
+            {"name": "Mithrandiff", "status": "in_progress", "conclusion": None},
+        ]
+        draft.reply(REPLY)
+        check = sim.call()
+        prompt = check.body["messages"][0]["content"]
+        assert "\n- Test: success\n- Lint: in_progress\n\n## Draft comments" in prompt
+        paths = [path for path, _ in sim.gets if "/check-runs?" in path]
+        assert paths == [f"/repos/demo/repo/commits/{sim.sha}/check-runs?per_page=100"]
+        check.reply('{"verdicts":[{"index":0,"evidence":"unsupported","reason":"Tests pass."}]}')
+        walkthrough(sim)
+        assert sim.result()["result"]["findings"] == 0
+
+
+def test_self_check_runs_without_ci_results(serve):
+    with serve(publish=True, review=CHECKED) as sim:
+        sim.expected_error = "self-check runs without CI results"
+        sim.checks_status = 403
+        sim.webhook(1)
+        sim.call().reply(REPLY)
+        check = sim.call()
+        assert "CI results" not in check.body["messages"][0]["content"]
+        check.reply('{"verdicts":[{"index":0,"evidence":"proven"}]}')
+        walkthrough(sim)
+        assert sim.result()["result"]["findings"] == 1
 
 
 def test_checks_findings_like_python(serve):

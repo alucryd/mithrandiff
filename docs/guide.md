@@ -717,6 +717,11 @@ rules are included, so findings that enforce them are not graded as style.
 - The dashboard lists every finding that was not posted under its review, with what stopped it:
   the self-check and its reason, a low confidence or severity, a duplicate, the maximum of
   comments, a place outside the diff, or an open thread that already says it.
+- Unlike in Python, it also sees the names and results of the commit's GitHub checks, as they
+  are once the findings are drafted. If CI builds the code and passes, a finding that says it
+  does not compile, or breaks an existing test, is graded as unsupported. Mithrandiff does not
+  wait for CI. Checks that failed or still run do not count against a finding, and results only
+  reported as commit statuses are not read.
 - If the call fails or returns no grades, Mithrandiff keeps every finding and adds
   a `self_critique` entry to `model_errors`.
 - Set `review.self_critique: false` in the YAML, or turn it off in the dashboard,

@@ -233,6 +233,7 @@ async fn review_diff(
         .review(
             plan,
             tools.as_ref(),
+            None,
             settings.walkthrough,
             gated,
             Usage::default(),

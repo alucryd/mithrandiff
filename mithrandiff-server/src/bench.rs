@@ -275,7 +275,7 @@ async fn review(settings: &Settings, github: &Github, token: &str, case: &Case) 
     let usage = Usage::default();
     let review = settings
         .model
-        .review(plan, tools.as_ref(), false, false, usage);
+        .review(plan, tools.as_ref(), Some(&target), false, false, usage);
     let report = review.await?;
     let outcome = &report.outcome;
     let mut old = vec![false; outcome.comments.len()];

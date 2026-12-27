@@ -82,6 +82,11 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
 16. **Done.** **[Model slots](guide.md#controlling-load).** Limits for reviews, chunks and
     indexing knew nothing of each other, and time in the model server's queue counted as a
     timeout. One number for the server replaces them, divided evenly between what runs.
+17. **Done.** **[CI results for the self-check](guide.md#check-findings-before-posting).** A review
+    said that code which CI had built does not compile. Asking the reviewer for proof would also
+    hide real errors. Running code in a sandbox, as Greptile's TREX does, would catch more, but
+    needs isolation and a build environment for each repository. Look at the wrong findings that
+    remain before building that.
 
 ## Embeddings: not now
 

@@ -756,6 +756,7 @@ async fn analyze(
         .review(
             plan,
             tools.as_ref(),
+            Some(target),
             settings.walkthrough,
             settings.minimum.is_some(),
             usage.clone(),

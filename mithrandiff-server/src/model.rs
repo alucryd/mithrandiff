@@ -2,7 +2,9 @@
 use crate::{
     Result,
     admin::{MODELS, temperature},
-    base_url, limited_body,
+    base_url,
+    github::Target,
+    limited_body,
     progress::Usage,
     slots::Slots,
     tools::Tools,
@@ -659,11 +661,13 @@ impl Model {
         (model, Some(review))
     }
 
+    /// `target` is where CI results come from.
     /// `gated` means that a review without a score fails its check.
     pub async fn review(
         &self,
         plan: Plan,
         tools: Option<&Tools<'_>>,
+        target: Option<&Target<'_>>,
         walkthrough: bool,
         gated: bool,
         usage: Usage,
@@ -748,8 +752,18 @@ impl Model {
         // alongside the chunk pass.
         // shortcut: also grades findings already open on GitHub, which are only
         // dropped later. Load the threads first if repeat reviews cost too much.
+        // Now, as CI had time to finish during the review.
+        let checks = match target {
+            Some(target) if critic.is_some() && !outcome.comments.is_empty() => {
+                target.checks().await.unwrap_or_else(|reason| {
+                    eprintln!("Mithrandiff self-check runs without CI results: {reason}");
+                    vec![]
+                })
+            }
+            _ => vec![],
+        };
         if let Some(critic) = critic
-            && let Some(messages) = critic.messages(&outcome.comments)
+            && let Some(messages) = critic.messages(&outcome.comments, &checks)
         {
             let usage = usage.open("self_critique");
             let effort = self.settings.steps.critique.as_ref();
