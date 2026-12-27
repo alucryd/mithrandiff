@@ -93,7 +93,9 @@ fn description(body: &str) -> String {
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .collect();
-    if paragraphs.len() > 1 && paragraphs[0].chars().count() < 80 {
+    if paragraphs.len() > 1
+        && (paragraphs[0].starts_with("<!--") || paragraphs[0].chars().count() < 80)
+    {
         paragraphs.remove(0);
     }
     let result = paragraphs.join(" ");
@@ -224,6 +226,18 @@ mod tests {
                     body: "**Bug**  \n⚠️ Warning\n\n**Title**\n\nWhy".into(),
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn describes_a_finding_without_its_badge() {
+        let url = "https://example.com/".repeat(5);
+        for start in [
+            "**Bug**  \n⚠️ Warning".to_owned(),
+            format!("<!-- mithrandiff:finding warning bug -->\n![Warning]({url}) **Bug**"),
+        ] {
+            let body = format!("{start}\n\n**Title**\n\nWhy");
+            assert_eq!(description(&body), "Title Why");
         }
     }
 

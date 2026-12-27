@@ -111,9 +111,15 @@ without a check. The local `conclusion` describes the intended result.
 
 ### Summary and walkthrough
 
-As in Python, the review starts with a summary of its findings, and a comment on
-the pull request holds the walkthrough. That has the model's description, the
-merge score with its reason, and any files that failed or were skipped.
+The review starts with a summary of its findings, and a comment on the pull
+request holds the walkthrough. A colored box at the top gives the verdict, with the
+merge score and its reason. Below are the model's description, a note on each
+changed file, and any files that failed or were skipped. The states and scores are
+Python's, the layout is our own.
+
+- The logo and severity badges are images in this repository's
+  `.github/assets/review`, as GitHub cannot show them from the binary. If they do
+  not load, their text appears instead.
 
 - Each review updates the same comment, including one Python posted with the same
   account. Mithrandiff never edits a comment by someone else.
@@ -126,7 +132,7 @@ merge score with its reason, and any files that failed or were skipped.
   could not confirm. They keep the score below 5 if nothing else is found.
 - If the reply has no description, Mithrandiff asks up to twice more. With a minimum
   score, it does the same for a missing score.
-- A small diagram shows how the changed files relate, unless
+- A small folded diagram shows how the changed files relate, unless
   `review.walkthrough_sequence_diagram` is `false`. Mithrandiff only posts flowcharts it
   can rewrite in a form GitHub displays, and drops anything else.
 - **Key files to review** lists the model's most critical findings, if they were

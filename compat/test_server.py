@@ -764,9 +764,10 @@ def walkthrough(sim, score=5):
     prompt = call.body["messages"][0]["content"]
     assert "src/cart.rs" in prompt and "price + quantity" not in prompt
     assert "submit_walkthrough" not in prompt
-    call.reply(
-        json.dumps({"summary": "Updates cart totals.", "confidence_score": {"score": score}})
-    )
+    paths = ("src/cart.rs", "src/invented.rs")
+    files = [{"path": path, "description": "Adds a | b"} for path in paths]
+    described = {"summary": "Updates cart totals.", "confidence_score": {"score": score}}
+    call.reply(json.dumps(described | {"change_groups": [{"label": "Cart", "files": files}]}))
 
 
 def test_publish_review_and_confidence_check(serve):
@@ -789,10 +790,18 @@ def test_publish_review_and_confidence_check(serve):
         assert described[0] == "/repos/demo/repo/issues/1/comments"
         assert "Confidence: 2/5" in described[1]["body"]
         assert "Updates cart totals." in described[1]["body"]
+        assert "> [!CAUTION]\n> **This shall not pass.**" in described[1]["body"]
+        assert "| `src/cart.rs` | Adds a \\| b |" in described[1]["body"]
+        assert "src/invented.rs" not in described[1]["body"]
+        assert sim.sha in described[1]["body"]
         inline = review[1]["comments"][0]
         assert inline["path"] == "src/cart.rs" and inline["line"] == 9 and inline["start_line"] == 8
         assert inline["side"] == inline["start_side"] == "RIGHT"
-        assert "Blocker" in inline["body"] and "```suggestion\nprice * quantity" in inline["body"]
+        assert inline["body"].startswith("<!-- mithrandiff:finding blocker ")
+        assert (
+            'alt="Blocker"' in inline["body"]
+            and "```suggestion\nprice * quantity" in inline["body"]
+        )
         assert finish[0] == start[0] + "/1"
         assert finish[1]["conclusion"] == "failure" and finish[1]["status"] == "completed"
         assert "2/5" in finish[1]["output"]["summary"]
@@ -2006,7 +2015,8 @@ def test_summary_covers_the_posted_findings(serve):
         assert call.body["temperature"] == 0 and "response_format" not in call.body
         call.reply("<think>private-canary</think>Totals are wrong.")
         assert sim.result()["result"]["delivery"] == "delivered"
-        assert sim.writes[1][1]["body"] == "**Mithrandiff Review Summary**\n\nTotals are wrong."
+        heading, _, summary = sim.writes[1][1]["body"].partition("\n\n")
+        assert heading.endswith("Mithrandiff Review") and summary == "Totals are wrong."
 
         # Without a new summary the review keeps its own.
         sim.webhook(2)
@@ -2015,7 +2025,7 @@ def test_summary_covers_the_posted_findings(serve):
         result = sim.result()["result"]
         assert result["model_errors"] == [{"stage": "summary", "reason": "model HTTP 400"}]
         body = sim.writes[-2][1]["body"]
-        assert body.startswith("**Mithrandiff Review Summary**\n\n") and "canary" not in body
+        assert "Mithrandiff Review\n\n" in body and "canary" not in body
 
         # Nothing is posted for a clean review, so there is nothing to summarize.
         sim.webhook(3)
@@ -2025,8 +2035,19 @@ def test_summary_covers_the_posted_findings(serve):
 
 
 def lines(markdown):
-    """Without spacing, and without the marker that hides it from commands."""
-    return [s for s in markdown.splitlines() if s.strip() and s != MARKER]
+    return [s for s in markdown.splitlines() if s.strip()]
+
+
+def agrees(ours, python, markdown):
+    """Our layout differs, but every fact Python states is there."""
+    assert f"Confidence: {python.confidence_score.score}/5" in ours
+    assert python.confidence_score.label in ours
+    layout = ("<", "## ", "---", "> Comment")
+    facts = [s for s in lines(renamed(markdown)) if not s.startswith(layout)]
+    assert len(facts) >= 3
+    for fact in facts:
+        fact = fact.replace(" to retry the failed files.", " to retry.")
+        assert fact.removeprefix("- ").strip("*") in ours
 
 
 @pytest.mark.parametrize("severity", ["blocker", "warning", None])
@@ -2057,7 +2078,7 @@ def test_walkthrough_comment_like_python(serve, severity):
             reviewed_files=1,
             total_comments=len(comments),
         )
-        assert lines(body["body"]) == lines(renamed(expected))
+        agrees(body["body"], python, expected)
 
 
 @pytest.mark.parametrize("shown", [True, False])
@@ -2114,7 +2135,8 @@ def test_diagram_and_key_files_like_python(serve, shown):
             return lines(rest.partition(end)[0]) if found else None
 
         assert part(text, "```mermaid", "```") == part(python, "```mermaid", "```")
-        assert part(text, "**Key files", "</details>") == part(python, "**Key files", "</details>")
+        for issue in part(python, "**Key files to review:**", "</details>"):
+            assert issue in text
         assert ("```mermaid" in text) == shown
 
 
@@ -2201,10 +2223,7 @@ def test_partial_review_is_explained_like_python(serve):
         expected = python.to_markdown(
             reviewed_files=1, failed_chunks=[ChunkFailure(0, ["src/cart.rs"])], total_chunks=2
         )
-        ours = lines(sim.writes[-2][1]["body"])
-        assert ours == [
-            s.replace(" to retry the failed files.", " to retry.") for s in lines(renamed(expected))
-        ]
+        agrees(sim.writes[-2][1]["body"], python, expected)
 
 
 @pytest.mark.parametrize("name", ["mithrandiff", "mira"])
@@ -2289,7 +2308,7 @@ def test_unconfirmed_findings_are_listed_like_python(serve, show):
         _clamp_confidence_to_findings(python, [], len(held))
         assert result["confidence"]["score"] == python.confidence_score.score == (4 if show else 5)
         expected = python.to_markdown(reviewed_files=1, unverified_findings=held)
-        assert lines(sim.writes[-2][1]["body"]) == lines(renamed(expected))
+        agrees(sim.writes[-2][1]["body"], python, expected)
 
 
 @pytest.mark.parametrize("stage", ["dependency", "check", "walkthrough", "summary", "pr_summary"])

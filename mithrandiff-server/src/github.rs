@@ -679,6 +679,7 @@ pub(crate) struct ReviewComment {
     pub user: Option<Actor>,
 }
 
+#[derive(Default)]
 pub(crate) struct Thread {
     pub id: String,
     /// Node ID of the comment that opened the thread.

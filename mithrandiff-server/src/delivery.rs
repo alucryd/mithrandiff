@@ -11,13 +11,75 @@ use mithrandiff_core::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-fn badge(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Blocker => "🛑 Blocker — must fix before merge",
-        Severity::Warning => "⚠️ Warning",
-        Severity::Suggestion => "💡 Suggestion",
-        Severity::Nitpick => "💬 Nitpick",
-    }
+/// GitHub only shows images from a public address, not from the binary.
+macro_rules! image {
+    ($name:literal) => {
+        concat!(
+            "https://raw.githubusercontent.com/alucryd/mithrandiff/main/.github/assets/review/",
+            $name,
+            ".svg"
+        )
+    };
+}
+/// Goes before a heading.
+pub(crate) const MARK: &str = concat!(
+    "<img src=\"",
+    image!("mark"),
+    "\" width=\"24\" align=\"top\" alt=\"\">"
+);
+
+/// Severity, its name, its badge, and the line that older comments have instead.
+const SEVERITIES: [(Severity, &str, &str, &str); 4] = [
+    (
+        Severity::Blocker,
+        "blocker",
+        concat!(
+            "<img src=\"",
+            image!("blocker"),
+            "\" align=\"top\" alt=\"Blocker\">"
+        ),
+        "🛑 Blocker — must fix before merge",
+    ),
+    (
+        Severity::Warning,
+        "warning",
+        concat!(
+            "<img src=\"",
+            image!("warning"),
+            "\" align=\"top\" alt=\"Warning\">"
+        ),
+        "⚠️ Warning",
+    ),
+    (
+        Severity::Suggestion,
+        "suggestion",
+        concat!(
+            "<img src=\"",
+            image!("suggestion"),
+            "\" align=\"top\" alt=\"Suggestion\">"
+        ),
+        "💡 Suggestion",
+    ),
+    (
+        Severity::Nitpick,
+        "nitpick",
+        concat!(
+            "<img src=\"",
+            image!("nitpick"),
+            "\" align=\"top\" alt=\"Nitpick\">"
+        ),
+        "💬 Nitpick",
+    ),
+];
+
+/// Starts a finding, followed by its severity and category.
+const FINDING: &str = "<!-- mithrandiff:finding ";
+
+fn tag(body: &str) -> Option<(&str, &str)> {
+    let line = body.lines().next()?.trim_end();
+    line.strip_prefix(FINDING)?
+        .strip_suffix(" -->")?
+        .split_once(' ')
 }
 
 const CATEGORIES: [(&str, &str); 11] = [
@@ -34,11 +96,11 @@ const CATEGORIES: [(&str, &str); 11] = [
     ("other", "Note"),
 ];
 
-fn category(name: &str) -> &'static str {
+fn category(name: &str) -> (&'static str, &'static str) {
     CATEGORIES
-        .iter()
+        .into_iter()
         .find(|(id, _)| *id == name)
-        .map_or("Note", |(_, label)| label)
+        .unwrap_or(("other", "Note"))
 }
 
 fn bold(line: Option<&str>) -> String {
@@ -59,25 +121,27 @@ pub(crate) fn metadata(t: &Thread) -> (&'static str, &'static str, String) {
     let label = bold(t.body.lines().next());
     let category = CATEGORIES
         .iter()
-        .find(|(_, name)| *name == label)
+        .find(|(id, name)| match tag(&t.body) {
+            Some((_, category)) => *id == category,
+            None => *name == label,
+        })
         .map_or("", |(id, _)| id);
-    let severity = match severity(&t.body) {
-        Some(Severity::Blocker) => "blocker",
-        Some(Severity::Warning) => "warning",
-        Some(Severity::Suggestion) => "suggestion",
-        Some(Severity::Nitpick) => "nitpick",
-        None => "",
-    };
+    let severity = severity(&t.body)
+        .and_then(|s| SEVERITIES.iter().find(|known| known.0 == s))
+        .map_or("", |known| known.1);
     (category, severity, title(&t.body))
 }
 
 fn inline(c: &Comment) -> Value {
+    let (id, label) = category(&c.category);
+    let (_, severity, badge, _) = SEVERITIES
+        .iter()
+        .find(|known| known.0 == c.severity)
+        .expect("every severity is listed");
+    // `title` reads the fourth line.
     let mut body = format!(
-        "**{}**  \n{}\n\n**{}**\n\n{}",
-        category(&c.category),
-        badge(c.severity),
-        c.title,
-        c.body
+        "{FINDING}{severity} {id} -->\n{badge} **{label}**\n\n**{}**\n\n{}",
+        c.title, c.body
     );
     if let Some(suggestion) = &c.suggestion {
         let text = html_escape::decode_html_entities(suggestion);
@@ -111,15 +175,14 @@ fn inline(c: &Comment) -> Value {
 }
 
 pub(crate) fn severity(body: &str) -> Option<Severity> {
-    let line = body.lines().nth(1)?.trim();
-    [
-        Severity::Blocker,
-        Severity::Warning,
-        Severity::Suggestion,
-        Severity::Nitpick,
-    ]
-    .into_iter()
-    .find(|&s| line == badge(s))
+    let known = match tag(body) {
+        Some((severity, _)) => SEVERITIES.iter().find(|known| known.1 == severity),
+        None => {
+            let line = body.lines().nth(1)?.trim();
+            SEVERITIES.iter().find(|known| known.3 == line)
+        }
+    };
+    known.map(|known| known.0)
 }
 
 pub(crate) struct Review<'a> {
@@ -249,7 +312,7 @@ impl<'a> Review<'a> {
 
     pub async fn post(&self, target: &Target<'_>) -> Receipt {
         let total = self.comments.len();
-        let text = format!("**Mithrandiff Review Summary**\n\n{}", self.summary);
+        let text = format!("### {MARK} Mithrandiff Review\n\n{}", self.summary);
         let body = json!({"commit_id":target.sha,"event":"COMMENT","body":text.trim_end(),"comments":self.comments});
         match target.post("reviews", &body).await {
             Some(200..=299) => return Receipt::new(Delivery::Delivered, total, 0),
@@ -373,7 +436,7 @@ pub(crate) enum Delivery {
 
 pub(crate) struct Check {
     pub conclusion: &'static str,
-    pub title: &'static str,
+    pub title: String,
     pub summary: String,
 }
 
@@ -381,14 +444,14 @@ impl Check {
     pub fn cancelled() -> Self {
         Self {
             conclusion: "cancelled",
-            title: "Code Review Cancelled",
+            title: "Code Review Cancelled".into(),
             summary: "Review cancelled. Check the latest commit for the current review.".into(),
         }
     }
     pub fn failed() -> Self {
         Self {
             conclusion: "failure",
-            title: "Code Review Failed",
+            title: "Code Review Failed".into(),
             summary: "The review could not complete.".into(),
         }
     }
@@ -448,11 +511,40 @@ impl Check {
             }
             conclusion = "failure";
         }
+        // The merge box shows the title next to the check.
+        let title = match review.verdict.score {
+            Some(score) if conclusion == "success" || review.verdict.gate_failed => {
+                format!("{title} · {score}/5")
+            }
+            _ => title.into(),
+        };
         let summary = format!("{} {details}", review.confidence).trim().to_owned();
         Self {
             conclusion,
             title,
             summary,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_back_findings_in_both_formats() {
+        for (known, name, badge, old) in SEVERITIES {
+            let new = format!("{FINDING}{name} security -->\n{badge} **Security issue**");
+            for start in [new, format!("**Security issue**  \n{old}")] {
+                let body = format!("{start}\n\n**Title**\n\nWhy");
+                let thread = Thread {
+                    body: body.clone(),
+                    ..Thread::default()
+                };
+                assert_eq!(severity(&body), Some(known));
+                assert_eq!(metadata(&thread), ("security", name, "Title".into()));
+            }
+        }
+        assert_eq!(severity("A person's comment\n\nabout a Blocker"), None);
     }
 }

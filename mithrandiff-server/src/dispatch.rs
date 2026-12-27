@@ -421,7 +421,7 @@ async fn close(
             sha: &sha,
         };
         target
-            .finish(id, check.conclusion, check.title, &check.summary)
+            .finish(id, check.conclusion, &check.title, &check.summary)
             .await
     };
     if let Err(reason) = closed.await {
@@ -576,7 +576,7 @@ async fn perform(
         let completion = match start {
             Ok(id) => {
                 target
-                    .finish(id, check.conclusion, check.title, &check.summary)
+                    .finish(id, check.conclusion, &check.title, &check.summary)
                     .await
             }
             Err(reason) => Err(reason),
@@ -766,6 +766,7 @@ async fn analyze(
             &settings.config.review,
             &dependents,
             &shared.bot,
+            target.sha,
         )
     {
         let posted = target.upsert(&walkthrough::MARKERS, &text).await;
@@ -846,6 +847,7 @@ async fn analyze(
             &review,
             &dependents,
             &shared.bot,
+            target.sha,
         );
     }
     Ok((result, check, record))

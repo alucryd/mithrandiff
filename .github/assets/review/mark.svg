@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="-20 -31 160 160" role="img" aria-label="Mithrandiff">
+  <title>Mithrandiff</title>
+  <rect x="-20" y="-31" width="160" height="160" rx="34" fill="#12483e"/>
+  <path fill="#efbe69" d="M60 3 Q63 14 64 14.5 L74 18 Q63 21 63 22 L60 33 Q57 22 56 21.5 L46 18 Q57 15 57 14 Z"/>
+  <path fill="#b6dfcf" fill-rule="evenodd" d="M1 84 34 13 60 56 86 13 119 84H94L82 55 60 84 38 55 26 84Z M21 50 34 37 46 46 35 24Z M99 50 86 37 74 46 85 24Z"/>
+</svg>

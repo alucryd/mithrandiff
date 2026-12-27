@@ -1,5 +1,9 @@
 //! The comment that describes the whole pull request. Each review updates it.
-use crate::{command::MARKER as REPLY, delivery::Review, model::Report};
+use crate::{
+    command::MARKER as REPLY,
+    delivery::{MARK, Review},
+    model::Report,
+};
 use mithrandiff_core::{
     confidence::{Basis, Score, Severity},
     links::Edge,
@@ -92,6 +96,66 @@ fn reason(report: &Report, basis: Basis, bot: &str) -> (String, String) {
     (label.into(), reason)
 }
 
+/// The kind of box GitHub draws, and our verdict in it.
+fn verdict(review: &Review) -> (&'static str, &'static str) {
+    let score = review.verdict.score.map_or(0, Score::get);
+    match review.basis {
+        _ if review.verdict.gate_failed || score <= 2 => ("CAUTION", "This shall not pass."),
+        Basis::Incomplete => ("WARNING", "The watch is not over."),
+        Basis::Warnings { .. } | Basis::StillOpen(_) => ("WARNING", "Tread carefully."),
+        _ if score == 3 => ("WARNING", "Tread carefully."),
+        _ if score == 4 => ("NOTE", "The way looks clear."),
+        _ => ("TIP", "You may pass."),
+    }
+}
+
+/// What the model says about each file, by group.
+fn files(report: &Report) -> Option<String> {
+    const SHOWN: usize = 50;
+    let cell = |text: &str| text.replace('|', "\\|");
+    let changes: Vec<_> = report
+        .described
+        .changes
+        .iter()
+        // The model can name files that are not in the pull request.
+        .filter(|f| report.outcome.total_paths.contains(&f.path))
+        .collect();
+    if changes.is_empty() {
+        return None;
+    }
+    let mut rows = String::new();
+    let mut group = "";
+    for file in changes.iter().take(SHOWN) {
+        if file.group != group {
+            group = &file.group;
+            rows += &format!("| **{}** | |\n", cell(group));
+        }
+        let kind = match &*file.kind {
+            "ADDED" => " _(new)_",
+            "DELETED" => " _(deleted)_",
+            "RENAMED" => " _(renamed)_",
+            _ => "",
+        };
+        let (path, what) = (cell(&file.path), cell(&file.description));
+        rows += &format!("| `{path}`{kind} | {what} |\n");
+    }
+    if changes.len() > SHOWN {
+        rows += &format!("| _…and {} more_ | |\n", changes.len() - SHOWN);
+    }
+    Some(format!(
+        "<details>\n<summary><b>What changed</b> — {}</summary>\n\n| File | Change |\n|---|---|\n{rows}\n</details>",
+        count(changes.len(), "file")
+    ))
+}
+
+/// Titles stop at 80 characters, often inside a word.
+fn whole_words(title: &str) -> String {
+    match title.rsplit_once(' ') {
+        Some((kept, _)) if title.chars().count() >= 80 => format!("{kept}…"),
+        _ => title.into(),
+    }
+}
+
 fn totals(report: &Report, review: &Review) -> String {
     let mut parts = vec![];
     let reviewed = report.outcome.reviewed_paths.len();
@@ -135,21 +199,54 @@ pub(crate) fn render(
     options: &Options,
     dependents: &[Edge],
     bot: &str,
+    commit: &str,
 ) -> Option<String> {
     let summary = report.described.summary.as_ref()?;
     let outcome = &report.outcome;
-    let mut parts = vec![format!("{MARKER}\n## Mithrandiff PR Walkthrough")];
-    if review.verdict.gate_failed {
-        let retry = match (review.verdict.score, minimum) {
-            (None, Some(_)) => format!(" Comment `@{bot} review` to retry."),
-            _ => String::new(),
-        };
-        parts.push(format!(
-            "> **Merge confidence check failed.** {}{retry}",
-            review.confidence
-        ));
+    let mut parts = vec![format!("{MARKER}\n## {MARK} Mithrandiff Walkthrough")];
+    if review.verdict.score.is_some() || review.verdict.gate_failed {
+        let (kind, words) = verdict(review);
+        let mut lines = vec![format!("[!{kind}]"), format!("**{words}**")];
+        if let Some(score) = review.verdict.score {
+            let (label, reason) = reason(report, review.basis, bot);
+            let dots: String = (1..=5)
+                .map(|n| if n <= score.get() { '◉' } else { '○' })
+                .collect();
+            lines[1] += &format!(" Confidence: {score}/5 &nbsp;{dots}");
+            if !label.is_empty() {
+                lines[1] += &format!("&nbsp; {label}");
+            }
+            if !reason.is_empty() {
+                lines.extend([String::new(), reason]);
+            }
+        }
+        if review.verdict.gate_failed {
+            let retry = match (review.verdict.score, minimum) {
+                (None, Some(_)) => format!(" Comment `@{bot} review` to retry."),
+                _ => String::new(),
+            };
+            lines.extend([
+                String::new(),
+                format!(
+                    "**Merge confidence check failed.** {}{retry}",
+                    review.confidence
+                ),
+            ]);
+        }
+        let quoted: Vec<_> = lines
+            .iter()
+            .map(|l| format!("> {l}").trim_end().to_owned())
+            .collect();
+        parts.push(quoted.join("\n"));
     }
     parts.push(summary.clone());
+    if !review.key_issues.is_empty() {
+        let lines = review.key_issues.iter();
+        let lines: Vec<_> = lines
+            .map(|(path, line, issue)| format!("- `{path}:{line}` — {issue}"))
+            .collect();
+        parts.push(format!("**Key files to review**\n\n{}", lines.join("\n")));
+    }
     if outcome.failed_chunks > 0 {
         parts.push(format!(
             "> ⚠️ **Review incomplete: {} of {} failed.** No findings were returned for {}. Comment `@{bot} review-rest` to retry.",
@@ -168,30 +265,12 @@ pub(crate) fn render(
             list(&paths, 6)
         ));
     }
+    parts.extend(files(report));
     if options.walkthrough_sequence_diagram
         && let Some(diagram) = &report.described.diagram
     {
-        parts.push(format!("```mermaid\n{diagram}\n```"));
-    }
-    if let Some(score) = review.verdict.score {
-        let (label, reason) = reason(report, review.basis, bot);
-        let dots: String = (1..=5)
-            .map(|n| if n <= score.get() { '◉' } else { '○' })
-            .collect();
-        let reason = if reason.is_empty() {
-            reason
-        } else {
-            format!("- {reason}\n")
-        };
-        let mut files = String::new();
-        if !review.key_issues.is_empty() {
-            files = "\n**Key files to review:**\n".into();
-            for (path, line, issue) in &review.key_issues {
-                files += &format!("- `{path}:{line}` — {issue}\n");
-            }
-        }
         parts.push(format!(
-            "<details>\n<summary><b>Confidence: {score}/5</b> &nbsp; {dots} &nbsp; {label}</summary>\n\n{reason}{files}\n</details>"
+            "<details>\n<summary><b>How it fits together</b></summary>\n\n```mermaid\n{diagram}\n```\n\n</details>"
         ));
     }
     let unverified = &outcome.unverified;
@@ -199,7 +278,7 @@ pub(crate) fn render(
         let mut lines: Vec<_> = unverified
             .iter()
             .take(5)
-            .map(|c| format!("- `{}:{}` — {}", c.path, c.line, c.title))
+            .map(|c| format!("- `{}:{}` — {}", c.path, c.line, whole_words(&c.title)))
             .collect();
         if unverified.len() > 5 {
             lines.push(format!("- _…and {} more_", unverified.len() - 5));
@@ -229,10 +308,6 @@ pub(crate) fn render(
         }
         parts.push(lines.join("\n"));
     }
-    let totals = totals(report, review);
-    if !totals.is_empty() {
-        parts.push(format!("*{totals}*"));
-    }
     let skipped = &outcome.skipped_paths;
     if !skipped.is_empty() {
         let mut lines: Vec<_> = skipped.iter().take(8).map(|p| format!("- `{p}`")).collect();
@@ -246,8 +321,16 @@ pub(crate) fn render(
             lines.join("\n")
         ));
     }
+    let mut footer = vec![];
+    if !commit.is_empty() {
+        // GitHub shortens it and makes it a link.
+        footer.push(format!("Last reviewed commit: {commit}"));
+    }
+    footer.extend(Some(totals(report, review)).filter(|s| !s.is_empty()));
+    footer.push(format!("`@{bot} help` lists the commands"));
     parts.push(format!(
-        "---\n> Comment `@{bot} help` to get the list of available commands and usage tips."
+        "---\n{}<br>_Bugs shall not pass._",
+        footer.join(" · ")
     ));
     // With a personal token, Mithrandiff's comments look like they came from a user.
     parts.push(REPLY.into());

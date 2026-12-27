@@ -174,6 +174,7 @@ pub(crate) fn detail(
     review: &delivery::Review<'_>,
     dependents: &[Edge],
     bot: &str,
+    commit: &str,
 ) {
     result["token_usage"]["total_tokens"] = json!(report.usage.tokens());
     result["walkthrough"] = report.described.json();
@@ -184,6 +185,7 @@ pub(crate) fn detail(
         &settings.config.review,
         dependents,
         bot,
+        commit,
     ));
 }
 
@@ -241,7 +243,7 @@ async fn review_diff(
     let mut result = dispatch::result(&report, &review, errors);
     result["comments"] = json!(report.outcome.comments);
     result["summary"] = json!(review.summary);
-    detail(&mut result, &settings, &report, &review, &[], BOT);
+    detail(&mut result, &settings, &report, &review, &[], BOT, "");
     Ok(result)
 }
 
