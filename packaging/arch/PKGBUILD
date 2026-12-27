@@ -1,5 +1,5 @@
 pkgname=mithrandiff-git
-pkgver=0.1.0.r1235.g2d46443
+pkgver=0.1.0.r1237.g2eabb6a
 pkgrel=1
 pkgdesc='Self-hosted AI reviewer for GitHub pull requests'
 arch=(x86_64)
@@ -25,9 +25,9 @@ source=("mithrandiff::git+${MITHRANDIFF_REPO_URL:-$_repo}#branch=${MITHRANDIFF_B
         mithrandiff.sysusers
         mithrandiff.env)
 b2sums=('SKIP'
-        'f6a850e078c88e63975391e07d2e3f3570fd41dd910139e862a1b2402ef4a4da12e7d0989d1b65222025842d961c5b94dc8c487d0d837d25be76a56027f411f5'
+        'c5af156940e8e328e01421a09bb238a5f5ba5eb54756197521ee559c43cde533afab018044e292f3d61e551d66cf33948994c6625ba20041cc7c36d6f291f0fd'
         '256a737d7e2d4455babb6ce3824ada8936d4b74503499e45a5b834186f40a7a60be7da26f7d5ac09fb82873cb57c85e4751611b76a48887041e4860a58467e1e'
-        '9ab6d3db8022e7a88ec57ab226674fb2bc5566aa9edf8405e7af705a85c03e9348e759701cd98ba968016ab90245cc34657c8d8f3cb0d0cb42334c05b62970f8')
+        '6699e4adf213f8638854d8d129125f5cf6136523f9d9ea5e0a0501b2d2bb31b780dab3b1877c1d62e46a41ba352d6b50209150e23642b51bfb08f4718fc2f85e')
 
 pkgver() {
   cd mithrandiff
@@ -50,14 +50,14 @@ build() {
 }
 
 check() {
-  target/release/mira review --stdin --recording mithrandiff/compat/example.json \
+  target/release/mithrandiff review --stdin --recording mithrandiff/compat/example.json \
     < mithrandiff/compat/example.diff | grep -q src/cart.rs
   # The binary contains the pages.
-  grep -qaF "$(grep -o 'assets/index-[^"]*\.js' mithrandiff/ui/mira/dist/index.html)" target/release/mira
+  grep -qaF "$(grep -o 'assets/index-[^"]*\.js' mithrandiff/ui/mira/dist/index.html)" target/release/mithrandiff
 }
 
 package() {
-  install -Dm755 target/release/mira "$pkgdir/usr/bin/mithrandiff"
+  install -Dm755 target/release/mithrandiff "$pkgdir/usr/bin/mithrandiff"
   install -Dm644 mithrandiff.service "$pkgdir/usr/lib/systemd/system/mithrandiff.service"
   install -Dm644 mithrandiff.sysusers "$pkgdir/usr/lib/sysusers.d/mithrandiff.conf"
   install -Dm600 mithrandiff.env "$pkgdir/etc/mithrandiff/mithrandiff.env"

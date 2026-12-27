@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import renamed
 from test_server import DIFF, REPLY, Services, Simulation, add_thread, verdicts
 
 URL = "https://github.com/demo/repo/pull/1"
@@ -221,11 +222,12 @@ def test_closed_pull_requests_are_only_reviewed_dry(review, github):
     assert github.writes == []
 
 
-def test_a_repository_cannot_choose_who_gets_the_key(mira, review, github, tmp_path):
+@pytest.mark.parametrize("name", [".mithrandiff.yaml", ".mira.yaml"])
+def test_a_repository_cannot_choose_who_gets_the_key(mira, review, github, tmp_path, name):
     with review(trust=False) as run:
         assert "--trust-execution-settings" in run.finish(1)[1]
     # The same for a file that is found instead of named.
-    (tmp_path / ".mira.yaml").write_text(json.dumps({"llm": {"base_url": github.api}}))
+    (tmp_path / name).write_text(json.dumps({"llm": {"base_url": github.api}}))
     (tmp_path / "src").mkdir()
     command = [mira, "review", "--dry-run", "--pr", URL, "--github-api-url", github.api]
     env = {"MIRA_GIT_TOKEN": "forge-key", "OPENROUTER_API_KEY": "model-key"}
@@ -239,7 +241,7 @@ def test_a_repository_cannot_choose_who_gets_the_key(mira, review, github, tmp_p
 @pytest.mark.parametrize(
     ("args", "env", "error"),
     [
-        ({}, {"MIRA_GIT_TOKEN": ""}, "MIRA_GIT_TOKEN or GITHUB_TOKEN"),
+        ({}, {"MIRA_GIT_TOKEN": ""}, "MITHRANDIFF_GIT_TOKEN or GITHUB_TOKEN"),
         ({}, {"TEST_MODEL_KEY": ""}, "missing model API key"),
         ({"pr": "https://github.com/demo/repo/issues/1"}, {}, "use a pull request address"),
         (
@@ -268,7 +270,9 @@ def test_settings_and_history_of_the_server(review, github, database):
             call.reply()
             assert "No issues found." in run.finish()[0]
         args = ["--no-walkthrough", "--confidence", "0.5"]
-        with review(*args, env={**env, "MIRA_MODEL": "chosen"}, pr=pr) as run:
+        with review(
+            *args, env={**env, "MIRA_MODEL": "older", "MITHRANDIFF_MODEL": "chosen"}, pr=pr
+        ) as run:
             call = github.call()
             assert call.body["model"] == "chosen"
             call.reply()
@@ -343,7 +347,8 @@ def compare(review, github, reply, env=(), **source):
     # Rust asks for JSON where Python offers a tool.
     (system, guide, diff), (expected, expected_guide, expected_diff) = prompts
     assert guide == expected_guide
-    assert system.partition("\nReturn a JSON")[0] == expected.partition("\nUse the `submit")[0]
+    expected = renamed(expected).partition("\nUse the `submit")[0]
+    assert system.partition("\nReturn a JSON")[0] == expected
     assert diff.partition("\n\nRespond with a JSON")[0] == expected_diff
     assert github.gets == github.writes == github.lookups == []
     return rust, system + guide + diff

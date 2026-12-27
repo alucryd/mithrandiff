@@ -98,7 +98,7 @@ impl Github {
                 Credentials::App { id, key }
             }
             (None, None, Some(token)) if !token.trim().is_empty() => Credentials::Token(token),
-            _ => return Err("configure GitHub App ID and private key, or MIRA_GIT_TOKEN"),
+            _ => return Err("configure GitHub App ID and private key, or MITHRANDIFF_GIT_TOKEN"),
         };
         Ok(Self {
             client,
@@ -170,7 +170,7 @@ impl Github {
         match lookup.await {
             Ok(slug) => Some(slug),
             Err(reason) => {
-                eprintln!("Mira App handle unavailable: {reason}");
+                eprintln!("Mithrandiff App handle unavailable: {reason}");
                 None
             }
         }
@@ -360,7 +360,7 @@ impl Target<'_> {
             .send()
             .await;
         if !updated.is_ok_and(|r| r.status() == 200) {
-            eprintln!("Mira check {id} may still look queued");
+            eprintln!("Mithrandiff check {id} may still look queued");
         }
         Ok(id)
     }

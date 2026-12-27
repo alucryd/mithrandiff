@@ -138,7 +138,10 @@ pub(crate) async fn run(
         result = work => result,
     };
     if let Err(reason) = result {
-        eprintln!("Mira index not updated for {}: {reason}", update.repo);
+        eprintln!(
+            "Mithrandiff index not updated for {}: {reason}",
+            update.repo
+        );
     }
 }
 
@@ -162,7 +165,7 @@ pub(crate) async fn index(
         // The next push or request continues, as the repository's status stays.
         _ = alive.changed() => {
             if let Err(reason) = store.begin_index(repo).await {
-                eprintln!("Mira index not updated for {repo}: {reason}");
+                eprintln!("Mithrandiff index not updated for {repo}: {reason}");
             }
             return;
         }
@@ -183,12 +186,12 @@ pub(crate) async fn index(
         }
         Some(Err(EMPTY)) => ("empty", "completed", "Repository is empty".into()),
         Some(Err(reason)) => {
-            eprintln!("Mira index not updated for {repo}: {reason}");
+            eprintln!("Mithrandiff index not updated for {repo}: {reason}");
             ("failed", "failed", reason.into())
         }
     };
     if let Err(reason) = store.stop_index(repo, status, &reason).await {
-        eprintln!("Mira index status not saved for {repo}: {reason}");
+        eprintln!("Mithrandiff index status not saved for {repo}: {reason}");
     }
     // Last, because this allows the next job.
     job.finish(end, reason);
@@ -422,7 +425,10 @@ impl Run {
             match archive.await {
                 Ok(found) => contents = found,
                 Err(reason) => {
-                    eprintln!("Mira reads the files of {} one by one: {reason}", self.repo)
+                    eprintln!(
+                        "Mithrandiff reads the files of {} one by one: {reason}",
+                        self.repo
+                    )
                 }
             }
         }
@@ -459,7 +465,7 @@ impl Run {
     ) -> std::result::Result<String, String> {
         let reply = self.model.complete(messages, &self.usage, None, true).await;
         reply.map_err(|reason| {
-            eprintln!("Mira summary failed for {}: {reason}", self.repo);
+            eprintln!("Mithrandiff summary failed for {}: {reason}", self.repo);
             reason.to_string()
         })
     }
@@ -495,7 +501,10 @@ impl Run {
                 missed.map(|p| (p.clone(), reason.clone())).collect()
             }
             Err(reason) => {
-                eprintln!("Mira summaries not saved for {}: {reason}", self.repo);
+                eprintln!(
+                    "Mithrandiff summaries not saved for {}: {reason}",
+                    self.repo
+                );
                 all(reason)
             }
         }

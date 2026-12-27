@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import renamed
 from test_cli import QUIET, checkout, git, github, review  # noqa: F401
 from test_server import DIFF, REPLY, serve  # noqa: F401
 
@@ -133,7 +134,7 @@ def test_same_conversation_as_python(review, github, shop):  # noqa: F811
             out, err = run.finish()
         results.append(json.loads(out[out.index("{\n") :]))
     ours, theirs = talks
-    for mine, expected in zip(ours["messages"], theirs["messages"], strict=True):
+    for mine, expected in zip(ours["messages"], renamed(theirs["messages"]), strict=True):
         # Symbolic links are listed in Python, which then cannot read them.
         if "STYLE.md" in str(mine["content"]) and mine["role"] == "tool":
             assert "not found" in mine["content"] or "failed to read" in mine["content"]
@@ -163,7 +164,7 @@ def test_running_out_of_turns(review, github, shop):  # noqa: F811
             talks.append(call.body["messages"])
             use(call, ("submit_review", CLEAN))
             assert "No issues found." in run.finish()[0]
-    assert talks[0] == talks[1]
+    assert talks[0] == renamed(talks[1])
 
 
 OTHER = json.dumps(
@@ -194,7 +195,7 @@ def test_second_look_like_python(review, github, shop):  # noqa: F811
             use(call, ("submit_review", OTHER))
             out, _ = run.finish()
         results.append(json.loads(out[out.index("{\n") :]))
-    ours, theirs = talks
+    ours, theirs = talks[0], renamed(talks[1])
     # Python answers the submission last. Each answer names its call.
     assert ours[:-3] == theirs[:-3] and ours[-1] == theirs[-1]
     assert all(message in theirs for message in ours) and len(ours) == len(theirs)

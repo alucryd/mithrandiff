@@ -129,7 +129,7 @@ impl Osv {
 pub(crate) async fn check(shared: &Shared, target: &Target<'_>, plan: &mut Plan) {
     let warn = |reason: &str| {
         eprintln!(
-            "Mira vulnerability lookup failed for {}#{}: {reason}",
+            "Mithrandiff vulnerability lookup failed for {}#{}: {reason}",
             target.pr.repo, target.pr.number
         );
     };
@@ -181,7 +181,7 @@ pub(crate) async fn watch(
         };
         if let Err(reason) = scan(&shared.osv, store, repo.as_deref()).await {
             // The alerts of packages without an answer stay as they are.
-            eprintln!("Mira vulnerability scan incomplete: {reason}");
+            eprintln!("Mithrandiff vulnerability scan incomplete: {reason}");
         }
     }
 }

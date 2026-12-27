@@ -51,7 +51,7 @@ impl IntoResponse for Failure {
 
 impl From<&'static str> for Failure {
     fn from(reason: &'static str) -> Self {
-        eprintln!("Mira dashboard request failed: {reason}");
+        eprintln!("Mithrandiff dashboard request failed: {reason}");
         let status = StatusCode::INTERNAL_SERVER_ERROR;
         Self(status, "detail", "Internal server error".into())
     }
@@ -144,7 +144,7 @@ pub(crate) async fn first_admin(store: &Store, password: Option<String>) -> Resu
         .create_user("admin", &hash(password).await?, true)
         .await?
         .ok_or("the user admin exists but is not an admin")?;
-    eprintln!("Mira created the user admin with ADMIN_PASSWORD");
+    eprintln!("Mithrandiff created the user admin with ADMIN_PASSWORD");
     Ok(())
 }
 
@@ -410,7 +410,7 @@ async fn create_key(
     {
         return fail(StatusCode::FORBIDDEN, "Current password is incorrect");
     }
-    let key = format!("mira_mcp_{}", random::<32>()?);
+    let key = format!("mithrandiff_mcp_{}", random::<32>()?);
     let hash = hex::encode(Sha256::digest(&key));
     let access = match body.access {
         Access::ReadOnly => "read-only",

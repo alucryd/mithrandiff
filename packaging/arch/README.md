@@ -2,7 +2,7 @@
 
 This package builds the committed `main` branch for x86-64. It installs
 `/usr/bin/mithrandiff`, `mithrandiff.service` and a `mithrandiff` system account. The
-command is `mira` in the [guide](../../docs/guide.md) and `mithrandiff` here. The service listens on `127.0.0.1:8800` and stays stopped until you start it. It
+service listens on `127.0.0.1:8800` and stays stopped until you start it. It
 shares no files, account or port with the Python `mira-reviewer` package, so
 both can be installed together. They share review history only if you give both
 the same `DATABASE_URL`.
@@ -25,7 +25,8 @@ from GitHub. `MITHRANDIFF_REPO_URL` and `MITHRANDIFF_BRANCH` select another sour
 ## Upgrade from `mira-rust`
 
 The package was called `mira-rust-git` before. The new one replaces it, but **does not take
-over your configuration by itself**. The `MIRA_*` settings and the database stay the same.
+over your configuration by itself**. The database stays the same, and [settings with their
+old names](../../docs/guide.md#names-from-before) still work.
 
 1. Build the new package as above, without installing it. Wait until no review is running,
    then stop the old service and back up the database, here called `mira`.
@@ -71,7 +72,7 @@ Keep both files owned by root with mode 0600. Pacman preserves local edits.
 - `/etc/mithrandiff/mithrandiff.env` holds the webhook secret, GitHub credentials,
   optional model key and [database URL](../../docs/guide.md#set-up-the-database). For a GitHub App, install the PEM where the service
   account can read it, then set
-  `MIRA_GITHUB_PRIVATE_KEY=@/etc/mithrandiff/github.pem`.
+  `MITHRANDIFF_GITHUB_PRIVATE_KEY=@/etc/mithrandiff/github.pem`.
 
 ```bash
 sudo install -o root -g mithrandiff -m 0640 github.pem /etc/mithrandiff/github.pem
@@ -82,7 +83,7 @@ The binary contains the dashboard and serves it on the same port once
 [What the dashboard can do](../../docs/guide.md#try-the-dashboard) also depends on
 `--publish`.
 
-The service is read-only on GitHub by default. Set `MIRA_ARGS=--publish` to post
+The service is read-only on GitHub by default. Set `MITHRANDIFF_ARGS=--publish` to post
 reviews and checks. HTTPS uses certificate roots built into the binary, so a
 model endpoint signed by a private CA is rejected.
 

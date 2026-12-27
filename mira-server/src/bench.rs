@@ -161,7 +161,7 @@ async fn gather(options: &Collect) -> Result<Vec<Case>> {
                 let range = format!("repos/{repo}/compare/{}...{sha}", pull.base.sha);
                 let diff = get(&range, "application/vnd.github.diff").await;
                 let Some(diff) = diff.ok().and_then(|b| String::from_utf8(b).ok()) else {
-                    eprintln!("Mira cannot read {repo}#{} at {sha}", pull.number);
+                    eprintln!("Mithrandiff cannot read {repo}#{} at {sha}", pull.number);
                     continue;
                 };
                 cases.push(Case {

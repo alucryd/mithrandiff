@@ -146,12 +146,14 @@ impl Shared {
             Ok((mut settings, branches)) => {
                 *self.current.lock().unwrap() = settings.clone();
                 if let Err(reason) = settings.policy.apply(repo, branches.as_deref()) {
-                    eprintln!("Mira branch policy ignored for {repo}: {reason}");
+                    eprintln!("Mithrandiff branch policy ignored for {repo}: {reason}");
                 }
                 settings
             }
             Err(reason) => {
-                eprintln!("Mira dashboard settings not loaded, using the last known: {reason}");
+                eprintln!(
+                    "Mithrandiff dashboard settings not loaded, using the last known: {reason}"
+                );
                 last()
             }
         }
@@ -203,7 +205,7 @@ async fn limited_body(mut response: reqwest::Response, limit: usize) -> Result<V
 
 fn client() -> Result<Client> {
     Client::builder()
-        .user_agent("mira-rust-preview")
+        .user_agent("mithrandiff")
         .redirect(redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
@@ -309,7 +311,7 @@ async fn listen(mut options: Options) -> Result<()> {
             return Err("the dashboard needs DATABASE_URL");
         }
         if !pages.join("index.html").is_file() {
-            return Err("MIRA_UI_DIST has no index.html");
+            return Err("MITHRANDIFF_UI_DIST has no index.html");
         }
     }
     let endpoint = webhook::Endpoint {

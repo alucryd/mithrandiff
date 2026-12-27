@@ -141,7 +141,7 @@ def test_failed_and_empty_repositories(connect):
     index._commit()
     app.set_repo_status("demo", "repo", "pending")
     with launch(llm={"max_retries": 1}) as sim, admin(sim) as client:
-        sim.expected_error = "Mira summary failed for demo/repo: model HTTP 500"
+        sim.expected_error = "Mithrandiff summary failed for demo/repo: model HTTP 500"
         sim.files = {"a/app.py": code("a/app.py")}
         client.post(INDEX)
         sim.call().reply("private-canary", status=500)

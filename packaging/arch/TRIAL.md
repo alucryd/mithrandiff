@@ -39,12 +39,12 @@ dashboard, repositories that App cannot see are taken off the list, for both ser
 - [ ] Copy `/etc/mira/mira.yaml` to `/etc/mithrandiff/mithrandiff.yaml`. Set `llm.base_url`, which
   has no default. For a slow local model, set `llm.request_timeout: 900` and
   `review.max_concurrent_reviews: 1`. Both servers share the model.
-- [ ] Fill in `/etc/mithrandiff/mithrandiff.env`. Leave out `MIRA_ARGS` for now.
+- [ ] Fill in `/etc/mithrandiff/mithrandiff.env`. Leave out `MITHRANDIFF_ARGS` for now.
 
   ```ini
-  MIRA_WEBHOOK_SECRET=...
-  MIRA_GITHUB_APP_ID=...
-  MIRA_GITHUB_PRIVATE_KEY=@/etc/mithrandiff/github.pem
+  MITHRANDIFF_WEBHOOK_SECRET=...
+  MITHRANDIFF_GITHUB_APP_ID=...
+  MITHRANDIFF_GITHUB_PRIVATE_KEY=@/etc/mithrandiff/github.pem
   DATABASE_URL=postgresql://mira_trial:PASSWORD@localhost/mira_trial
   ```
 
@@ -67,7 +67,7 @@ sudo journalctl -u mithrandiff.service -o cat -f
 
 ## 3 · Check it with posting
 
-Set `MIRA_ARGS=--publish` and restart the service.
+Set `MITHRANDIFF_ARGS=--publish` and restart the service.
 
 - [ ] Opening a pull request with a deliberate mistake gives a check, a comment on the
   right line and a walkthrough. The journal has `"check_published":true` and
@@ -92,7 +92,7 @@ webhooks and MCP clients stay as they are.
 
 - [ ] Uninstall the second App and add the repository to the current one again.
 - [ ] Prepare `/etc/mithrandiff/mithrandiff.env` with the values from `/etc/mira/mira.env`,
-  including `MIRA_MCP`, and add `PORT=8000` and `MIRA_ARGS=--publish`. Install the current
+  including `MIRA_MCP`, and add `PORT=8000` and `MITHRANDIFF_ARGS=--publish`. Install the current
   App's key so that the `mithrandiff` user can read it.
 - [ ] Wait until no review is running, then switch.
 

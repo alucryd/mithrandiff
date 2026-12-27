@@ -48,7 +48,7 @@ fn bold(line: Option<&str>) -> String {
         .to_owned()
 }
 
-/// The title of one of Mira's comments.
+/// The title of one of Mithrandiff's comments.
 pub(crate) fn title(body: &str) -> String {
     bold(body.lines().nth(3))
 }

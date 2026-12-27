@@ -9,14 +9,14 @@ publish.workspace = true
 workspace = true
 
 [[bin]]
-name = "mira"
+name = "mithrandiff"
 path = "src/main.rs"
 
 [features]
 ui = ["mira-server/ui"]
 
 [dependencies]
-clap = { version = "4.5", features = ["derive", "env"] }
+clap = { version = "4.5", features = ["derive", "env", "string"] }
 mira-core = { path = "../mira-core" }
 serde.workspace = true
 serde_json.workspace = true

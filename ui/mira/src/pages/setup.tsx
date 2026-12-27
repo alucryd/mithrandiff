@@ -20,7 +20,7 @@ export function SetupPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   // "" = inherit from deployment config — an untouched save must not
-  // convert mira.yaml-sourced models into dashboard overrides.
+  // convert mithrandiff.yaml-sourced models into dashboard overrides.
   const [indexingModel, setIndexingModel] = useState("")
   const [reviewModel, setReviewModel] = useState("")
   const [configIndexingModel, setConfigIndexingModel] = useState("")

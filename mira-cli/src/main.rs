@@ -1,7 +1,7 @@
 //! Reviews from the terminal, the GitHub server, tools for agents and an offline compatibility driver.
 mod output;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use mira_core::review::{Config, Plan};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,12 +11,35 @@ use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(
-    name = "mira",
+    name = "mithrandiff",
     about = "Mithrandiff, a pull request reviewer. Bugs shall not pass."
 )]
 struct Cli {
     #[command(subcommand)]
     command: Command,
+}
+
+/// The `MIRA_` name of a setting, if only that one is set. The project was called Mira.
+fn older(name: &str) -> Option<String> {
+    let old = format!("MIRA_{}", name.strip_prefix("MITHRANDIFF_")?);
+    let set = |name: &str| std::env::var_os(name).is_some();
+    (!set(name) && set(&old)).then_some(old)
+}
+
+fn accept_older_names(command: clap::Command) -> clap::Command {
+    command
+        .mut_args(
+            |arg| match arg.get_env().and_then(|name| older(name.to_str()?)) {
+                Some(old) => arg.env(old),
+                None => arg,
+            },
+        )
+        .mut_subcommands(accept_older_names)
+}
+
+fn cli() -> Cli {
+    let command = accept_older_names(Cli::command());
+    Cli::from_arg_matches(&command.get_matches()).unwrap_or_else(|error| error.exit())
 }
 
 // Parsed once, so its size does not matter.
@@ -25,21 +48,21 @@ struct Cli {
 enum Command {
     /// Run live reviews from GitHub webhooks. Read-only unless --publish is set.
     Serve {
-        #[arg(long, default_value = "127.0.0.1")]
+        #[arg(long, env = "MITHRANDIFF_HOST", default_value = "127.0.0.1")]
         host: String,
         #[arg(long, env = "PORT", default_value_t = 8000)]
         port: u16,
-        #[arg(long, env = "MIRA_CONFIG")]
+        #[arg(long, env = "MITHRANDIFF_CONFIG")]
         config: PathBuf,
-        #[arg(long, env = "MIRA_GITHUB_APP_ID")]
+        #[arg(long, env = "MITHRANDIFF_GITHUB_APP_ID")]
         app_id: Option<u64>,
-        #[arg(long, env = "MIRA_GITHUB_PRIVATE_KEY", hide_env_values = true)]
+        #[arg(long, env = "MITHRANDIFF_GITHUB_PRIVATE_KEY", hide_env_values = true)]
         private_key: Option<String>,
-        #[arg(long, env = "MIRA_GIT_TOKEN", hide_env_values = true)]
+        #[arg(long, env = "MITHRANDIFF_GIT_TOKEN", hide_env_values = true)]
         token: Option<String>,
-        #[arg(long, env = "MIRA_WEBHOOK_SECRET", hide_env_values = true)]
+        #[arg(long, env = "MITHRANDIFF_WEBHOOK_SECRET", hide_env_values = true)]
         webhook_secret: String,
-        #[arg(long, env = "MIRA_BOT_NAME", default_value = "miracodeai")]
+        #[arg(long, env = "MITHRANDIFF_BOT_NAME", default_value = "mithrandiff")]
         bot_name: String,
         #[arg(long, default_value = "https://api.github.com")]
         github_api_url: String,
@@ -47,10 +70,10 @@ enum Command {
         osv_api_url: String,
         /// Seconds between vulnerability scans of all indexed packages, or 0 for none.
         /// They need --publish and DATABASE_URL.
-        #[arg(long, env = "MIRA_VULN_POLL_INTERVAL", default_value_t = 3600)]
+        #[arg(long, env = "MITHRANDIFF_VULN_POLL_INTERVAL", default_value_t = 3600)]
         scan_interval: u64,
         /// Internal hosts that outgoing webhooks may reach, separated by commas.
-        #[arg(long, env = "MIRA_WEBHOOK_ALLOWED_HOSTS", value_delimiter = ',')]
+        #[arg(long, env = "MITHRANDIFF_WEBHOOK_ALLOWED_HOSTS", value_delimiter = ',')]
         webhook_allowed_hosts: Vec<String>,
         /// Include private review text in the local JSON output.
         #[arg(long)]
@@ -67,18 +90,18 @@ enum Command {
         admin_password: Option<String>,
         /// Directory of the built dashboard. Serves it with its accounts. A binary that
         /// contains the pages serves those without this, if it has DATABASE_URL.
-        #[arg(long, env = "MIRA_UI_DIST")]
+        #[arg(long, env = "MITHRANDIFF_UI_DIST")]
         ui_dist: Option<PathBuf>,
         /// Serve tools for coding agents at /mcp. Needs DATABASE_URL.
-        #[arg(long, env = "MIRA_MCP", default_value = "off",
+        #[arg(long, env = "MITHRANDIFF_MCP", default_value = "off",
             value_parser = ["off", "read-only", "read-write"])]
         mcp: String,
     },
     /// Serve tools for coding agents over standard input and output. Signs in to a dashboard
-    /// with MIRA_SESSION, or with MIRA_USERNAME and MIRA_PASSWORD.
+    /// with MITHRANDIFF_SESSION, or with MITHRANDIFF_USERNAME and MITHRANDIFF_PASSWORD.
     Mcp {
         /// Address of the dashboard.
-        #[arg(long, env = "MIRA_URL", default_value = "http://127.0.0.1:8000")]
+        #[arg(long, env = "MITHRANDIFF_URL", default_value = "http://127.0.0.1:8000")]
         url: String,
         /// Include the tools that change learnings, settings and models.
         #[arg(long)]
@@ -104,7 +127,7 @@ enum Command {
         /// Synthetic JSON recording that replaces the model for --stdin. No network access.
         #[arg(long, conflicts_with_all = ["pr", "base"])]
         recording: Option<PathBuf>,
-        /// Settings to use instead of the closest .mira.yaml. With --recording, only the
+        /// Settings to use instead of the closest .mithrandiff.yaml. With --recording, only the
         /// first-pass review and filter settings are read.
         #[arg(long)]
         config: Option<PathBuf>,
@@ -112,23 +135,23 @@ enum Command {
         /// its API key and the other settings a repository must not change.
         #[arg(long, requires = "config")]
         trust_execution_settings: bool,
-        #[arg(long, env = "MIRA_MODEL")]
+        #[arg(long, env = "MITHRANDIFF_MODEL")]
         model: Option<String>,
-        #[arg(long, env = "MIRA_MAX_COMMENTS")]
+        #[arg(long, env = "MITHRANDIFF_MAX_COMMENTS")]
         max_comments: Option<usize>,
-        #[arg(long, env = "MIRA_CONFIDENCE_THRESHOLD")]
+        #[arg(long, env = "MITHRANDIFF_CONFIDENCE_THRESHOLD")]
         confidence: Option<f64>,
         /// Leave out the walkthrough, which saves a model request.
         #[arg(long)]
         no_walkthrough: bool,
-        #[arg(long, env = "MIRA_GIT_TOKEN", hide_env_values = true)]
+        #[arg(long, env = "MITHRANDIFF_GIT_TOKEN", hide_env_values = true)]
         token: Option<String>,
         /// Used without --token.
         #[arg(long, env = "GITHUB_TOKEN", hide_env_values = true)]
         github_token: Option<String>,
         #[arg(
             long,
-            env = "MIRA_GITHUB_API_URL",
+            env = "MITHRANDIFF_GITHUB_API_URL",
             default_value = "https://api.github.com"
         )]
         github_api_url: String,
@@ -154,11 +177,11 @@ enum Bench {
         /// Merged pull requests to look at, the latest first.
         #[arg(long, default_value_t = 50)]
         limit: usize,
-        #[arg(long, env = "MIRA_GIT_TOKEN", hide_env_values = true)]
+        #[arg(long, env = "MITHRANDIFF_GIT_TOKEN", hide_env_values = true)]
         token: String,
         #[arg(
             long,
-            env = "MIRA_GITHUB_API_URL",
+            env = "MITHRANDIFF_GITHUB_API_URL",
             default_value = "https://api.github.com"
         )]
         github_api_url: String,
@@ -175,13 +198,13 @@ enum Bench {
         /// Your own settings, with the model's address. May differ in anything you compare.
         #[arg(long)]
         config: PathBuf,
-        #[arg(long, env = "MIRA_MODEL")]
+        #[arg(long, env = "MITHRANDIFF_MODEL")]
         model: Option<String>,
-        #[arg(long, env = "MIRA_GIT_TOKEN", hide_env_values = true)]
+        #[arg(long, env = "MITHRANDIFF_GIT_TOKEN", hide_env_values = true)]
         token: String,
         #[arg(
             long,
-            env = "MIRA_GITHUB_API_URL",
+            env = "MITHRANDIFF_GITHUB_API_URL",
             default_value = "https://api.github.com"
         )]
         github_api_url: String,
@@ -300,15 +323,21 @@ fn run(command: Command) -> Result<ExitCode, String> {
             return Ok(ExitCode::SUCCESS);
         }
         Command::Mcp { url, allow_writes } => {
-            let set = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
+            let set = |name: &'static str| {
+                let name = older(name).unwrap_or(name.into());
+                std::env::var(name).ok().filter(|value| !value.is_empty())
+            };
             let login = match (
-                set("MIRA_SESSION"),
-                set("MIRA_USERNAME"),
-                set("MIRA_PASSWORD"),
+                set("MITHRANDIFF_SESSION"),
+                set("MITHRANDIFF_USERNAME"),
+                set("MITHRANDIFF_PASSWORD"),
             ) {
                 (Some(session), ..) => mira_server::Login::Session(session),
                 (_, Some(name), Some(password)) => mira_server::Login::Password(name, password),
-                _ => return Err("set MIRA_SESSION or both MIRA_USERNAME and MIRA_PASSWORD".into()),
+                _ => return Err(
+                    "set MITHRANDIFF_SESSION or both MITHRANDIFF_USERNAME and MITHRANDIFF_PASSWORD"
+                        .into(),
+                ),
             };
             mira_server::mcp(&url, login, allow_writes)?;
             return Ok(ExitCode::SUCCESS);
@@ -341,7 +370,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
                         .into_iter()
                         .flatten()
                         .find(|token| !token.trim().is_empty())
-                        .ok_or("set MIRA_GIT_TOKEN or GITHUB_TOKEN")?,
+                        .ok_or("set MITHRANDIFF_GIT_TOKEN or GITHUB_TOKEN")?,
                 },
             };
             let result = mira_server::review(mira_server::Review {
@@ -359,7 +388,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
             })?;
             output::print(&result, &output)?;
             for error in result["model_errors"].as_array().into_iter().flatten() {
-                eprintln!("Mira model request failed: {error}");
+                eprintln!("Mithrandiff model request failed: {error}");
             }
             if matches!(
                 result["delivery"].as_str(),
@@ -442,7 +471,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse().command) {
+    match run(cli().command) {
         Ok(code) => code,
         Err(message) => {
             eprintln!("Error: {message}");

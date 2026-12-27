@@ -278,7 +278,7 @@ async fn contributor(
          count(*) FILTER (WHERE kind='pr_merged') DESC, owner, repo",
     );
     let repos = read(query.bind(id).bind(since).fetch_all(pool)).await?;
-    // What Mira found in this person's pull requests.
+    // What Mithrandiff found in this person's pull requests.
     let query = query_as::<_, (i64, i64, i64, i64)>(
         "SELECT count(*), coalesce(sum(blockers), 0), coalesce(sum(warnings), 0), \
          coalesce(sum(suggestions), 0) FROM review_events e JOIN repos r \

@@ -210,7 +210,7 @@ impl Default for Config {
             llm: Llm::default(),
             title: String::new(),
             description: String::new(),
-            bot_name: "miracodeai".into(),
+            bot_name: "mithrandiff".into(),
             round: 1,
             only_paths: None,
             rules: vec![],

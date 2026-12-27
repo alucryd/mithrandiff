@@ -1,4 +1,4 @@
-//! Close Mira's own threads once the model confirms the finding is gone.
+//! Close Mithrandiff's own threads once the model confirms the finding is gone.
 //! Runs before the review so it never adds a parallel model request.
 use crate::{
     Result, Shared,
@@ -24,7 +24,7 @@ pub(crate) async fn run(
     let mut checked = 0;
     for thread in target.threads().await? {
         // With a personal token the viewer is a person. The badge separates
-        // Mira's findings from comments they wrote themselves.
+        // Mithrandiff's findings from comments they wrote themselves.
         if thread.id.is_empty() || severity(&thread.body).is_none() {
             continue;
         }
@@ -101,7 +101,7 @@ pub(crate) async fn run(
         }
         if resolved < fixed.len() {
             eprintln!(
-                "Mira could not resolve {} of {} fixed threads on {}#{}",
+                "Mithrandiff could not resolve {} of {} fixed threads on {}#{}",
                 fixed.len() - resolved,
                 fixed.len(),
                 target.pr.repo,

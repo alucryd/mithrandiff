@@ -7,11 +7,12 @@ After=network-online.target
 Type=exec
 User=mithrandiff
 Group=mithrandiff
-Environment=MIRA_HOST=127.0.0.1 PORT=8800
+Environment=PORT=8800
 EnvironmentFile=/etc/mithrandiff/mithrandiff.env
 LoadCredential=mithrandiff.yaml:/etc/mithrandiff/mithrandiff.yaml
-# $MIRA_ARGS is unbraced so systemd splits it into words, or drops it if unset.
-ExecStart=/usr/bin/mithrandiff serve --host ${MIRA_HOST} --config %d/mithrandiff.yaml $MIRA_ARGS
+# Unbraced, so systemd splits them into words, or drops them if unset. MIRA_ARGS is the
+# earlier name.
+ExecStart=/usr/bin/mithrandiff serve --config %d/mithrandiff.yaml $MIRA_ARGS $MITHRANDIFF_ARGS
 Restart=on-failure
 RestartSec=10s
 UMask=0077

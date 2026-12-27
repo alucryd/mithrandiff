@@ -22,15 +22,15 @@ file as trusted.
    [hosted and fallback models](#hosted-and-fallback-models). `review_model` takes precedence. The client
    appends `/chat/completions`. Set `api_key_env` to an environment variable
    name if the endpoint needs a bearer token. Empty or omitted means no key.
-2. Set `MIRA_WEBHOOK_SECRET` to match GitHub. For a GitHub App, set
-   `MIRA_GITHUB_APP_ID` and `MIRA_GITHUB_PRIVATE_KEY` (PEM or `@/path/to/key.pem`).
-   For a repository webhook, set `MIRA_GIT_TOKEN` to a read token instead.
+2. Set `MITHRANDIFF_WEBHOOK_SECRET` to match GitHub. For a GitHub App, set
+   `MITHRANDIFF_GITHUB_APP_ID` and `MITHRANDIFF_GITHUB_PRIVATE_KEY` (PEM or `@/path/to/key.pem`).
+   For a repository webhook, set `MITHRANDIFF_GIT_TOKEN` to a read token instead.
    The integration needs read access to pull requests and contents.
 3. From the repository root, start the server.
 
 ```sh
 cargo build --release --locked -p mira-cli
-target/release/mira serve --config /path/to/mira.yaml --port 8800
+target/release/mithrandiff serve --config /path/to/mithrandiff.yaml --port 8800
 ```
 
 4. Check `curl -fsS http://127.0.0.1:8800/health`. It reports process liveness.
@@ -70,7 +70,7 @@ of per-comment filtering. Skipped reviews are exempt.
 
 **With a minimum, the check also fails if a file was left out** because of
 `review.max_file_size`, `review.max_diff_size` or `filter.max_files`, whatever the score.
-Raise the limit, or comment `@mira review-rest` if the file fits on its own. Files left
+Raise the limit, or comment `@mithrandiff review-rest` if the file fits on its own. Files left
 out by `filter.exclude_patterns` or because they are generated do not count.
 
 Publishing or setting a positive minimum turns on the walkthrough unless
@@ -87,7 +87,7 @@ write permissions. Start the server with the same environment and config as
 before, adding `--publish` only when you want writes.
 
 ```sh
-target/release/mira serve --config /path/to/mira.yaml --port 8800 --publish
+target/release/mithrandiff serve --config /path/to/mithrandiff.yaml --port 8800 --publish
 ```
 
 Mithrandiff starts a check named `Mithrandiff` on the fetched head SHA. It rechecks the head
@@ -186,7 +186,7 @@ applies to reviews already waiting once the next webhook arrives. If the databas
 is unavailable or a stored value is invalid, Mithrandiff logs it and keeps the last
 usable settings, so an outage does not lift the merge gate or the review limit.
 
-Like the Python server, Rust does not read `.mira.yaml` from the repositories it
+Like the Python server, Rust does not read `.mithrandiff.yaml` from the repositories it
 reviews.
 
 ## Resolve fixed threads
@@ -217,12 +217,12 @@ review comments**. Mention the bot by
 
 | Command | Effect |
 | --- | --- |
-| `@mira review` | Review the current commit. Also retries a failed review. |
-| `@mira review-rest` | Review files that were skipped or failed. Needs the shared database. Aliases: `rest`, `continue`. |
-| `@mira pause` | Stop automatic reviews by adding the `mira-paused` label. |
-| `@mira resume` | Remove the label. The next push is reviewed. |
-| `@mira help` | List the commands. |
-| `@mira <anything else>` | Answer a question about the pull request. |
+| `@mithrandiff review` | Review the current commit. Also retries a failed review. |
+| `@mithrandiff review-rest` | Review files that were skipped or failed. Needs the shared database. Aliases: `rest`, `continue`. |
+| `@mithrandiff pause` | Stop automatic reviews by adding the `mithrandiff-paused` label. |
+| `@mithrandiff resume` | Remove the label. The next push is reviewed. |
+| `@mithrandiff help` | List the commands. |
+| `@mithrandiff <anything else>` | Answer a question about the pull request. |
 
 A manual review joins the same queue and bypasses the author, branch, pause and
 `ignore` filters. It is a no-op while that pull request is already under review.
@@ -236,7 +236,7 @@ denies the command. Denials and failures are logged to stderr, not posted.
 
 ### Reply to findings
 
-Reply to a finding with `@mira reject` to resolve its thread. `dismiss`,
+Reply to a finding with `@mithrandiff reject` to resolve its thread. `dismiss`,
 `resolve` and `ignore` do the same. With any other text Mithrandiff answers in the
 thread. If it reads the reply as a disagreement, it also resolves the finding,
 provided the author may use `reject`. Threads started by people are never
@@ -353,7 +353,7 @@ without it and stderr says so.
 
 As in Python, the model can read and search files of the repository at the reviewed
 commit before it submits its review, for example to check who calls a function that
-changed. This needs no index, and works for `mira review --base` too. It is **on by
+changed. This needs no index, and works for `mithrandiff review --base` too. It is **on by
 default and takes several model requests** for each part of a diff, one after the other.
 
 - `review.agentic_max_hops` is how often the model may ask, 10 by default. After that it
@@ -380,7 +380,7 @@ after its manifests changed. The dashboard's vulnerability pages show the result
 
 - As in Python, **the names and versions of all these packages leave your network**, except
   those an npm or Cargo file marks as coming from elsewhere. Set
-  `MIRA_VULN_POLL_INTERVAL=0` to turn scans off, or to another number of seconds.
+  `MITHRANDIFF_VULN_POLL_INTERVAL=0` to turn scans off, or to another number of seconds.
   `review.osv_scan` only controls [the lookup in reviews](#vulnerability-lookup).
 - The version in a lockfile counts, not the range in the manifest. Without a lockfile, Mithrandiff
   looks up the version in the range, which can report a vulnerability you do not have.
@@ -447,7 +447,7 @@ addresses under **Settings › Webhooks**. Slack, Discord's `/slack` addresses a
 Teams get a message, and others get JSON. Python's webhooks keep working.
 
 - Mithrandiff only connects to public addresses. List internal hosts, such as a chat server, in
-  `MIRA_WEBHOOK_ALLOWED_HOSTS`, separated by commas. IP addresses and `localhost` cannot be
+  `MITHRANDIFF_WEBHOOK_ALLOWED_HOSTS`, separated by commas. IP addresses and `localhost` cannot be
   listed. Unlike Python, this also applies to `100.64.0.0/10`, which some VPNs use.
 - Proxy settings are ignored, because a proxy would look the host up again.
 - Reviews started with a comment count too, which they do not in Python.
@@ -469,12 +469,12 @@ feature. It serves them whenever `DATABASE_URL` is set.
 ```bash
 (cd ui/mira && npm ci && npm run build)
 cargo build --release --locked -p mira-cli --features ui
-DATABASE_URL=... target/release/mira serve --config /path/to/mira.yaml
+DATABASE_URL=... target/release/mithrandiff serve --config /path/to/mithrandiff.yaml
 ```
 
 - The binary holds the pages as they were when it was compiled. After a change in
   `ui/mira`, run both commands again.
-- `MIRA_UI_DIST` serves the pages from a directory instead, with or without the feature.
+- `MITHRANDIFF_UI_DIST` serves the pages from a directory instead, with or without the feature.
 
 - Signing in, sessions, themes, password changes, user management and MCP keys work
   and share Python's rows. Someone signed in to one server is signed in to the other
@@ -503,7 +503,7 @@ DATABASE_URL=... target/release/mira serve --config /path/to/mira.yaml
   the same reasons as in Python.
 - Everything else under `/api/` answers 501. The pages do not
   always show that as an error. **They can look empty.**
-- Built without the feature and started without `MIRA_UI_DIST`, the server only takes
+- Built without the feature and started without `MITHRANDIFF_UI_DIST`, the server only takes
   webhooks. Unlike Python, it does not look for the pages elsewhere.
 - Signing in and everything people change in the dashboard write to the database
   even without `--publish`.
@@ -512,7 +512,7 @@ DATABASE_URL=... target/release/mira serve --config /path/to/mira.yaml
 
 ## Connect coding agents over MCP
 
-`--mcp read-only` or `MIRA_MCP=read-only` serves the same tools as Python at `/mcp`.
+`--mcp read-only` or `MITHRANDIFF_MCP=read-only` serves the same tools as Python at `/mcp`.
 It needs `DATABASE_URL`, but not the dashboard pages.
 
 - Send `Authorization: Bearer <key>` with a key from either dashboard's **MCP API
@@ -529,20 +529,20 @@ It needs `DATABASE_URL`, but not the dashboard pages.
 
 ### Over standard input and output
 
-`mira mcp` serves the same tools to one local agent, by calling a dashboard at `--url`
-or `MIRA_URL` (`http://127.0.0.1:8000` by default). The dashboard can be Rust or
+`mithrandiff mcp` serves the same tools to one local agent, by calling a dashboard at `--url`
+or `MITHRANDIFF_URL` (`http://127.0.0.1:8000` by default). The dashboard can be Rust or
 Python, and `/mcp` can stay off. Options and variables are the same as
 [in Python](https://github.com/alucryd/mithrandiff/blob/98a1749d52a60b251a64c92b5cc783a117293a30/README.md#local-stdio).
 
 ```toml
-[mcp_servers.mira]
-command = "/path/to/mira/target/release/mira"
+[mcp_servers.mithrandiff]
+command = "/path/to/mithrandiff/target/release/mithrandiff"
 args = ["mcp", "--url", "http://127.0.0.1:8000"]
-env_vars = ["MIRA_SESSION"]
+env_vars = ["MITHRANDIFF_SESSION"]
 ```
 
-- Set `MIRA_SESSION` to the value of the dashboard's `mira_session` cookie, or set
-  `MIRA_USERNAME` and `MIRA_PASSWORD` to sign in at the start and out at the end. MCP
+- Set `MITHRANDIFF_SESSION` to the value of the dashboard's `mira_session` cookie, or set
+  `MITHRANDIFF_USERNAME` and `MITHRANDIFF_PASSWORD` to sign in at the start and out at the end. MCP
   API keys only work with `/mcp`.
 - `--allow-writes` adds the tools that change learnings, settings and models.
 - It answers one request at a time.
@@ -560,7 +560,7 @@ existing database first.
   become one list of rules. Python's tables stay, but nothing reads them anymore.
 - If an update fails, nothing changes and the server does not start. It also refuses a
   database that a newer version has updated.
-- `mira review` never changes the tables. Start the server on the database first.
+- `mithrandiff review` never changes the tables. Start the server on the database first.
 
 With `--publish`, each finished review adds its outcome, findings and file progress in one
 transaction. `review-rest` continues from it, also after a review by Python.
@@ -752,21 +752,21 @@ discards the queue.
 
 ## Review one pull request from the terminal
 
-`mira review --pr` runs the same review as the server, once, without a webhook.
+`mithrandiff review --pr` runs the same review as the server, once, without a webhook.
 
 ```sh
-export MIRA_GIT_TOKEN=... OPENROUTER_API_KEY=...
-target/release/mira review --pr https://github.com/owner/repo/pull/1 --dry-run
+export MITHRANDIFF_GIT_TOKEN=... OPENROUTER_API_KEY=...
+target/release/mithrandiff review --pr https://github.com/owner/repo/pull/1 --dry-run
 ```
 
 **Without `--dry-run`, it posts the review to GitHub**, as in Python: the check, the
 comments and the walkthrough. It also resolves threads that are fixed. `owner/repo#1`
 works as an address too. Only GitHub is supported.
 
-- The token comes from `--token`, `MIRA_GIT_TOKEN`, `--github-token` or `GITHUB_TOKEN`.
+- The token comes from `--token`, `MITHRANDIFF_GIT_TOKEN`, `--github-token` or `GITHUB_TOKEN`.
   GitHub only lets Apps create checks, so a personal token logs that the check is
   unavailable. The rest of the review is not affected.
-- Settings come from `--config`, or else the closest `.mira.yaml` in this directory or
+- Settings come from `--config`, or else the closest `.mithrandiff.yaml` in this directory or
   above. Without a model endpoint, OpenRouter is used, as in Python.
   `--model`, `--max-comments`, `--confidence` and `--no-walkthrough` win over the file.
 - With `DATABASE_URL`, the review uses the server's rules, index and dashboard settings.
@@ -776,7 +776,7 @@ works as an address too. Only GitHub is supported.
   is 1 for a blocker, a failed review, or findings that could not be posted. A review in
   which some model requests failed says so and exits with 0, as in Python.
 
-A repository can contain a `.mira.yaml`, so that file is not trusted. As in Python, the
+A repository can contain a `.mithrandiff.yaml`, so that file is not trusted. As in Python, the
 provider, command permissions, custom instructions, minimum score and review limit in it
 are ignored. Unlike Python, a file that sets `llm.base_url` or `llm.api_key_env` is
 refused, because it could send your API key and code elsewhere. For your own file, use
@@ -789,7 +789,7 @@ added to the history, and `--verbose` does not exist.
 ### Review a branch before pushing it
 
 ```sh
-target/release/mira review --base main
+target/release/mithrandiff review --base main
 ```
 
 This reviews what is committed on the current branch since it left `main`. Changes that
@@ -804,7 +804,7 @@ calls between Python files (`review.python_call_verification`), which is not por
 ### Review any diff
 
 ```sh
-git diff | target/release/mira review --stdin
+git diff | target/release/mithrandiff review --stdin
 ```
 
 This sends the diff to the model and posts nothing. Mithrandiff does not know which repository the
@@ -815,14 +815,14 @@ cannot be read, the command fails instead of using other settings. Add `--record
 
 ## Compare models on past reviews
 
-`mira bench` shows whether another model, thinking level or prompt would have done better on
+`mithrandiff bench` shows whether another model, thinking level or prompt would have done better on
 pull requests you already merged. It posts nothing.
 
 ```sh
-export MIRA_GIT_TOKEN=...
-target/release/mira bench collect owner/repo > cases.json
-target/release/mira bench run cases.json --config a.yaml
-target/release/mira bench run cases.json --config a.yaml --model another
+export MITHRANDIFF_GIT_TOKEN=...
+target/release/mithrandiff bench collect owner/repo > cases.json
+target/release/mithrandiff bench run cases.json --config a.yaml
+target/release/mithrandiff bench run cases.json --config a.yaml --model another
 ```
 
 `collect` looks at the last 50 merged pull requests, or `--limit`, and finds the findings that
@@ -937,6 +937,26 @@ Use synthetic inputs. Repository settings are untrusted.
 - [Findings](../mira-core/src/confidence.rs) take an optional initial score,
   retained comment severities, open thread severities and coverage flags.
   Exclude resolved and outdated threads before replay.
+
+## Names from before
+
+Mithrandiff was called Mira. These old names still work:
+
+| Now | Before |
+| --- | --- |
+| `MITHRANDIFF_*` environment variables | `MIRA_*`, used if the new one is not set |
+| `.mithrandiff.yaml` | `.mira.yaml`, used if the same directory has no new one |
+| `mithrandiff-paused` label | `mira-paused`. `resume` removes both. |
+| MCP keys starting with `mithrandiff_mcp_` | `mira_mcp_` |
+
+These do not:
+
+- The command is `mithrandiff` instead of `mira`. Change scripts and MCP clients that start it.
+- Without `MITHRANDIFF_BOT_NAME`, comments have to mention `@mithrandiff` instead of
+  `@miracodeai`. The name of your GitHub App always works. To keep the old name, set
+  `MITHRANDIFF_BOT_NAME=miracodeai`.
+
+The session cookie, the hidden markers in comments and the Rust crates still say `mira`.
 
 ## Verify the workspace
 

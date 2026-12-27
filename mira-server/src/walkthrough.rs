@@ -247,7 +247,7 @@ pub(crate) fn render(
     parts.push(format!(
         "---\n> Comment `@{bot} help` to get the list of available commands and usage tips."
     ));
-    // With a personal token, Mira's comments look like they came from a user.
+    // With a personal token, Mithrandiff's comments look like they came from a user.
     parts.push(REPLY.into());
     Some(parts.join("\n\n"))
 }

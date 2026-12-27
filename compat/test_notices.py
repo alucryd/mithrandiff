@@ -223,7 +223,7 @@ def test_a_failure_is_logged_without_the_address(serve, database, hooks, receive
     hooks([hook(f"{receiver.url}/secret-key", *EVENTS, name="first"), hook(receiver.url, *EVENTS)])
     options = {"database": database[0], "hosts": HOST, "review": {"walkthrough": False}}
     with serve(publish=True, **options) as sim:
-        sim.expected_error = 'Mira webhook "first" did not get review.completed: HTTP 404\n'
+        sim.expected_error = 'Mithrandiff webhook "first" did not get review.completed: HTTP 404\n'
         sim.webhook(1)
         sim.call().reply('{"comments":[]}')
         sim.result()

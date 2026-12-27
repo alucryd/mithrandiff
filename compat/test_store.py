@@ -325,7 +325,7 @@ def test_reviews_follow_dashboard_rules_and_instructions(serve, database):  # no
             sim.wait_writes(before + 2)
         for call in (verify, review, summary, question, thread):
             system = [m for m in call.body["messages"] if m["role"] == "system"]
-            assert system[-1]["content"].endswith(block)
+            assert system[-1]["content"].endswith(renamed(block))
             assert "From the YAML" not in str(call.body["messages"])
         assert rules_section(review.body["messages"]) == expected
 
@@ -348,7 +348,7 @@ def test_reviews_follow_dashboard_rules_and_instructions(serve, database):  # no
                 assert sim.result()["result"]["status"] == "completed"
             finally:
                 app._exec("ALTER TABLE rules RENAME COLUMN moved TO state")
-            assert call.body["messages"][-2]["content"].endswith(block)
+            assert call.body["messages"][-2]["content"].endswith(renamed(block))
     finally:
         app.set_global_review_overrides({})
         app._exec("DELETE FROM rules")

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+from conftest import renamed
 from mira import cli
 from mira.config import MiraConfig
 from mira.dashboard import models_config
@@ -186,7 +187,7 @@ def test_first_pass(mira, monkeypatch, tmp_path, name, diff, replies, settings):
             {
                 "replies": replies,
                 "summary": model.summary,
-                "expected_requests": model.requests,
+                "expected_requests": renamed(model.requests),
                 "token_usage": model.usage,
             }
         )
@@ -201,7 +202,8 @@ def test_first_pass(mira, monkeypatch, tmp_path, name, diff, replies, settings):
     )
     assert result.stderr == expected.stderr
     assert result.returncode == expected.exit_code
-    assert json.loads(result.stdout) == json.loads(expected.stdout)
+    reference = expected.stdout.replace("@miracodeai", "@mithrandiff")
+    assert json.loads(result.stdout) == json.loads(reference)
 
 
 def test_refuse_missing_replies(mira, tmp_path):

@@ -61,7 +61,7 @@ pub(crate) async fn watch(shared: Arc<Shared>) {
             continue;
         };
         if let Err(reason) = repository(&shared.github, store, &repo, installation).await {
-            eprintln!("Mira history of {repo} incomplete: {reason}");
+            eprintln!("Mithrandiff history of {repo} incomplete: {reason}");
         }
     }
 }

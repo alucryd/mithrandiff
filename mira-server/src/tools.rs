@@ -64,7 +64,7 @@ impl<'a> Tools<'a> {
                 let found = target.github.files(&target.pr.repo, &at, target.token);
                 found.await.unwrap_or_else(|reason| {
                     eprintln!(
-                        "Mira cannot search {}#{}: {reason}",
+                        "Mithrandiff cannot search {}#{}: {reason}",
                         target.pr.repo, target.pr.number
                     );
                     BTreeSet::new()

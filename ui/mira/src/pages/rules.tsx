@@ -70,7 +70,7 @@ function scope(r: RuleModel) {
   return r.repo ? `${r.owner}/${r.repo}` : "All repositories"
 }
 
-// Who added a rule: the author's avatar for written rules, a Mira mark for
+// Who added a rule: the author's avatar for written rules, a Mithrandiff mark for
 // auto-synthesized ones (no single human author).
 function AddedBy({
   rule,

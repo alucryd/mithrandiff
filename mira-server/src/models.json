@@ -1,5 +1,5 @@
 {
-  "_comment": "Mira's model registry — labels, pricing, and per-purpose recommendations for the dashboard and cost estimates. Selection is not limited to this list: the dashboard merges the backend's live catalog and accepts free-form ids. Format mirrors a trimmed subset of LiteLLM's model_prices_and_context_window.json so users familiar with that file recognize the shape.",
+  "_comment": "Mithrandiff's model registry — labels, pricing, and per-purpose recommendations for the dashboard and cost estimates. Selection is not limited to this list: the dashboard merges the backend's live catalog and accepts free-form ids. Format mirrors a trimmed subset of LiteLLM's model_prices_and_context_window.json so users familiar with that file recognize the shape.",
   "_fields": {
     "label": "Display name shown in the dashboard dropdown.",
     "provider": "Underlying provider (anthropic, openai, google, etc.) — purely informational.",

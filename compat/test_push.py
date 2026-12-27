@@ -234,7 +234,7 @@ def test_many_changes_come_from_one_download(serve, repo):  # noqa: F811
 def test_the_next_push_repairs_a_failed_one(serve, repo):  # noqa: F811
     url, app, index = repo
     with serve(publish=True, database=url, llm={"max_retries": 1}) as sim:
-        sim.expected_error = "Mira summary failed for demo/repo: model HTTP 500"
+        sim.expected_error = "Mithrandiff summary failed for demo/repo: model HTTP 500"
         sim.files = {path: code(path) for path in ("a/app.py", "b/same.py", "a/new.py")}
         push(sim, {"added": ["a/new.py"], "removed": ["a/old.py"]})
         sim.call().reply(status=500)

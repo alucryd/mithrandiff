@@ -411,7 +411,7 @@ async fn announce(
         Ok(id) => Some((id, sha)),
         Err(reason) => {
             eprintln!(
-                "Mira queued check unavailable for {}#{}: {reason}",
+                "Mithrandiff queued check unavailable for {}#{}: {reason}",
                 pr.repo, pr.number
             );
             None
@@ -447,7 +447,7 @@ async fn close(
     };
     if let Err(reason) = closed.await {
         eprintln!(
-            "Mira queued check not closed for {}#{}: {reason}",
+            "Mithrandiff queued check not closed for {}#{}: {reason}",
             pr.repo, pr.number
         );
     }
@@ -521,7 +521,7 @@ async fn review(
         && let Err(reason) = store.save_run(&pr, &work, status, error).await
     {
         eprintln!(
-            "Mira review steps not saved for {}#{}: {reason}",
+            "Mithrandiff review steps not saved for {}#{}: {reason}",
             pr.repo, pr.number
         );
     }
@@ -606,7 +606,7 @@ async fn perform(
         if let Err(reason) = completion {
             output["check_error"] = json!(reason);
             eprintln!(
-                "Mira check unavailable for {}#{}: {reason}",
+                "Mithrandiff check unavailable for {}#{}: {reason}",
                 pr.repo, pr.number
             );
         }
@@ -627,7 +627,7 @@ async fn perform(
             Err(reason) => ("review history not saved", Err(reason)),
         };
         if let Err(reason) = result {
-            eprintln!("Mira {what} for {}#{}: {reason}", pr.repo, pr.number);
+            eprintln!("Mithrandiff {what} for {}#{}: {reason}", pr.repo, pr.number);
         }
         // As in Python, only the server announces reviews.
         if output["status"] != "stale" && shared.local.is_none() {
@@ -658,7 +658,7 @@ async fn analyze(
             Ok(rules) => cfg.rules = rules,
             Err(reason) => {
                 eprintln!(
-                    "Mira rules not loaded for {}#{}: {reason}",
+                    "Mithrandiff rules not loaded for {}#{}: {reason}",
                     pr.repo, pr.number
                 )
             }
@@ -669,7 +669,7 @@ async fn analyze(
             Ok(text) => cfg.conventions = text,
             Err(reason) => {
                 eprintln!(
-                    "Mira conventions not loaded for {}#{}: {reason}",
+                    "Mithrandiff conventions not loaded for {}#{}: {reason}",
                     pr.repo, pr.number
                 )
             }
@@ -691,7 +691,7 @@ async fn analyze(
             Ok(names) => plan.set_packages(names),
             Err(reason) => {
                 eprintln!(
-                    "Mira packages not loaded for {}#{}: {reason}",
+                    "Mithrandiff packages not loaded for {}#{}: {reason}",
                     pr.repo, pr.number
                 )
             }
@@ -792,7 +792,7 @@ async fn analyze(
         let posted = target.upsert(walkthrough::MARKER, &text).await;
         if let Err(reason) = posted {
             eprintln!(
-                "Mira walkthrough not posted for {}#{}: {reason}",
+                "Mithrandiff walkthrough not posted for {}#{}: {reason}",
                 pr.repo, pr.number
             );
         }
@@ -811,7 +811,7 @@ async fn analyze(
         };
         if let Err(reason) = written {
             eprintln!(
-                "Mira summary not added to {}#{}: {reason}",
+                "Mithrandiff summary not added to {}#{}: {reason}",
                 pr.repo, pr.number
             );
         }

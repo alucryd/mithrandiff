@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jinja2 import Environment, PackageLoader
 
-from conftest import renamed
+from conftest import PAUSED, renamed
 from mira.analysis.severity import classify_severity
 from mira.core.diff_parser import parse_diff
 from mira.core.engine import (
@@ -515,8 +515,9 @@ def serve(mira, tmp_path):
                 )
             )
             env = {
-                "MIRA_CONFIG": str(cfg),
-                "MIRA_WEBHOOK_SECRET": SECRET,
+                "MITHRANDIFF_CONFIG": str(cfg),
+                "MITHRANDIFF_WEBHOOK_SECRET": SECRET,
+                "MITHRANDIFF_BOT_NAME": "miracodeai",
                 "TEST_MODEL_KEY": "model-key",
                 "TOKIO_WORKER_THREADS": "2",
             }
@@ -531,19 +532,21 @@ def serve(mira, tmp_path):
                         serialization.NoEncryption(),
                     )
                 )
-                env.update(MIRA_GITHUB_APP_ID="123", MIRA_GITHUB_PRIVATE_KEY="@" + str(pem))
+                env.update(
+                    MITHRANDIFF_GITHUB_APP_ID="123", MITHRANDIFF_GITHUB_PRIVATE_KEY="@" + str(pem)
+                )
             else:
-                env["MIRA_GIT_TOKEN"] = "forge-key"
+                env["MITHRANDIFF_GIT_TOKEN"] = "forge-key"
             if database:
                 env["DATABASE_URL"] = database
             if pages:
-                env["MIRA_UI_DIST"] = str(pages)
+                env["MITHRANDIFF_UI_DIST"] = str(pages)
             if interval is not None:
-                env["MIRA_VULN_POLL_INTERVAL"] = str(interval)
+                env["MITHRANDIFF_VULN_POLL_INTERVAL"] = str(interval)
             if hosts:
-                env["MIRA_WEBHOOK_ALLOWED_HOSTS"] = hosts
+                env["MITHRANDIFF_WEBHOOK_ALLOWED_HOSTS"] = hosts
             if mcp:
-                env["MIRA_MCP"] = mcp
+                env["MITHRANDIFF_MCP"] = mcp
             args = [mira, "serve", "--port", "0", "--github-api-url", api, "--osv-api-url", api]
             if publish:
                 args.append("--publish")
@@ -645,7 +648,8 @@ def test_filters_and_push_without_replacement(serve):
             {"description": "@miracodeai ignore"},
         ]:
             assert sim.webhook(1, **kw)[1]["status"] == "ignored"
-        assert sim.webhook(1, labels=["mira-paused"])[1]["status"] == "paused"
+        for label in (PAUSED, "mira-paused"):
+            assert sim.webhook(1, labels=[label])[1]["status"] == "paused"
         assert sim.gets == []
         sim.webhook(1)
         old = sim.call()
@@ -1133,7 +1137,7 @@ def test_missed_push_before_fallback_cancels_the_check(serve):
 
 def test_manual_review_bypasses_filters_and_retries(serve):
     with serve(filters={"allowed_base_branches": ["release"]}) as sim:
-        sim.labels = ["mira-paused"]
+        sim.labels = [PAUSED]
         assert sim.webhook(1)[1]["status"] == "ignored"
         assert sim.comment(1, "@miracodeai review", delivery="one") == "processing"
         sim.call().reply(status=400)
@@ -1157,7 +1161,7 @@ def test_manual_request_upgrades_a_waiting_automatic_review(serve):
             assert time.monotonic() < deadline
             time.sleep(0.01)
         time.sleep(0.2)
-        sim.labels = ["mira-paused"]
+        sim.labels = [PAUSED]
         first.reply()
         assert sim.result()["pr"]["number"] == 1
         sim.call().reply()
@@ -1211,26 +1215,28 @@ def test_pause_resume_and_help(serve):
         assert sim.comment(3, "@acme-reviewer pause", "reader") == "processing"
         sim.wait_writes(2)
         assert sim.comment(3, "@miracodeai resume please") == "processing"
-        sim.wait_writes(4)
+        sim.wait_writes(5)
         sim.label_status = 404
         sim.comment(3, "@miracodeai resume")
-        sim.wait_writes(6)
+        sim.wait_writes(8)
         sim.comment(3, "@miracodeai help")
-        sim.wait_writes(7)
+        sim.wait_writes(9)
         issue = "/repos/demo/repo/issues/3"
         assert [p for p, _, _ in sim.writes] == [
             f"{issue}/labels",
             f"{issue}/comments",
+            f"{issue}/labels/{PAUSED}",
             f"{issue}/labels/mira-paused",
             f"{issue}/comments",
+            f"{issue}/labels/{PAUSED}",
             f"{issue}/labels/mira-paused",
             f"{issue}/comments",
             f"{issue}/comments",
         ]
-        assert sim.writes[0][1:] == ({"labels": ["mira-paused"]}, "Bearer installation-key")
+        assert sim.writes[0][1:] == ({"labels": [PAUSED]}, "Bearer installation-key")
         assert "`@miracodeai review`" in sim.writes[1][1]["body"]
-        assert sim.writes[3][1]["body"] == f"Automatic reviews resumed.\n\n{MARKER}"
-        assert sim.writes[6][1]["body"].startswith("### Mithrandiff commands")
+        assert sim.writes[4][1]["body"] == f"Automatic reviews resumed.\n\n{MARKER}"
+        assert sim.writes[8][1]["body"].startswith("### Mithrandiff commands")
         assert [p for p, _ in sim.gets].count("/app") == 1
         assert sim.webhook(3, description="@acme-reviewer ignore")[1]["status"] == "ignored"
 
@@ -1393,8 +1399,8 @@ def test_answers_a_question_like_python(serve):
         assert sim.comment(1, "@miracodeai why is\nthis unsafe?") == "processing"
         call = sim.call()
         question = "why is\nthis unsafe?"
-        assert call.body["messages"] == build_conversation_prompt(
-            question, DIFF, "Test PR", "Synthetic description"
+        assert call.body["messages"] == renamed(
+            build_conversation_prompt(question, DIFF, "Test PR", "Synthetic description")
         )
         assert call.body["model"] == "reviewer" and "response_format" not in call.body
         # A second question waits, so comments add one model request at most.
@@ -1490,7 +1496,7 @@ def test_discusses_a_finding(serve, intent, commands, resolved):
             user_reply=text, original_suggestion=WARNING.format(title="finding")
         )
         before, _, after = expected.rpartition("Call the `submit_thread_reply` tool")
-        assert message["content"].startswith(before)
+        assert message["content"].startswith(renamed(before))
         assert after.partition("\n\n")[2].rstrip() in message["content"]
         assert (call.body["temperature"], call.body["response_format"]) == (
             0,
@@ -1739,10 +1745,10 @@ def test_security_pass_like_python(serve):
             [parsed["src/auth.rs"], parsed["src/cart.rs"]], "Test PR", instructions
         )
         ours = check.body["messages"]
-        head, tail = python[0]["content"].split("Use the `submit_review` tool.")
+        head, tail = renamed(python[0]["content"]).split("Use the `submit_review` tool.")
         assert ours[0]["content"].startswith(head) and ours[0]["content"].endswith(tail)
         assert "submit_review" not in ours[0]["content"]
-        assert ours[1] == python[1]
+        assert ours[1] == renamed(python[1])
         assert ours[2]["content"].startswith(python[2]["content"])
         assert check.body["reasoning_effort"] == "high" and "temperature" not in check.body
         calls["reviewer"].reply()
@@ -1837,7 +1843,7 @@ OVERLAP = json.dumps(
 def assert_dependency_request(call, packages):
     python = build_dependency_review_prompt(parse_diff(MANIFEST).files, packages, "Test PR")
     system, user = call.body["messages"]
-    head, tail = python[0]["content"].split("Use the `submit_review` tool.")
+    head, tail = renamed(python[0]["content"]).split("Use the `submit_review` tool.")
     assert system["content"].startswith(head) and system["content"].endswith(tail.strip())
     assert user["content"].startswith(python[1]["content"])
     assert call.body["temperature"] == 0 and "reasoning_effort" not in call.body
@@ -1986,7 +1992,7 @@ def test_summary_covers_the_posted_findings(serve):
                 llm, [comment], [], "Test PR", "Synthetic description", "", llm, "Be brief."
             )
         )
-        assert call.body["messages"] == prompts[0]
+        assert call.body["messages"] == renamed(prompts[0])
         assert call.body["temperature"] == 0 and "response_format" not in call.body
         call.reply("<think>private-canary</think>Totals are wrong.")
         assert sim.result()["result"]["delivery"] == "delivered"
@@ -2138,7 +2144,7 @@ def test_release_notes_in_the_description_like_python(serve, mode):
         llm = Python()
         title, author = "Test PR", "Mine.\n\nAfter."
         asyncio.run(generate_pr_summary(llm, python, title, author, llm, "Be brief."))
-        assert call.body["messages"] == prompts[0]
+        assert call.body["messages"] == renamed(prompts[0])
 
         # The author edits the description while the review runs.
         sim.description = old = old.replace("Mine.", "Edited.")

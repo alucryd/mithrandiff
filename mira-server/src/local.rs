@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 const GITHUB: &str = "https://api.github.com";
-const BOT: &str = "miracodeai";
+const BOT: &str = "mithrandiff";
 
 pub enum Source {
     /// An address, or `owner/repo#1`.
@@ -35,7 +35,7 @@ pub enum Source {
 
 pub struct Review {
     pub source: Source,
-    /// Without it, the closest `.mira.yaml` upwards from here is used.
+    /// Without it, the closest `.mithrandiff.yaml` upwards from here is used.
     pub config: Option<PathBuf>,
     /// The file belongs to the operator and not to a repository.
     pub trusted: bool,
@@ -85,10 +85,18 @@ fn parse(text: &str, api: &str) -> Result<PullRequest> {
     })
 }
 
+/// The last two are from when the project was called Mira.
+const NAMES: [&str; 4] = [
+    ".mithrandiff.yaml",
+    ".mithrandiff.yml",
+    ".mira.yaml",
+    ".mira.yml",
+];
+
 fn find() -> Option<PathBuf> {
     let here = std::env::current_dir().ok()?;
     here.ancestors()
-        .flat_map(|dir| [".mira.yaml", ".mira.yml"].map(|name| dir.join(name)))
+        .flat_map(|dir| NAMES.map(|name| dir.join(name)))
         .find(|path| path.is_file())
 }
 

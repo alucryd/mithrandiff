@@ -1,6 +1,8 @@
 use crate::{
     Result, Shared,
-    command::{Actor, Inline, PAUSE_LABEL, Verb, addressed, ignores, parse, parse_inline},
+    command::{
+        Actor, Inline, OLD_PAUSE_LABEL, PAUSE_LABEL, Verb, addressed, ignores, parse, parse_inline,
+    },
     dispatch::Command,
     github::{Branch, Head, Label, valid_name, valid_sha},
     installs::Change,
@@ -120,7 +122,10 @@ impl Policy {
             Some(skips::BASE_BRANCH)
         } else if ignores(body.unwrap_or_default(), names) {
             Some(skips::IGNORE)
-        } else if labels.iter().any(|l| l.name == PAUSE_LABEL) {
+        } else if labels
+            .iter()
+            .any(|l| [PAUSE_LABEL, OLD_PAUSE_LABEL].contains(&l.name.as_str()))
+        {
             Some(skips::PAUSED)
         } else {
             None
@@ -333,7 +338,7 @@ pub(crate) async fn receive(
         Err(Rejected::Ignored(reason)) => return ignored(reason),
         Err(Rejected::Invalid(code)) => return code.into_response(),
     };
-    // Mira learns from a merge whatever the filters say.
+    // Mithrandiff learns from a merge whatever the filters say.
     if let Some(reason) = trigger.skip
         && (!trigger.merged || reason == skips::BOT)
     {

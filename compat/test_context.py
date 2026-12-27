@@ -145,7 +145,7 @@ def test_the_context_only_takes_the_room_that_is_left(serve, indexed):  # noqa: 
 def test_reviews_run_without_an_index(serve, indexed):  # noqa: F811
     url, app, index = indexed
     with serve(database=url, review=QUIET) as sim:
-        sim.expected_error = "Mira index not used for demo/repo#5"
+        sim.expected_error = "Mithrandiff index not used for demo/repo#5"
         app._exec("ALTER TABLE imports RENAME COLUMN target_path TO moved")
         try:
             assert "## Codebase Context" not in review(sim, 5)[1]

@@ -79,7 +79,7 @@ pub(crate) fn record(shared: &Arc<Shared>, event: &str, body: &[u8], reviewed: b
                 _ => review(&shared, &repo, &data).await,
             };
             if let Err(reason) = stored {
-                eprintln!("Mira statistics not saved for {repo}: {reason}");
+                eprintln!("Mithrandiff statistics not saved for {repo}: {reason}");
             }
         });
     }

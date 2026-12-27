@@ -147,7 +147,7 @@ pub(crate) async fn dependents(
     let loaded = loaded.map_or(Err("database timed out"), |found| found.map_err(failed));
     loaded.unwrap_or_else(|reason| {
         eprintln!(
-            "Mira dependent repositories not loaded for {}#{}: {reason}",
+            "Mithrandiff dependent repositories not loaded for {}#{}: {reason}",
             pr.repo, pr.number
         );
         vec![]

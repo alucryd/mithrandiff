@@ -92,7 +92,7 @@ pub(crate) async fn run(shared: Arc<Shared>, change: Change, mut alive: watch::R
         result = apply(&shared, change) => result,
     };
     if let Err(reason) = result {
-        eprintln!("Mira list of repositories not updated: {reason}");
+        eprintln!("Mithrandiff list of repositories not updated: {reason}");
     }
 }
 
@@ -154,7 +154,7 @@ async fn synchronize(shared: &Arc<Shared>, prune: bool) -> Result<(usize, u64)> 
         let listed = match shared.github.installed(id).await {
             Ok(listed) => repos(&listed.into()),
             Err(reason) => {
-                eprintln!("Mira repositories of installation {id} not listed: {reason}");
+                eprintln!("Mithrandiff repositories of installation {id} not listed: {reason}");
                 continue;
             }
         };
@@ -184,7 +184,7 @@ async fn count_all(shared: &Arc<Shared>, repos: Vec<(String, i32)>) -> Result<()
         let shared = shared.clone();
         async move {
             if let Err(reason) = count(&shared, &repo, id).await {
-                eprintln!("Mira files not counted for {repo}: {reason}");
+                eprintln!("Mithrandiff files not counted for {repo}: {reason}");
             }
         }
     });

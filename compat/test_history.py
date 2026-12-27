@@ -187,7 +187,9 @@ def test_history_agrees_with_webhooks(serve, github, pages):  # noqa: F811
         sim.records[f"{REPO}/pulls/3"] = pull(3, requested_reviewers=[user("ann"), user("bob")])
         sim.records[f"{REPO}/pulls/2"] = 500
         sim.records[f"{REPO}/commits"] = [commit("last", "author")]
-        sim.expected_error = "Mira history of demo/repo incomplete: repository request failed"
+        sim.expected_error = (
+            "Mithrandiff history of demo/repo incomplete: repository request failed"
+        )
         refresh(sim)
         wait(lambda: app._rows("SELECT 1 FROM contributions WHERE kind='commit'"))
         numbers = {row[0] for row in app._rows("SELECT number FROM pull_requests")}

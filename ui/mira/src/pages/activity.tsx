@@ -281,7 +281,7 @@ function AuthorAvatar({
   )
 }
 
-// Mira's identity mark — mirrors AuthorAvatar so a review pass is visually
+// Mithrandiff's identity mark — mirrors AuthorAvatar so a review pass is visually
 // distinct from a human reply in the timeline.
 function ReviewerMark({ className }: { className?: string }) {
   return (
@@ -990,7 +990,7 @@ const SEV_DOT: Record<string, string> = {
   nitpick: "bg-sky-500",
 }
 
-// Map of github_comment_id -> human replies to that exact Mira comment.
+// Map of github_comment_id -> human replies to that exact Mithrandiff comment.
 type RepliesByComment = Map<number, PRReplyModel[]>
 type ReviewThread = {
   review: ActivityReviewModel
@@ -999,7 +999,7 @@ type ReviewThread = {
 }
 
 // The timeline as threads — one node per review pass. Human replies are
-// nested under the exact Mira comment they answer (matched by
+// nested under the exact Mithrandiff comment they answer (matched by
 // in_reply_to_id → comment.github_comment_id, GitHub-style). Replies we can't
 // tie to a comment fall back to the pass they most likely belong to.
 function ConversationTimeline({ detail }: { detail: ActivityDetailModel }) {
@@ -1247,7 +1247,7 @@ function ReviewEntry({
 }
 
 // A human reply, styled as a tinted message bubble so it's clearly distinct
-// from Mira's review entries on the timeline.
+// from Mithrandiff's review entries on the timeline.
 function ReplyEntry({ reply }: { reply: PRReplyModel }) {
   return (
     <div className="rounded-lg bg-muted/60 p-2.5">

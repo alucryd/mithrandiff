@@ -24,7 +24,7 @@ pub(crate) async fn run(
 ) {
     if let Err(reason) = execute(&shared, &pr, installation, &merge, closing).await {
         eprintln!(
-            "Mira learning failed for {}#{}: {reason}",
+            "Mithrandiff learning failed for {}#{}: {reason}",
             pr.repo, pr.number
         );
     }
@@ -67,8 +67,8 @@ async fn execute(
     for comment in target.review_comments().await? {
         let body = comment.body.trim();
         let user = comment.user.unwrap_or_default();
-        // Mira's own comments, other bots and commands say nothing about how
-        // this team reviews. With a personal token Mira is a normal user.
+        // Mithrandiff's own comments, other bots and commands say nothing about how
+        // this team reviews. With a personal token Mithrandiff is a normal user.
         if body.is_empty()
             || user.kind == "Bot"
             || shared.is_self(&user.login)

@@ -1040,7 +1040,7 @@ def test_models_without_a_list(serve, history, pages, monkeypatch, tmp_path):  #
     url, connect = history
     llm = {"base_url": "http://127.0.0.1:9/v1"}
     with serve(database=url, pages=pages, llm=llm) as sim, rust_client(sim)() as rust:
-        sim.expected_error = "Mira could not list the models"
+        sim.expected_error = "Mithrandiff could not list the models"
         monkeypatch.setattr(config, "_global_defaults", {})
         config.set_global_defaults(tmp_path / "deployment.yaml")
         monkeypatch.chdir(pages)
@@ -1188,8 +1188,10 @@ def test_mcp_answers_like_python(mira, serve, history, clean, pages, monkeypatch
             text = [json.loads(c.text) if not result.isError else c.text for c in result.content]
             # Reasons for bad arguments are written differently.
             if result.isError:
-                same = re.match(r".*?Mira HTTP (400: \w+\.\w+|400|.*)|[^:]*", text[0])
-                text = same.group()
+                same = re.match(
+                    r".*?(?:Mira|Mithrandiff) HTTP (400: \w+\.\w+|400|.*)|[^:]*", text[0]
+                )
+                text = renamed(same.group())
             return result.isError, text, result.structuredContent
 
         listed = (await session.list_tools()).tools
@@ -1353,6 +1355,12 @@ def test_mcp_needs_a_valid_key(serve, history, clean, pages):  # noqa: F811
             assert answer.status_code == 401
         app._exec("DELETE FROM mcp_api_keys")
         assert post(sim, key).status_code == 401
+        # Python made the key above. Ours start with the new name.
+        with httpx.Client(base_url=f"http://{sim.host}") as client:
+            sign_in(client)
+            body = {"name": "k", "current_password": PASSWORD, "access": "read-only"}
+            key = client.post("/api/auth/mcp-keys", json=body).json()["key"]
+        assert key.startswith("mithrandiff_mcp_") and post(sim, key).status_code == 200
 
 
 def test_local_mcp_signs_in_and_out(mira, serve, history, clean, pages):  # noqa: F811
@@ -1387,8 +1395,8 @@ def test_local_mcp_signs_in_and_out(mira, serve, history, clean, pages):  # noqa
             assert sessions() == before
 
         for env, reason in [
-            ({}, "set MIRA_SESSION or both"),
-            ({"MIRA_USERNAME": "admin"}, "set MIRA_SESSION or both"),
+            ({}, "set MITHRANDIFF_SESSION or both"),
+            ({"MIRA_USERNAME": "admin"}, "set MITHRANDIFF_SESSION or both"),
             ({**account, "MIRA_PASSWORD": "wrong-canary"}, "HTTP 401"),
         ]:
             out, err = start(base, **env).communicate(timeout=5)
@@ -1396,6 +1404,6 @@ def test_local_mcp_signs_in_and_out(mira, serve, history, clean, pages):  # noqa
 
         call = b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_models"}}\n'
         out, _ = start(base, MIRA_SESSION="expired").communicate(call, timeout=5)
-        assert "Check Mira credentials or renew MIRA_SESSION" in out.decode()
+        assert "Check Mithrandiff credentials or renew MITHRANDIFF_SESSION" in out.decode()
     out, err = start(base, **account).communicate(timeout=5)
     assert out == b"" and "Could not reach" in err.decode()

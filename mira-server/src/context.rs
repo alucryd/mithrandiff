@@ -35,7 +35,7 @@ pub(crate) async fn add(
         Ok(nearby) => nearby,
         Err(reason) => {
             eprintln!(
-                "Mira index not used for {}#{}: {reason}",
+                "Mithrandiff index not used for {}#{}: {reason}",
                 target.pr.repo, target.pr.number
             );
             return;

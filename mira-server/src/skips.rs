@@ -28,7 +28,7 @@ pub(crate) const SYNC: Reason = (
     "Automatic reviews of new commits are disabled.",
 );
 pub(crate) const IGNORE: Reason = ("ignore", "The description contains an ignore command.");
-pub(crate) const PAUSED: Reason = ("mira-paused", "Reviews are paused on this request.");
+pub(crate) const PAUSED: Reason = ("mithrandiff-paused", "Reviews are paused on this request.");
 pub(crate) const DENIED: Reason = (
     "commands",
     "The command policy did not authorize this review request.",
@@ -106,7 +106,7 @@ pub(crate) fn record(origin: &From, reason: Reason) {
         if let Some(store) = &origin.shared.store
             && let Err(error) = store.skipped(&origin.skip, reason).await
         {
-            eprintln!("Mira skipped webhook not saved: {error}");
+            eprintln!("Mithrandiff skipped webhook not saved: {error}");
         }
     });
 }

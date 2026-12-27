@@ -1,7 +1,7 @@
 {"schema_version":1,"diagram_type":"architecture",
 "meta":{"title":"Mithrandiff · How it fits together","locale":"en","output":"architecture.html","quality_profile":"showcase","legend":{"mode":"hidden"}},
 "components":[
-{"id":"cli","type":"external","icon":"terminal","label":"Terminal","sublabel":"mira review","pos":[42,40],"size":[190,64]},
+{"id":"cli","type":"external","icon":"terminal","label":"Terminal","sublabel":"mithrandiff review","pos":[42,40],"size":[190,64]},
 {"id":"github","type":"external","icon":"globe","label":"GitHub","sublabel":"Pull requests · pushes","pos":[342,40],"size":[190,64]},
 {"id":"browser","type":"external","icon":"frontend","label":"Browser","sublabel":"Dashboard","pos":[642,40],"size":[190,64]},
 {"id":"agent","type":"external","icon":"bot","label":"Coding agent","sublabel":"Any MCP client","pos":[942,40],"size":[190,64]},

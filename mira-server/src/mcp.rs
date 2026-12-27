@@ -83,7 +83,7 @@ impl Remote {
             request = request.json(&body);
         }
         let response = request.send().await;
-        response.map_err(|_| "Could not reach the Mira dashboard".into())
+        response.map_err(|_| "Could not reach the Mithrandiff dashboard".into())
     }
 }
 
@@ -229,7 +229,7 @@ impl Caller<'_> {
 
     async fn ask(&self, method: Method, url: Url, body: Option<Value>) -> Answer {
         if method != Method::GET && !self.writes {
-            return Err("Mira HTTP 403: Insufficient dashboard permissions".into());
+            return Err("Mithrandiff HTTP 403: Insufficient dashboard permissions".into());
         }
         let target = match url.query() {
             Some(query) => format!("{}?{query}", url.path()),
@@ -256,7 +256,8 @@ impl Caller<'_> {
         };
         let body = serde_json::from_slice(&body);
         if status.is_success() {
-            return body.map_err(|_| "Expected JSON from Mira. Check MIRA_URL.".into());
+            return body
+                .map_err(|_| "Expected JSON from Mithrandiff. Check MITHRANDIFF_URL.".into());
         }
         let body: Value = body.unwrap_or_default();
         let detail = &body["detail"];
@@ -266,13 +267,17 @@ impl Caller<'_> {
                 format!("{} {}", text(&detail["field"]), text(&detail["message"]))
             }
             400 if detail.is_string() => text(detail),
-            401 => "Check Mira credentials or renew MIRA_SESSION".into(),
+            401 => "Check Mithrandiff credentials or renew MITHRANDIFF_SESSION".into(),
             403 => "Insufficient dashboard permissions".into(),
             404 => "Resource not found".into(),
             422 => "Invalid request parameters".into(),
             _ => "Dashboard request failed".into(),
         };
-        Err(format!("Mira HTTP {}: {}", status.as_u16(), reason.trim()))
+        Err(format!(
+            "Mithrandiff HTTP {}: {}",
+            status.as_u16(),
+            reason.trim()
+        ))
     }
 
     async fn settings(&self) -> Answer {
@@ -501,7 +506,7 @@ impl Caller<'_> {
                 let known = VERSIONS.iter().find(|v| **v == asked);
                 json!({"protocolVersion":known.unwrap_or(&VERSIONS[3]),
                     "capabilities":{"tools":{"listChanged":false}},
-                    "serverInfo":{"name":"Mira","version":env!("CARGO_PKG_VERSION")},
+                    "serverInfo":{"name":"Mithrandiff","version":env!("CARGO_PKG_VERSION")},
                     "instructions":INSTRUCTIONS})
             }
             "ping" => json!({}),
@@ -525,7 +530,11 @@ async fn identify(app: &App, headers: &HeaderMap) -> Result<Option<(User, bool)>
         return Ok(None);
     }
     let store = store(app)?;
-    if token.starts_with("mira_mcp_") {
+    // Keys made when the project was called Mira start with the second one.
+    if ["mithrandiff_mcp_", "mira_mcp_"]
+        .iter()
+        .any(|prefix| token.starts_with(prefix))
+    {
         let hash = hex::encode(Sha256::digest(token));
         return store.key_owner(&hash).await;
     }
@@ -563,12 +572,12 @@ async fn receive(State(endpoint): State<Endpoint>, headers: HeaderMap, body: Byt
     let (user, may_write) = match identify(&endpoint.app, &headers).await {
         Ok(Some(found)) => found,
         Ok(None) => {
-            let reason = "A valid Mira session or MCP API key is required";
+            let reason = "A valid Mithrandiff session or MCP API key is required";
             let challenge = [(header::WWW_AUTHENTICATE, "Bearer")];
             return (challenge, refuse(StatusCode::UNAUTHORIZED, reason)).into_response();
         }
         Err(reason) => {
-            eprintln!("Mira MCP request failed: {reason}");
+            eprintln!("Mithrandiff MCP request failed: {reason}");
             let status = StatusCode::INTERNAL_SERVER_ERROR;
             return refuse(status, "Internal server error").into_response();
         }
@@ -602,7 +611,7 @@ pub(crate) fn routes(app: App, api: Router, writes: bool) -> Router {
         .with_state(Endpoint { app, api, writes })
 }
 
-/// How `mira mcp` signs in to the dashboard.
+/// How `mithrandiff mcp` signs in to the dashboard.
 pub enum Login {
     /// The value of the dashboard's cookie.
     Session(String),
@@ -644,7 +653,7 @@ async fn sign_in(remote: &Remote, name: String, password: String) -> Answer<Stri
     let response = remote.send(Method::POST, target, Some(body)).await?;
     let status = response.status().as_u16();
     if status == 401 {
-        return Err("Mira HTTP 401: Check Mira credentials".into());
+        return Err("Mithrandiff HTTP 401: Check Mithrandiff credentials".into());
     }
     let cookies = response.headers().get_all(header::SET_COOKIE);
     cookies
@@ -652,7 +661,9 @@ async fn sign_in(remote: &Remote, name: String, password: String) -> Answer<Stri
         .filter_map(|cookie| cookie.to_str().ok()?.split(';').next())
         .find_map(|pair| pair.strip_prefix(COOKIE)?.strip_prefix('='))
         .map(str::to_owned)
-        .ok_or_else(|| format!("Mira HTTP {status}: could not sign in. Check MIRA_URL."))
+        .ok_or_else(|| {
+            format!("Mithrandiff HTTP {status}: could not sign in. Check MITHRANDIFF_URL.")
+        })
 }
 
 /// Answer each line until the agent closes its end.

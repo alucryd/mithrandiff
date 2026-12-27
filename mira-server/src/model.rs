@@ -385,7 +385,7 @@ impl Model {
         let models = match self.list().await {
             Ok(models) => Some(models.into()),
             Err(reason) => {
-                eprintln!("Mira could not list the models: {reason}");
+                eprintln!("Mithrandiff could not list the models: {reason}");
                 None
             }
         };
@@ -837,7 +837,7 @@ impl Model {
                 Err(refusal) if !refusal.definitive => return Err(refusal.reason),
                 Err(refusal) => {
                     eprintln!(
-                        "Mira reviews without tools, as the model failed with them: {}",
+                        "Mithrandiff reviews without tools, as the model failed with them: {}",
                         refusal.reason
                     );
                     usage.note(format!("Went on without tools after: {}", refusal.reason));
@@ -969,7 +969,7 @@ impl Model {
         let more = match self.turn(messages, &turns, true, usage).await {
             Ok(message) => submitted(&message).and_then(|raw| review_object(&raw)),
             Err(refusal) => {
-                eprintln!("Mira second look failed: {}", refusal.reason);
+                eprintln!("Mithrandiff second look failed: {}", refusal.reason);
                 usage.note(format!("The second look failed: {}", refusal.reason));
                 None
             }
@@ -1002,7 +1002,10 @@ impl Model {
         let Some(name) = self.fallback() else {
             return Err(first);
         };
-        eprintln!("Mira model failed ({}), trying the fallback", first.reason);
+        eprintln!(
+            "Mithrandiff model failed ({}), trying the fallback",
+            first.reason
+        );
         usage.note(format!("Used the fallback model after: {}", first.reason));
         let mut other = self.clone();
         other.settings.model = name.to_owned();
@@ -1093,7 +1096,7 @@ impl Model {
             Err(refusal) if !refusal.definitive => refusal.reason,
             reply => return reply.map_err(|e| e.reason),
         };
-        eprintln!("Mira model failed ({first}), trying the fallback");
+        eprintln!("Mithrandiff model failed ({first}), trying the fallback");
         usage.note(format!("Used the fallback model after: {first}"));
         let mut other = self.clone();
         other.settings.model = name.to_owned();
@@ -1180,7 +1183,9 @@ impl Model {
                         // Local servers rarely report how much was thinking.
                         let less = effort.is_some() && (!raise || (mostly && switch));
                         if less {
-                            eprintln!("Mira model reply was cut off, retrying with less thinking");
+                            eprintln!(
+                                "Mithrandiff model reply was cut off, retrying with less thinking"
+                            );
                             body = if switch {
                                 self.plain(&base)
                             } else {
@@ -1242,7 +1247,9 @@ impl Model {
                         if let Some(refused) = effort
                             && lower.contains("reasoning")
                         {
-                            eprintln!("Mira model refused thinking mode, continuing without it");
+                            eprintln!(
+                                "Mithrandiff model refused thinking mode, continuing without it"
+                            );
                             self.refused.lock().unwrap().insert(key(refused));
                             effort = None;
                             usage.using(self.name(), None);
@@ -1255,7 +1262,7 @@ impl Model {
                             && let Some(budget) = self.lower_budget(&body, &text)
                         {
                             eprintln!(
-                                "Mira model refused the output budget, using {budget} tokens"
+                                "Mithrandiff model refused the output budget, using {budget} tokens"
                             );
                             lowered += 1;
                             base[field] = json!(budget);

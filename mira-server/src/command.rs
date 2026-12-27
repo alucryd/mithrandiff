@@ -18,7 +18,9 @@ use serde_json::json;
 use std::sync::{Arc, LazyLock};
 use tokio::sync::{mpsc, watch};
 
-pub(crate) const PAUSE_LABEL: &str = "mira-paused";
+pub(crate) const PAUSE_LABEL: &str = "mithrandiff-paused";
+/// Pull requests paused when the project was called Mira still have this one.
+pub(crate) const OLD_PAUSE_LABEL: &str = "mira-paused";
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Verb {
@@ -59,7 +61,7 @@ pub(crate) struct Inline {
     pub url: String,
 }
 
-/// Hidden in every comment Mira writes here. With a personal token they come
+/// Hidden in every comment Mithrandiff writes here. With a personal token they come
 /// from a normal account, and their mentions must not trigger an answer.
 pub(crate) const MARKER: &str = "<!-- mira:reply -->";
 
@@ -112,7 +114,7 @@ pub(crate) fn rejects(reply: &str) -> bool {
 }
 
 pub(crate) fn parse_inline(inline: Inline, names: &[&str]) -> Option<Verb> {
-    // With a personal token Mira's own findings look like a person's comment.
+    // With a personal token Mithrandiff's own findings look like a person's comment.
     if severity(&inline.body).is_some() {
         return None;
     }
@@ -261,7 +263,7 @@ pub(crate) async fn run(
     let verb = &order.0;
     if let Err(reason) = execute(&shared, tx, &pr, installation, &order, origin, closing).await {
         eprintln!(
-            "Mira {} command failed for {}#{}: {reason}",
+            "Mithrandiff {} command failed for {}#{}: {reason}",
             verb.name(),
             pr.repo,
             pr.number
@@ -307,7 +309,6 @@ async fn execute(
         }
         return Err("user not allowed");
     }
-    let label = format!("labels/{PAUSE_LABEL}");
     let bot = &shared.bot;
     let login = &actor.login;
     let reply = match verb {
@@ -353,7 +354,10 @@ async fn execute(
             )
         }
         Verb::Resume => {
-            target.issue(Method::DELETE, &label, &json!({})).await?;
+            for label in [PAUSE_LABEL, OLD_PAUSE_LABEL] {
+                let label = format!("labels/{label}");
+                target.issue(Method::DELETE, &label, &json!({})).await?;
+            }
             "Automatic reviews resumed.".into()
         }
         Verb::Ask(question) => {
@@ -442,7 +446,7 @@ pub(crate) async fn complete(
     }
 }
 
-/// The open thread this comment started, if it is one of Mira's findings.
+/// The open thread this comment started, if it is one of Mithrandiff's findings.
 async fn find(target: &Target<'_>, root: &ReviewComment) -> Result<Option<Thread>> {
     Ok(target
         .threads()
@@ -468,7 +472,7 @@ async fn log_reply(shared: &Shared, pr: &PullRequest, actor: &Actor, inline: &In
         && let Err(reason) = store.reply(pr, actor, inline).await
     {
         eprintln!(
-            "Mira reply not recorded for {}#{}: {reason}",
+            "Mithrandiff reply not recorded for {}#{}: {reason}",
             pr.repo, pr.number
         );
     }

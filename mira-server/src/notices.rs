@@ -205,7 +205,7 @@ const PRIVATE: &str = "URL points to a private or internal address";
 /// again could give another answer.
 async fn client(url: &Url, allowed: &[String]) -> std::result::Result<Client, &'static str> {
     let builder = Client::builder()
-        .user_agent("mira")
+        .user_agent("mithrandiff")
         .redirect(redirect::Policy::none())
         // A proxy would look the name up itself.
         .no_proxy()
@@ -283,7 +283,7 @@ fn send(shared: &Arc<Shared>, events: Vec<&'static str>, data: Value) {
         };
         let hooks = match list(store).await {
             Ok(hooks) => hooks,
-            Err(reason) => return eprintln!("Mira webhooks not sent: {reason}"),
+            Err(reason) => return eprintln!("Mithrandiff webhooks not sent: {reason}"),
         };
         for event in events {
             for hook in &hooks {
@@ -295,7 +295,7 @@ fn send(shared: &Arc<Shared>, events: Vec<&'static str>, data: Value) {
                 let (sent, detail) = deliver(&shared.webhook_hosts, url, event, &data).await;
                 if !sent {
                     eprintln!(
-                        "Mira webhook {} did not get {event}: {detail}",
+                        "Mithrandiff webhook {} did not get {event}: {detail}",
                         hook["name"]
                     );
                 }

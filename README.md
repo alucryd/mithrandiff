@@ -25,7 +25,7 @@ and runs the reviews.
 - **Local model support.** Limit how many reviews run at once. A new push cancels the review
   of the previous commit.
 - **Team rules.** Mithrandiff suggests rules based on your feedback. You decide which to adopt.
-- **CLI and MCP.** Run `mira review` before pushing a branch or give coding agents access to
+- **CLI and MCP.** Run `mithrandiff review` before pushing a branch or give coding agents access to
   review data through MCP.
 
 ## Start
@@ -36,21 +36,20 @@ To build it, you need Rust and Node.js.
 ```sh
 (cd ui/mira && npm ci && npm run build)
 cargo build --release --locked -p mira-cli --features ui
-cp serve.example.yaml mira.yaml   # Set llm.base_url and llm.model.
+cp serve.example.yaml mithrandiff.yaml   # Set llm.base_url and llm.model.
 
-export DATABASE_URL=postgresql://user:password@localhost/mira
+export DATABASE_URL=postgresql://user:password@localhost/mithrandiff
 export ADMIN_PASSWORD=...         # For the first start only.
-export MIRA_WEBHOOK_SECRET=...
-export MIRA_GITHUB_APP_ID=... MIRA_GITHUB_PRIVATE_KEY=@/path/to/key.pem
-target/release/mira serve --config mira.yaml --port 8800
+export MITHRANDIFF_WEBHOOK_SECRET=...
+export MITHRANDIFF_GITHUB_APP_ID=... MITHRANDIFF_GITHUB_PRIVATE_KEY=@/path/to/key.pem
+target/release/mithrandiff serve --config mithrandiff.yaml --port 8800
 ```
 
 Open `http://localhost:8800` and send the App's webhooks to `/github/webhook`. Nothing is
 posted to GitHub until you add `--publish`.
 
 For a systemd service, see the [Arch Linux package](packaging/arch/README.md).
-The command and the `MIRA_*` settings still use the project's earlier name, `mira`. The package
-installs the command as `mithrandiff`.
+If you used it when it was called Mira, [most old names still work](docs/guide.md#names-from-before).
 
 ## How it fits together
 
@@ -75,7 +74,7 @@ since.**
 | Moved code | The model works it out from the diff | The model is told which lines only moved |
 | Findings that are not posted | Not in the dashboard | In the dashboard, with the reason |
 | Coding agents | No MCP server | MCP server |
-| Comparing models | Benchmark on public pull requests | `mira bench` on your own past reviews |
+| Comparing models | Benchmark on public pull requests | `mithrandiff bench` on your own past reviews |
 
 Mira can also warn about other open pull requests that touch the same code, and review each
 part several times to keep what most runs agree on. Mithrandiff does neither.

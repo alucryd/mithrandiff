@@ -143,7 +143,10 @@ pub(crate) struct Record {
 pub(crate) fn failed(error: sqlx::Error) -> &'static str {
     match &error {
         sqlx::Error::Database(e) => {
-            eprintln!("Mira database error {}", e.code().unwrap_or_default());
+            eprintln!(
+                "Mithrandiff database error {}",
+                e.code().unwrap_or_default()
+            );
             "database query failed"
         }
         sqlx::Error::Configuration(_) => "invalid DATABASE_URL",

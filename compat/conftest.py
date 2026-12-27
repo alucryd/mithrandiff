@@ -11,12 +11,13 @@ from pathlib import Path
 import pytest
 
 HERE = Path(__file__).parent
+PAUSED = "mithrandiff-paused"
 
 
 def renamed(answer):
     """What Python says, with our name in it."""
     if isinstance(answer, str):
-        return re.sub(r"\bMira\b", "Mithrandiff", answer)
+        return re.sub(r"\bMira\b", "Mithrandiff", answer).replace("mira-paused", PAUSED)
     if isinstance(answer, dict):
         return {key: renamed(value) for key, value in answer.items()}
     if isinstance(answer, (list, tuple)):
@@ -36,7 +37,7 @@ def mira():
     return next(
         item["executable"]
         for item in map(json.loads, result.stdout.splitlines())
-        if item.get("executable") and item["target"]["name"] == "mira"
+        if item.get("executable") and item["target"]["name"] == "mithrandiff"
     )
 
 
