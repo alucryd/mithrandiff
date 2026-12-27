@@ -51,12 +51,38 @@ Commands, settings and the service still use the project's earlier name, `mira`.
 
 ![GitHub sends webhooks to the queue, which starts a review when a slot is free. The review sends the diff and files to your model, looks up package versions on OSV.dev, posts findings and a check to GitHub and stores its history in PostgreSQL. A push also updates the code index, which asks the model for summaries. The browser uses the dashboard API, and coding agents reach the same API through the MCP server. A terminal can run a single review. The queue, review, index, API and MCP server are one program.](docs/diagrams/architecture.svg)
 
+## Compared with Mira
+
+Mithrandiff started as a fork of [Mira](https://github.com/miracodeai/mira). This compares it
+with Mira's code of 20 December 2026, the last one the fork took over. **Mira may have changed
+since.**
+
+| | Mira | Mithrandiff |
+| --- | --- | --- |
+| Platforms | GitHub, GitLab, Forgejo, Bitbucket Cloud | GitHub |
+| Database | SQLite or PostgreSQL | PostgreSQL |
+| Models | OpenAI-compatible endpoints, Responses API, AWS Bedrock, Codex CLI | OpenAI-compatible endpoints |
+| Installation | Docker image, with Railway, Fly.io and Render configs | One binary, Arch Linux package |
+| Reviews at the same time | No limit across pull requests | A limit you set, the others wait in a queue |
+| Push during a review | The old review goes on | The old review is cancelled |
+| Merge check | Shows whether the review completed | Can also require a minimum confidence |
+| File too large for one request | The end is left out | Reviewed in parts |
+| Moved code | The model works it out from the diff | The model is told which lines only moved |
+| Findings that are not posted | Not in the dashboard | In the dashboard, with the reason |
+| Coding agents | No MCP server | MCP server |
+| Comparing models | Benchmark on public pull requests | `mira bench` on your own past reviews |
+
+Mira can also warn about other open pull requests that touch the same code, and review each
+part several times to keep what most runs agree on. Mithrandiff does neither.
+
+Choose Mira if you need another platform, SQLite or Docker. Mithrandiff is made for GitHub
+and a model on your own hardware.
+
 ## Origin
 
-Mithrandiff started as a fork of [Mira](https://github.com/miracodeai/mira) by the Mira
-contributors, and was rewritten in Rust. Its dashboard, prompts and logo come from there. Mira
-also supports GitLab, Forgejo and Bitbucket. [How the port went](docs/port.md) lists what
-differs. The last version in Python is commit
+Mithrandiff was rewritten in Rust. Its dashboard, prompts and logo come from the Mira
+contributors. [How the port went](docs/port.md) lists what differs in detail. The last version
+in Python, which already had the queue, the minimum confidence and MCP, is commit
 [`98a1749`](https://github.com/alucryd/mira/tree/98a1749d52a60b251a64c92b5cc783a117293a30).
 
 Licensed under [Apache 2.0](LICENSE). This project is not affiliated with Mira's authors, nor
