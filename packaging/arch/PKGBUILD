@@ -1,15 +1,16 @@
-pkgname=mira-rust-git
-pkgver=0.1.0.r1157.g2ddac03
+pkgname=mithrandiff-git
+pkgver=0.1.0.r1235.g2d46443
 pkgrel=1
-pkgdesc='Mithrandiff, a self-hosted AI pull request reviewer'
+pkgdesc='Self-hosted AI reviewer for GitHub pull requests'
 arch=(x86_64)
-url=https://github.com/alucryd/mira
+url=https://github.com/alucryd/mithrandiff
 license=(Apache-2.0)
 depends=(glibc libgcc)
 makedepends=(cargo git nodejs npm)
-provides=("mira-rust=$pkgver")
-conflicts=(mira-rust)
-backup=(etc/mira-rust/mira.env etc/mira-rust/mira.yaml)
+provides=("mithrandiff=$pkgver")
+# mira-rust is the earlier name of this package.
+conflicts=(mithrandiff mira-rust)
+backup=(etc/mithrandiff/mithrandiff.env etc/mithrandiff/mithrandiff.yaml)
 # makepkg's LTO flags break the C and assembly objects in the TLS dependency.
 options=(!debug !lto)
 
@@ -19,48 +20,47 @@ _repo="$url.git"
 if _checkout=$(git rev-parse --show-toplevel 2>/dev/null) && [[ -f $_checkout/Cargo.toml ]]; then
   _repo="file://$_checkout"
 fi
-source=("mira::git+${MIRA_REPO_URL:-$_repo}#branch=${MIRA_BRANCH:-rewrite/rust}"
-        mira-rust.service
-        mira-rust.sysusers
-        mira-rust.env)
+source=("mithrandiff::git+${MITHRANDIFF_REPO_URL:-$_repo}#branch=${MITHRANDIFF_BRANCH:-main}"
+        mithrandiff.service
+        mithrandiff.sysusers
+        mithrandiff.env)
 b2sums=('SKIP'
-        'c11f00af68efd767d775f7f92f05d0cb0f94715e1b26816f7d1900ae27d240d40a26baf5dceff1aa2ed532b00b6eb4a30b023dac469952e79e52c22a26006658'
-        '6d5579037aafddb49785e5b6dead88d5065ee9eb05aa1dac25041349f287cf0a5d35e12ae50a0cb1c37ef60957732ae11cedb4603e5ab260898551daf6f1d5db'
-        '11342cf2526879c68a6471d4ac04ab18c7899732130f31e13289c56bd2caf0acebbd9ddbb0d882ab621259cec06d9eeda5e6c2af9325620d05dab477f170116c')
+        'f6a850e078c88e63975391e07d2e3f3570fd41dd910139e862a1b2402ef4a4da12e7d0989d1b65222025842d961c5b94dc8c487d0d837d25be76a56027f411f5'
+        '256a737d7e2d4455babb6ce3824ada8936d4b74503499e45a5b834186f40a7a60be7da26f7d5ac09fb82873cb57c85e4751611b76a48887041e4860a58467e1e'
+        '9ab6d3db8022e7a88ec57ab226674fb2bc5566aa9edf8405e7af705a85c03e9348e759701cd98ba968016ab90245cc34657c8d8f3cb0d0cb42334c05b62970f8')
 
 pkgver() {
-  cd mira
+  cd mithrandiff
   printf '%s.r%s.g%s' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" \
     "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 prepare() {
-  cargo fetch --locked --manifest-path mira/Cargo.toml
+  cargo fetch --locked --manifest-path mithrandiff/Cargo.toml
 }
 
 build() {
   (
-    cd mira/ui/mira
+    cd mithrandiff/ui/mira
     npm ci --include=dev --no-audit --no-fund
     npm run build
   )
   CARGO_TARGET_DIR="$srcdir/target" cargo build --release --frozen \
-    --manifest-path mira/Cargo.toml -p mira-cli --features ui
+    --manifest-path mithrandiff/Cargo.toml -p mira-cli --features ui
 }
 
 check() {
-  target/release/mira review --stdin --recording mira/compat/example.json \
-    < mira/compat/example.diff | grep -q src/cart.rs
+  target/release/mira review --stdin --recording mithrandiff/compat/example.json \
+    < mithrandiff/compat/example.diff | grep -q src/cart.rs
   # The binary contains the pages.
-  grep -qaF "$(grep -o 'assets/index-[^"]*\.js' mira/ui/mira/dist/index.html)" target/release/mira
+  grep -qaF "$(grep -o 'assets/index-[^"]*\.js' mithrandiff/ui/mira/dist/index.html)" target/release/mira
 }
 
 package() {
-  # Keep /usr/bin/mira free for the Python package.
-  install -Dm755 target/release/mira "$pkgdir/usr/bin/mira-rust"
-  install -Dm644 mira-rust.service "$pkgdir/usr/lib/systemd/system/mira-rust.service"
-  install -Dm644 mira-rust.sysusers "$pkgdir/usr/lib/sysusers.d/mira-rust.conf"
-  install -Dm600 mira-rust.env "$pkgdir/etc/mira-rust/mira.env"
-  install -Dm600 mira/serve.example.yaml "$pkgdir/etc/mira-rust/mira.yaml"
-  install -Dm644 mira/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm755 target/release/mira "$pkgdir/usr/bin/mithrandiff"
+  install -Dm644 mithrandiff.service "$pkgdir/usr/lib/systemd/system/mithrandiff.service"
+  install -Dm644 mithrandiff.sysusers "$pkgdir/usr/lib/sysusers.d/mithrandiff.conf"
+  install -Dm600 mithrandiff.env "$pkgdir/etc/mithrandiff/mithrandiff.env"
+  install -Dm600 mithrandiff/serve.example.yaml "$pkgdir/etc/mithrandiff/mithrandiff.yaml"
+  install -Dm644 mithrandiff/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

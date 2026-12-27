@@ -1,8 +1,8 @@
 # Mithrandiff on Arch Linux
 
-This package builds the committed `rewrite/rust` branch for x86-64. It installs
-`/usr/bin/mira-rust`, `mira-rust.service` and a `mira-rust` system account. The
-service listens on `127.0.0.1:8800` and stays stopped until you start it. It
+This package builds the committed `main` branch for x86-64. It installs
+`/usr/bin/mithrandiff`, `mithrandiff.service` and a `mithrandiff` system account. The
+command is `mira` in the [guide](../../docs/guide.md) and `mithrandiff` here. The service listens on `127.0.0.1:8800` and stays stopped until you start it. It
 shares no files, account or port with the Python `mira-reviewer` package, so
 both can be installed together. They share review history only if you give both
 the same `DATABASE_URL`.
@@ -20,23 +20,61 @@ sudo pacman -U "$(makepkg --packagelist)"
 
 The recipe uses the surrounding checkout when available, including unpushed
 commits. Uncommitted changes are left out. A standalone copy fetches the branch
-from GitHub. `MIRA_REPO_URL` and `MIRA_BRANCH` select another source.
+from GitHub. `MITHRANDIFF_REPO_URL` and `MITHRANDIFF_BRANCH` select another source.
+
+## Upgrade from `mira-rust`
+
+The package was called `mira-rust-git` before. The new one replaces it, but **does not take
+over your configuration by itself**. The `MIRA_*` settings and the database stay the same.
+
+1. Build the new package as above, without installing it. Wait until no review is running,
+   then stop the old service and back up the database, here called `mira`.
+
+   ```bash
+   sudo systemctl disable --now mira-rust.service
+   sudo -u postgres pg_dump -Fc mira > "mira-$(date +%F).dump"
+   ```
+
+2. Install it, and agree to remove `mira-rust-git`. Pacman keeps the files you edited in
+   `/etc/mira-rust`, with `.pacsave` added to their names.
+
+   ```bash
+   sudo pacman -U "$(makepkg --packagelist)"
+   ```
+
+3. Copy the configuration and the App's key. Skip the key if you use a token.
+
+   ```bash
+   sudo install -m 0600 /etc/mira-rust/mira.env.pacsave /etc/mithrandiff/mithrandiff.env
+   sudo install -m 0600 /etc/mira-rust/mira.yaml.pacsave /etc/mithrandiff/mithrandiff.yaml
+   sudo sed -i 's#/etc/mira-rust/#/etc/mithrandiff/#g' /etc/mithrandiff/mithrandiff.env
+   sudo install -g mithrandiff -m 0640 /etc/mira-rust/github.pem /etc/mithrandiff/github.pem
+   ```
+
+4. Start it, and check the port you set in `PORT`.
+
+   ```bash
+   sudo systemctl enable --now mithrandiff.service
+   curl -fsS http://127.0.0.1:8800/health
+   ```
+
+Once it works, you can delete `/etc/mira-rust` and the `mira-rust` account.
 
 ## Configure
 
 Keep both files owned by root with mode 0600. Pacman preserves local edits.
 
-- `/etc/mira-rust/mira.yaml` starts as the
+- `/etc/mithrandiff/mithrandiff.yaml` starts as the
   [example deployment](../../serve.example.yaml). Set `llm.base_url` and
   `llm.model`. The [server guide](../../docs/guide.md#run-a-read-only-server)
   explains the settings.
-- `/etc/mira-rust/mira.env` holds the webhook secret, GitHub credentials,
+- `/etc/mithrandiff/mithrandiff.env` holds the webhook secret, GitHub credentials,
   optional model key and [database URL](../../docs/guide.md#set-up-the-database). For a GitHub App, install the PEM where the service
   account can read it, then set
-  `MIRA_GITHUB_PRIVATE_KEY=@/etc/mira-rust/github.pem`.
+  `MIRA_GITHUB_PRIVATE_KEY=@/etc/mithrandiff/github.pem`.
 
 ```bash
-sudo install -o root -g mira-rust -m 0640 github.pem /etc/mira-rust/github.pem
+sudo install -o root -g mithrandiff -m 0640 github.pem /etc/mithrandiff/github.pem
 ```
 
 The binary contains the dashboard and serves it on the same port once
@@ -51,9 +89,9 @@ model endpoint signed by a private CA is rejected.
 ## Start and verify
 
 ```bash
-sudo systemctl enable --now mira-rust.service
+sudo systemctl enable --now mithrandiff.service
 curl -fsS http://127.0.0.1:8800/health
-sudo journalctl -u mira-rust.service -o cat -f
+sudo journalctl -u mithrandiff.service -o cat -f
 ```
 
 Each finished review is one JSON line in the journal. Startup and check errors
@@ -69,7 +107,7 @@ want them to finish. Stopping cancels them, closes their checks as cancelled
 and discards the queue.
 
 ```bash
-sudo systemctl disable --now mira-rust.service
+sudo systemctl disable --now mithrandiff.service
 ```
 
 Point the webhook route back at Python. Redeliver anything GitHub lists as

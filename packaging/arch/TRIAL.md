@@ -35,16 +35,16 @@ dashboard, repositories that App cannot see are taken off the list, for both ser
 - [ ] Take the trial repository out of the current App's installation. Then install the
   new App on **only** that repository. Otherwise both servers review it.
 - [ ] [Build and install the package](README.md#build-and-install), and install the new
-  App's key as `/etc/mira-rust/github.pem`.
-- [ ] Copy `/etc/mira/mira.yaml` to `/etc/mira-rust/mira.yaml`. Set `llm.base_url`, which
+  App's key as `/etc/mithrandiff/github.pem`.
+- [ ] Copy `/etc/mira/mira.yaml` to `/etc/mithrandiff/mithrandiff.yaml`. Set `llm.base_url`, which
   has no default. For a slow local model, set `llm.request_timeout: 900` and
   `review.max_concurrent_reviews: 1`. Both servers share the model.
-- [ ] Fill in `/etc/mira-rust/mira.env`. Leave out `MIRA_ARGS` for now.
+- [ ] Fill in `/etc/mithrandiff/mithrandiff.env`. Leave out `MIRA_ARGS` for now.
 
   ```ini
   MIRA_WEBHOOK_SECRET=...
   MIRA_GITHUB_APP_ID=...
-  MIRA_GITHUB_PRIVATE_KEY=@/etc/mira-rust/github.pem
+  MIRA_GITHUB_PRIVATE_KEY=@/etc/mithrandiff/github.pem
   DATABASE_URL=postgresql://mira_trial:PASSWORD@localhost/mira_trial
   ```
 
@@ -53,9 +53,9 @@ dashboard, repositories that App cannot see are taken off the list, for both ser
 ## 2 · Check it without posting
 
 ```bash
-sudo systemctl start mira-rust.service
+sudo systemctl start mithrandiff.service
 curl -fsS http://127.0.0.1:8800/health
-sudo journalctl -u mira-rust.service -o cat -f
+sudo journalctl -u mithrandiff.service -o cat -f
 ```
 
 - [ ] The journal says `read-only`.
@@ -81,7 +81,7 @@ Set `MIRA_ARGS=--publish` and restart the service.
   it again.
 - [ ] A few days of normal use bring no unexpected lines in the journal.
 
-**To undo it**, stop `mira-rust.service`, uninstall the second App and add the repository
+**To undo it**, stop `mithrandiff.service`, uninstall the second App and add the repository
 to the first one again. The live database did not change, except that Python took the
 repository off its list. Its reviews and index are still there.
 
@@ -91,15 +91,15 @@ Rust now uses the current App, the live database and Python's port, so the proxy
 webhooks and MCP clients stay as they are.
 
 - [ ] Uninstall the second App and add the repository to the current one again.
-- [ ] Prepare `/etc/mira-rust/mira.env` with the values from `/etc/mira/mira.env`,
+- [ ] Prepare `/etc/mithrandiff/mithrandiff.env` with the values from `/etc/mira/mira.env`,
   including `MIRA_MCP`, and add `PORT=8000` and `MIRA_ARGS=--publish`. Install the current
-  App's key so that the `mira-rust` user can read it.
+  App's key so that the `mithrandiff` user can read it.
 - [ ] Wait until no review is running, then switch.
 
   ```bash
   sudo systemctl disable --now mira.service
   sudo -u postgres pg_dump -Fc mira > "mira-$(date +%F).dump"
-  sudo systemctl enable --now mira-rust.service
+  sudo systemctl enable --now mithrandiff.service
   curl -fsS http://127.0.0.1:8000/health
   ```
 
@@ -110,7 +110,7 @@ webhooks and MCP clients stay as they are.
 **To go back**, start Python again. It continues with the same database.
 
 ```bash
-sudo systemctl disable --now mira-rust.service
+sudo systemctl disable --now mithrandiff.service
 sudo systemctl enable --now mira.service
 ```
 

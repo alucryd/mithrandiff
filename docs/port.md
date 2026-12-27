@@ -106,7 +106,7 @@ metadata walkthrough supplies its own comment and the initial merge score. Loopb
 tests cover check creation and cancellation, delivery failures, existing bot
 threads and threshold enforcement.
 
-1. Done. The [Arch package](../packaging/arch/README.md) installs `mira-rust.service`
+1. Done. The [Arch package](../packaging/arch/README.md) installs `mithrandiff.service`
    beside the Python one. Startup, health, publishing, logging, restart after a
    crash and shutdown were smoke-tested in a systemd container with simulated
    GitHub and model services.
@@ -386,7 +386,7 @@ no duplicate deliveries or disclosure of private diagnostics.
 
 Port the remaining adapters after the GitHub server, dashboard and review
 workflows are established. Reuse the shared scheduler, review engine and
-confidence policy. Use the [Python adapters](https://github.com/alucryd/mira/tree/98a1749d52a60b251a64c92b5cc783a117293a30/src/mira/platforms) as
+confidence policy. Use the [Python adapters](https://github.com/alucryd/mithrandiff/tree/98a1749d52a60b251a64c92b5cc783a117293a30/src/mira/platforms) as
 references for event handling and provider-specific delivery.
 
 | Adapter | Route | Verify with a private test repository |

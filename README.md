@@ -49,7 +49,8 @@ Open `http://localhost:8800` and send the App's webhooks to `/github/webhook`. N
 posted to GitHub until you add `--publish`.
 
 For a systemd service, see the [Arch Linux package](packaging/arch/README.md).
-Commands, settings and the service still use the project's earlier name, `mira`.
+The command and the `MIRA_*` settings still use the project's earlier name, `mira`. The package
+installs the command as `mithrandiff`.
 
 ## How it fits together
 
@@ -89,7 +90,7 @@ Mira contributors. The name combines *Mithrandir*, one of Gandalf’s names, wit
 
 [How the port went](docs/port.md) lists what differs in detail. The last version
 in Python, which already had the queue, the minimum confidence and MCP, is commit
-[`98a1749`](https://github.com/alucryd/mira/tree/98a1749d52a60b251a64c92b5cc783a117293a30).
+[`98a1749`](https://github.com/alucryd/mithrandiff/tree/98a1749d52a60b251a64c92b5cc783a117293a30).
 
 Licensed under [Apache 2.0](LICENSE). This project is not affiliated with Mira's authors, nor
 with the Tolkien Estate or Middle-earth Enterprises.

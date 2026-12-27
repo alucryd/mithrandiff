@@ -47,7 +47,7 @@ the summary. These can contain private code. This option only controls local
 output. Only the explicit deployment YAML is used.
 
 To run the server under systemd on Arch Linux, use the
-[`mira-rust` package](../packaging/arch/README.md). It installs beside the Python
+[`mithrandiff` package](../packaging/arch/README.md). It installs beside the Python
 service with its own account, configuration and port.
 
 ## Preview a confidence check
@@ -516,7 +516,7 @@ DATABASE_URL=... target/release/mira serve --config /path/to/mira.yaml
 It needs `DATABASE_URL`, but not the dashboard pages.
 
 - Send `Authorization: Bearer <key>` with a key from either dashboard's **MCP API
-  keys** page. The [main README](https://github.com/alucryd/mira/blob/98a1749d52a60b251a64c92b5cc783a117293a30/README.md#mcp-for-coding-agents) shows how to set
+  keys** page. The [main README](https://github.com/alucryd/mithrandiff/blob/98a1749d52a60b251a64c92b5cc783a117293a30/README.md#mcp-for-coding-agents) shows how to set
   up a client.
 - `read-write` adds the tools that change learnings, settings and models. They need an
   admin's read-write key, and write to the database even without `--publish`.
@@ -532,7 +532,7 @@ It needs `DATABASE_URL`, but not the dashboard pages.
 `mira mcp` serves the same tools to one local agent, by calling a dashboard at `--url`
 or `MIRA_URL` (`http://127.0.0.1:8000` by default). The dashboard can be Rust or
 Python, and `/mcp` can stay off. Options and variables are the same as
-[in Python](https://github.com/alucryd/mira/blob/98a1749d52a60b251a64c92b5cc783a117293a30/README.md#local-stdio).
+[in Python](https://github.com/alucryd/mithrandiff/blob/98a1749d52a60b251a64c92b5cc783a117293a30/README.md#local-stdio).
 
 ```toml
 [mcp_servers.mira]
