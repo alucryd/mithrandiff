@@ -2,7 +2,7 @@ use super::{
     Config, DATA, Message,
     context::shorten,
     diff::{Change, File},
-    instruct,
+    instruct, moved,
 };
 use minijinja::{Environment, context};
 use regex::Regex;
@@ -99,6 +99,7 @@ fn file_context(file: &File) -> String {
         parts.push(format!("Renamed from `{old}`"));
     }
     parts.push(format!("+{} / -{} lines\n", file.added, file.removed));
+    parts.extend(Some(moved::describe(&file.moved)).filter(|s| !s.is_empty()));
     for h in &file.hunks {
         parts.push(format!(
             "```{}\n{}\n```\n",

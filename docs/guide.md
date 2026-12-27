@@ -638,6 +638,14 @@ including those of private packages.
 - A failed lookup is logged on stderr and does not make the review incomplete.
 - Set `review.osv_scan: false` in the YAML to skip it.
 
+### Moved code
+
+If a pull request moves code, the diff shows it as removed and added lines. Mithrandiff finds
+blocks of at least five such lines that did not change, except for their indentation, and
+lists them in the prompt with their old and new place. The model is told not to review them as
+new code, and to look at the lines around them and at what the move can break. The diff itself
+stays complete. This also works if the file they came from is excluded from the review.
+
 ### Check findings before posting
 
 As in Python, a second model call grades each finding against the diff around

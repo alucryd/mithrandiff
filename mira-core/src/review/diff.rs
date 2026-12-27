@@ -38,6 +38,8 @@ pub(super) struct File {
     pub added: usize,
     pub removed: usize,
     pub binary: bool,
+    /// Lines that came from or went to another place.
+    pub moved: Vec<super::moved::Move>,
 }
 
 impl File {
@@ -58,6 +60,7 @@ impl File {
             added: 0,
             removed: 0,
             binary: false,
+            moved: vec![],
         }
     }
 

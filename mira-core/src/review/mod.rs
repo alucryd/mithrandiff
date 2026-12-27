@@ -6,6 +6,7 @@ mod diagram;
 mod diff;
 mod findings;
 pub mod learn;
+mod moved;
 mod operator;
 pub(crate) mod packages;
 mod prompt;
@@ -313,7 +314,8 @@ impl Plan {
         {
             return Err("invalid confidence threshold");
         }
-        let patch = diff::parse(text)?;
+        let mut patch = diff::parse(text)?;
+        moved::mark(&mut patch);
         let empty = patch.is_empty();
         let mut skipped = vec![];
         let select::Selection {

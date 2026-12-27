@@ -59,9 +59,9 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
    last 12 reviews by Python drafted 44 findings and kept 6. Nothing said whether the other
    38 were wrong. Each one is now stored with what dropped it, and the timeline of the
    pull request lists them.
-8. **Recognise moved code.** In that first review, 1,360 of the 1,390 added lines in the
-   new module were also among the removed lines. Mark moved blocks in the prompt so the
-   model spends its time on what changed.
+8. **Done.** **[Recognise moved code](guide.md#moved-code).** In that first review, 1,360 of
+   the 1,390 added lines in the new module were also among the removed lines. The prompt now
+   says which lines only moved, so that the model spends its time on what changed.
 9. **A test set from past pull requests.** Replay accepted and rejected findings to
    compare models, thinking levels and prompts. Do this before tuning any of them.
 10. **Done.** **[Second look](guide.md#let-the-model-look-around).** Unlike Python, the
