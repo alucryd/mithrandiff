@@ -1,5 +1,7 @@
 //! Follows where the App is installed and tells open dashboards, which ask what
 //! to do with new and uninstalled repositories.
+use crate::db::Transaction;
+use crate::db::sql;
 use crate::{
     Result, Shared,
     dashboard::{App, Failure, Reply, done, missing, store},
@@ -22,7 +24,6 @@ use futures_util::stream::unfold;
 use mithrandiff_core::index::Scope;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::PgConnection;
 use std::{collections::BTreeSet, convert::Infallible, sync::Arc};
 use tokio::sync::{broadcast::error::RecvError, watch};
 
@@ -141,12 +142,13 @@ async fn apply(shared: &Arc<Shared>, change: Change) -> Result<()> {
 async fn synchronize(shared: &Arc<Shared>, prune: bool) -> Result<(usize, u64)> {
     let store = shared.store.as_ref().ok_or("missing database")?;
     // Read first, so that one added in the meantime is not taken for a removed one.
-    let known: Vec<(String, i32)> =
-        sqlx::query_as("SELECT owner||'/'||repo, installation_id FROM repos WHERE platform=$1")
-            .bind(PLATFORM)
-            .fetch_all(&store.pool)
-            .await
-            .map_err(failed)?;
+    let known: Vec<(String, i32)> = store
+        .pool
+        .query_as("SELECT owner||'/'||repo, installation_id FROM repos WHERE platform=$1")
+        .bind(PLATFORM)
+        .fetch_all()
+        .await
+        .map_err(failed)?;
     let installations = shared.github.installations().await?;
     let mut found = BTreeSet::new();
     let mut read = vec![];
@@ -234,25 +236,30 @@ const RENAMED: [&str; 20] = [
 
 /// Clear skipped webhooks with one of these scopes. The marks stop decisions
 /// still under way from coming back, also in Python.
-async fn forget(tx: &mut PgConnection, scopes: &[String]) -> Result<()> {
+async fn forget(tx: &mut Transaction, scopes: &[String]) -> Result<()> {
     let hashes: Vec<_> = scopes
         .iter()
         .map(|scope| hex::encode(Sha256::digest(scope)))
         .collect();
     let now = now()?;
-    sqlx::query("DELETE FROM webhook_skip_deletions WHERE deleted_at < $1 - 86400")
+    tx.query("DELETE FROM webhook_skip_deletions WHERE deleted_at < $1 - 86400")
         .bind(now)
-        .execute(&mut *tx)
+        .execute()
         .await
         .map_err(failed)?;
-    sqlx::query(
+    tx.query(
         "INSERT INTO webhook_skip_deletions (scope_hash, deleted_at) \
          SELECT DISTINCT scope, $2 FROM unnest($1::text[]) scope \
          ON CONFLICT (scope_hash) DO UPDATE SET deleted_at=EXCLUDED.deleted_at",
     )
-    .bind(hashes)
+    .sqlite(
+        "INSERT INTO webhook_skip_deletions(scope_hash, deleted_at)
+             SELECT DISTINCT value, $2 FROM json_each($1) WHERE true
+             ON CONFLICT(scope_hash) DO UPDATE SET deleted_at=excluded.deleted_at",
+    )
+    .array(hashes)
     .bind(now)
-    .execute(&mut *tx)
+    .execute()
     .await
     .map_err(failed)?;
     Ok(())
@@ -266,52 +273,55 @@ impl Store {
     /// whether to index it.
     async fn register(&self, repo: &str, installation: i32, private: Option<bool>) -> Result<bool> {
         let (owner, repo) = repo.split_once('/').ok_or("invalid repository")?;
-        sqlx::query_scalar(
-            "INSERT INTO repos (platform, owner, repo, installation_id, private) \
+        self.pool
+            .query_scalar(sql!(
+                "INSERT INTO repos (platform, owner, repo, installation_id, private) \
              VALUES ($1,$2,$3,$4,$5) ON CONFLICT (platform, owner, repo) DO UPDATE SET \
-             installation_id=EXCLUDED.installation_id, updated_at=NOW(), \
+             installation_id=EXCLUDED.installation_id, updated_at=",
+                now,
+                ", \
              private=coalesce(EXCLUDED.private, repos.private) \
-             RETURNING status='pending' AND index_mode<>'none'",
-        )
-        .bind(PLATFORM)
-        .bind(owner)
-        .bind(repo)
-        .bind(installation)
-        .bind(private)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(failed)
+             RETURNING status='pending' AND index_mode<>'none'"
+            ))
+            .bind(PLATFORM)
+            .bind(owner)
+            .bind(repo)
+            .bind(installation)
+            .bind(private)
+            .fetch_one()
+            .await
+            .map_err(failed)
     }
 
     async fn set_file_count(&self, repo: &str, files: usize) -> Result<()> {
-        let query = sqlx::query(
+        let query = self.pool.query(
             "UPDATE repos SET file_count_estimate=$3 WHERE platform=$1 AND owner||'/'||repo=$2",
         );
         let query = query.bind(PLATFORM).bind(repo).bind(int(files));
-        query.execute(&self.pool).await.map(|_| ()).map_err(failed)
+        query.execute().await.map(|_| ()).map_err(failed)
     }
 
     /// Those of these repositories that the prompt offers without an estimate.
     async fn uncounted(&self, repos: &BTreeSet<String>) -> Result<Vec<(String, i32)>> {
-        let query = sqlx::query_as(
-            "SELECT owner||'/'||repo, installation_id FROM repos WHERE platform=$1 \
-             AND owner||'/'||repo=ANY($2) AND status='pending' AND index_mode<>'none' \
-             AND coalesce(file_count_estimate, 0)=0",
+        let query = self.pool.query_as(
+            sql!("SELECT owner||'/'||repo, installation_id FROM repos WHERE platform=$1 \
+             AND owner||'/'||repo", [list "$2"], " AND status='pending' AND index_mode<>'none' \
+             AND coalesce(file_count_estimate, 0)=0"),
         );
         let repos: Vec<_> = repos.iter().map(String::as_str).collect();
-        let query = query.bind(PLATFORM).bind(repos);
-        query.fetch_all(&self.pool).await.map_err(failed)
+        let query = query.bind(PLATFORM).array(repos);
+        query.fetch_all().await.map_err(failed)
     }
 
     /// Take repositories off the list that the App can no longer read, unless an
     /// admin still has to decide about their data. Everything else stays.
     async fn prune_repos(&self, repos: &[String]) -> Result<u64> {
-        let query = sqlx::query(
-            "DELETE FROM repos WHERE platform=$1 AND owner||'/'||repo=ANY($2) \
-             AND installation_id NOT IN (SELECT installation_id FROM pending_uninstalls)",
+        let query = self.pool.query(
+            sql!("DELETE FROM repos WHERE platform=$1 AND owner||'/'||repo", [list "$2"], " \
+             AND installation_id NOT IN (SELECT installation_id FROM pending_uninstalls)"),
         );
-        let done = query.bind(PLATFORM).bind(repos).execute(&self.pool).await;
-        done.map(|done| done.rows_affected()).map_err(failed)
+        let done = query.bind(PLATFORM).array(repos).execute().await;
+        done.map_err(failed)
     }
 
     /// Move everything about a repository to its new name, or nothing if there is
@@ -349,7 +359,7 @@ impl Store {
         ] {
             // A decision under the new name wins.
             statements.push(format!(
-                "DELETE FROM relationship_overrides o WHERE {end}=$1||'/'||$2 AND EXISTS \
+                "DELETE FROM relationship_overrides AS o WHERE {end}=$1||'/'||$2 AND EXISTS \
                  (SELECT 1 FROM relationship_overrides n WHERE n.{end}=$1||'/'||$3 \
                  AND n.{other}=o.{other})"
             ));
@@ -360,9 +370,13 @@ impl Store {
             }
         }
         for statement in statements {
-            let query = sqlx::query(sqlx::AssertSqlSafe(statement));
-            let query = query.bind(owner).bind(old).bind(new);
-            query.execute(&mut *tx).await.map_err(failed)?;
+            tx.query(sqlx::AssertSqlSafe(statement))
+                .bind(owner)
+                .bind(old)
+                .bind(new)
+                .execute()
+                .await
+                .map_err(failed)?;
         }
         tx.commit().await.map_err(failed)
     }
@@ -371,83 +385,94 @@ impl Store {
     /// stay in the database.
     async fn unregister(&self, repos: &[String]) -> Result<()> {
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        sqlx::query(LOCK).execute(&mut *tx).await.map_err(failed)?;
+        if matches!(tx, Transaction::Pg(_)) {
+            tx.query(LOCK).execute().await.map_err(failed)?;
+        }
         let scopes: Vec<_> = repos.iter().map(|r| format!("{PLATFORM}:{r}")).collect();
         forget(&mut tx, &scopes).await?;
         for query in [
-            "DELETE FROM webhook_skips WHERE platform=$1 AND repository=ANY($2)",
-            "DELETE FROM repos WHERE platform=$1 AND owner||'/'||repo=ANY($2)",
+            sql!("DELETE FROM webhook_skips WHERE platform=$1 AND repository", [list "$2"]),
+            sql!("DELETE FROM repos WHERE platform=$1 AND owner||'/'||repo", [list "$2"]),
         ] {
-            let query = sqlx::query(query).bind(PLATFORM).bind(repos);
-            query.execute(&mut *tx).await.map_err(failed)?;
+            let query = tx.query(query).bind(PLATFORM).array(repos);
+            query.execute().await.map_err(failed)?;
         }
         tx.commit().await.map_err(failed)
     }
 
     /// Remember to ask what to do with the data.
     async fn uninstalled(&self, installation: i32, owner: &str) -> Result<()> {
-        let query = sqlx::query(
+        let query = self.pool.query(
             "INSERT INTO pending_uninstalls (installation_id, owner) VALUES ($1,$2) \
              ON CONFLICT (installation_id) DO NOTHING",
         );
         let query = query.bind(installation).bind(crate::store::text(owner));
-        query.execute(&self.pool).await.map(|_| ()).map_err(failed)
+        query.execute().await.map(|_| ()).map_err(failed)
     }
 
     /// Take an installation's repositories off the list. Returns how many.
     async fn remove_installation(&self, id: i32) -> Result<u64> {
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        sqlx::query(LOCK).execute(&mut *tx).await.map_err(failed)?;
-        let names: Vec<String> = sqlx::query_scalar(
-            "SELECT owner||'/'||repo FROM repos WHERE platform=$1 AND installation_id=$2",
-        )
-        .bind(PLATFORM)
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(failed)?;
+        if matches!(tx, Transaction::Pg(_)) {
+            tx.query(LOCK).execute().await.map_err(failed)?;
+        }
+        let names: Vec<String> = tx
+            .query_scalar(
+                "SELECT owner||'/'||repo FROM repos WHERE platform=$1 AND installation_id=$2",
+            )
+            .bind(PLATFORM)
+            .bind(id)
+            .fetch_all()
+            .await
+            .map_err(failed)?;
         let names: Vec<_> = names.iter().map(|name| name.to_lowercase()).collect();
         // A skip without an installation belongs to the repository.
         let mut scopes = vec![format!("installation:{id}")];
         scopes.extend(names.iter().map(|name| format!("legacy:{name}")));
         forget(&mut tx, &scopes).await?;
-        sqlx::query(
-            "DELETE FROM webhook_skips WHERE platform=$1 AND (installation_id=$2 \
-             OR (installation_id IS NULL AND lower(repository)=ANY($3)))",
+        tx.query(
+            sql!("DELETE FROM webhook_skips WHERE platform=$1 AND (installation_id=$2 \
+             OR (installation_id IS NULL AND lower(repository)", [list "$3"], "))"),
         )
         .bind(PLATFORM)
         .bind(id)
-        .bind(names)
-        .execute(&mut *tx)
+        .array(names)
+        .execute()
         .await
         .map_err(failed)?;
-        let removed = sqlx::query("DELETE FROM repos WHERE platform=$1 AND installation_id=$2")
+        let removed = tx
+            .query("DELETE FROM repos WHERE platform=$1 AND installation_id=$2")
             .bind(PLATFORM)
             .bind(id)
-            .execute(&mut *tx)
+            .execute()
             .await
             .map_err(failed)?;
-        sqlx::query("DELETE FROM pending_uninstalls WHERE installation_id=$1")
+        tx.query("DELETE FROM pending_uninstalls WHERE installation_id=$1")
             .bind(id)
-            .execute(&mut *tx)
+            .execute()
             .await
             .map_err(failed)?;
         tx.commit().await.map_err(failed)?;
-        Ok(removed.rows_affected())
+        Ok(removed)
     }
 }
 
 async fn pending(State(app): State<App>) -> Reply {
-    let query = sqlx::query_scalar::<_, Value>(
-        "SELECT jsonb_build_object('installation_id', installation_id, 'owner', owner) \
-         FROM pending_uninstalls ORDER BY created_at",
-    );
-    Ok(Json(read(query.fetch_all(&store(&app)?.pool)).await?).into_response())
+    let query = store(&app)?.pool.query_scalar::<Value>(sql!(
+        "SELECT ",
+        object,
+        "('installation_id', installation_id, 'owner', owner) \
+         FROM pending_uninstalls ORDER BY created_at"
+    ));
+    Ok(Json(read(query.fetch_all()).await?).into_response())
 }
 
 async fn keep(State(app): State<App>, Path(id): Path<i32>) -> Reply {
-    let query = sqlx::query("DELETE FROM pending_uninstalls WHERE installation_id=$1").bind(id);
-    read(query.execute(&store(&app)?.pool)).await?;
+    let query = store(&app)?
+        .pool
+        .query("DELETE FROM pending_uninstalls WHERE installation_id=$1")
+        .bind(id);
+    read(query.execute()).await?;
     done()
 }
 

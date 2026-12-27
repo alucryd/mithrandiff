@@ -30,7 +30,9 @@ and runs the reviews.
 
 ## Start
 
-You need a PostgreSQL database, an OpenAI-compatible model endpoint, and a GitHub App or token.
+You need an OpenAI-compatible model endpoint and a GitHub App or token.
+The same binary uses [SQLite by default or PostgreSQL](docs/guide.md#set-up-the-database)
+when you set `DATABASE_URL`.
 To build it, you need Rust and Node.js.
 
 ```sh
@@ -38,7 +40,8 @@ To build it, you need Rust and Node.js.
 cargo build --release --locked -p mithrandiff-cli --features ui
 cp serve.example.yaml mithrandiff.yaml   # Set llm.base_url and llm.model.
 
-export DATABASE_URL=postgresql://user:password@localhost/mithrandiff
+# SQLite stores data in ./data/indexes/_app.db. For PostgreSQL, uncomment this line.
+# export DATABASE_URL=postgresql://user:password@localhost/mithrandiff
 export ADMIN_PASSWORD=...         # For the first start only.
 export MITHRANDIFF_WEBHOOK_SECRET=...
 export MITHRANDIFF_GITHUB_APP_ID=... MITHRANDIFF_GITHUB_PRIVATE_KEY=@/path/to/key.pem
@@ -53,7 +56,7 @@ If you used it when it was called Mira, [most old names still work](docs/guide.m
 
 ## How it fits together
 
-![GitHub sends webhooks to the queue, which starts a review when a slot is free. The review sends the diff and files to your model, looks up package versions on OSV.dev, posts findings and a check to GitHub and stores its history in PostgreSQL. A push also updates the code index, which asks the model for summaries. The browser uses the dashboard API, and coding agents reach the same API through the MCP server. A terminal can run a single review. The queue, review, index, API and MCP server are one program.](docs/diagrams/architecture.svg)
+![GitHub sends webhooks to the queue, which starts a review when a slot is free. The review sends the diff and files to your model, looks up package versions on OSV.dev, posts findings and a check to GitHub and stores its history in SQLite or PostgreSQL. A push also updates the code index, which asks the model for summaries. The browser uses the dashboard API, and coding agents reach the same API through the MCP server. A terminal can run a single review. The queue, review, index, API and MCP server are one program.](docs/diagrams/architecture.svg)
 
 ## Compared with Mira
 
@@ -64,7 +67,7 @@ since.**
 | | Mira | Mithrandiff |
 | --- | --- | --- |
 | Platforms | GitHub, GitLab, Forgejo, Bitbucket Cloud | GitHub |
-| Database | SQLite or PostgreSQL | PostgreSQL |
+| Database | SQLite or PostgreSQL | SQLite or PostgreSQL |
 | Models | OpenAI-compatible endpoints, Responses API, AWS Bedrock, Codex CLI | OpenAI-compatible endpoints |
 | Installation | Docker image, with Railway, Fly.io and Render configs | One binary, Arch Linux package |
 | Reviews at the same time | No limit across pull requests | A limit you set, the others wait in a queue |
@@ -79,7 +82,7 @@ since.**
 Mira can also warn about other open pull requests that touch the same code, and review each
 part several times to keep what most runs agree on. Mithrandiff does neither.
 
-Choose Mira if you need another platform, SQLite or Docker. Mithrandiff is made for GitHub
+Choose Mira if you need another platform or Docker. Mithrandiff is made for GitHub
 and a model on your own hardware.
 
 ## Origin

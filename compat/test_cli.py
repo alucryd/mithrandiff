@@ -92,7 +92,9 @@ def review(mithrandiff, github, tmp_path):
             "TEST_MODEL_KEY": "model-key",
             "MIRA_GIT_TOKEN": "forge-key",
             "MIRA_GITHUB_API_URL": github.api,
-            "MIRA_INDEX_DIR": str(tmp_path / "index"),
+            # Python creates its legacy SQLite files even in a dry run.
+            # Compare standalone clients without giving one the other's data.
+            "MIRA_INDEX_DIR": str(tmp_path / ("python" if command else "index")),
             **dict(env),
         }
         source = ["--pr", pr] if base is None else [f"--base={base}"]
@@ -413,6 +415,26 @@ def test_diff_mistakes(review, github):
     assert github.calls.empty()
 
 
+def test_sqlite_settings(review, github, mithrandiff, tmp_path):
+    import sqlite3
+
+    from conftest import upgrade
+
+    root = tmp_path / "index"
+    root.mkdir()
+    with sqlite3.connect(root / "_app.db") as db:
+        db.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.execute("INSERT INTO settings VALUES ('review_model', 'from-sqlite')")
+    with review("--no-walkthrough", diff=DIFF.encode()) as run:
+        assert "Start the server" in run.finish(1)[1]
+    assert "listening on" in upgrade(mithrandiff, tmp_path, "", MIRA_INDEX_DIR=str(root))
+    with review("--no-walkthrough", diff=DIFF.encode()) as run:
+        call = github.call()
+        assert call.body["model"] == "from-sqlite"
+        call.reply()
+        run.finish()
+
+
 def test_diff_uses_the_settings_of_the_server(review, github, database):
     url, app, _ = database
     app.set_setting("review_model", "from-dashboard")
@@ -461,6 +483,7 @@ def test_compares_models_on_past_reviews(mithrandiff, github, tmp_path):
         "MIRA_GIT_TOKEN": "forge-key",
         "MIRA_GITHUB_API_URL": github.api,
         "TEST_MODEL_KEY": "model-key",
+        "MIRA_INDEX_DIR": str(tmp_path / "indexes"),
     }
 
     def run(*args):

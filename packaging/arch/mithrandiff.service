@@ -7,6 +7,9 @@ After=network-online.target
 Type=exec
 User=mithrandiff
 Group=mithrandiff
+StateDirectory=mithrandiff
+StateDirectoryMode=0700
+Environment=MIRA_INDEX_DIR=/var/lib/mithrandiff
 Environment=PORT=8800
 EnvironmentFile=/etc/mithrandiff/mithrandiff.env
 LoadCredential=mithrandiff.yaml:/etc/mithrandiff/mithrandiff.yaml

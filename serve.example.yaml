@@ -1,4 +1,6 @@
 # Trusted deployment config for an isolated test repository. Replace the model ID.
+# The server uses SQLite under ./data/indexes by default. To change the directory,
+# set MITHRANDIFF_INDEX_DIR in the environment. For PostgreSQL, set DATABASE_URL.
 llm:
   provider: openai
   api_style: chat

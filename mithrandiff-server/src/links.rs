@@ -1,5 +1,6 @@
 //! Links between repositories: the Relationships page, the blast radius, and
 //! what a review says about other repositories.
+use crate::db::sql;
 use crate::{
     Shared,
     dashboard::{App, Body, Failure, Reply, done, store},
@@ -20,7 +21,6 @@ use mithrandiff_core::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{query, query_as, query_scalar};
 use std::{
     collections::{BTreeSet, HashMap},
     time::Duration,
@@ -45,21 +45,25 @@ impl Store {
     /// organizations with very many references make pages slow.
     async fn links(&self, to: Option<&str>) -> sqlx::Result<(BTreeSet<String>, Vec<Edge>)> {
         let pool = &self.pool;
-        let repos: Vec<String> = query_scalar(concat!(ready!(), "SELECT DISTINCT name FROM ready"))
-            .fetch_all(pool)
+        let repos: Vec<String> = pool
+            .query_scalar(concat!(ready!(), "SELECT DISTINCT name FROM ready"))
+            .fetch_all()
             .await?;
         let repos = repos.into_iter().collect();
         // Whatever links to a repository contains its short name.
         let name = to.and_then(|to| to.rsplit('/').next());
-        let refs: Vec<(String, String, String, String, String)> = query_as(concat!(
-            ready!(),
-            "SELECT name, file_path, kind, target, description FROM external_refs x \
+        let refs: Vec<(String, String, String, String, String)> = pool
+            .query_as(sql!(
+                ready!(),
+                "SELECT name, file_path, kind, target, description FROM external_refs x \
              JOIN ready ON x.owner=stored AND x.repo=ready.repo \
-             WHERE $1::text IS NULL OR strpos(target, $1) > 0"
-        ))
-        .bind(name)
-        .fetch_all(pool)
-        .await?;
+             WHERE CAST($1 AS TEXT) IS NULL OR ",
+                ["strpos", "instr"],
+                "(target, $1) > 0"
+            ))
+            .bind(name)
+            .fetch_all()
+            .await?;
         let refs = refs
             .into_iter()
             .map(|(repo, path, kind, target, description)| {
@@ -71,12 +75,12 @@ impl Store {
                 };
                 (repo, reference)
             });
-        let custom = query_as("SELECT source_repo, target_repo FROM custom_edges");
-        let custom = custom.fetch_all(pool).await?;
-        let denied = query_as(
+        let custom = pool.query_as("SELECT source_repo, target_repo FROM custom_edges");
+        let custom = custom.fetch_all().await?;
+        let denied = pool.query_as(
             "SELECT source_repo, target_repo FROM relationship_overrides WHERE status='denied'",
         );
-        let denied = denied.fetch_all(pool).await?;
+        let denied = denied.fetch_all().await?;
         let denied = denied.into_iter().collect();
         let mut edges = edges(&repos, refs.collect(), custom, &denied);
         edges.retain(|edge| to.is_none_or(|to| edge.target == to));
@@ -89,17 +93,48 @@ impl Store {
 
     /// Repositories known to be public on every platform that has them.
     async fn public(&self) -> sqlx::Result<BTreeSet<String>> {
-        let names: Vec<String> = query_scalar(
-            "SELECT owner||'/'||repo FROM repos GROUP BY 1 HAVING bool_and(private IS FALSE)",
+        let names: Vec<String> = self.pool.query_scalar(
+            "SELECT owner||'/'||repo FROM repos GROUP BY 1 HAVING count(*) FILTER (WHERE private IS NOT FALSE)=0",
         )
-        .fetch_all(&self.pool)
+        .fetch_all()
         .await?;
         Ok(names.into_iter().collect())
     }
 
     /// The words in each repository's summaries and symbol names.
     async fn words(&self) -> sqlx::Result<Vec<(String, Vec<String>)>> {
-        query_as(concat!(
+        let pool = match &self.pool {
+            crate::db::Pool::Pg(pool) => pool,
+            crate::db::Pool::Lite(pool) => {
+                use futures_util::TryStreamExt;
+                // PostgreSQL uses regexp_matches to split camelCase. SQLite
+                // only supports testing a match, so stream the same words here.
+                let mut rows = sqlx::query_as::<_, (String, String)>(concat!(
+                    ready!(),
+                    ", described AS (SELECT name, f.* FROM files f JOIN ready
+                     ON f.owner=stored AND f.repo=ready.repo WHERE summary<>'')
+                     SELECT name,lower(summary) FROM described UNION ALL
+                     SELECT d.name,s.name FROM described d JOIN symbols s
+                     ON s.owner=d.owner AND s.repo=d.repo AND s.file_path=d.path"
+                ))
+                .fetch(pool);
+                let pattern = regex::Regex::new("[A-Z][a-z]{3,}|[a-z]{4,}").unwrap();
+                let mut words = std::collections::BTreeMap::<_, BTreeSet<_>>::new();
+                while let Some((repo, text)) = rows.try_next().await? {
+                    for word in pattern.find_iter(&text) {
+                        words
+                            .entry(repo.clone())
+                            .or_default()
+                            .insert(word.as_str().to_ascii_lowercase());
+                    }
+                }
+                return Ok(words
+                    .into_iter()
+                    .map(|(repo, set)| (repo, set.into_iter().collect()))
+                    .collect());
+            }
+        };
+        sqlx::query_as(concat!(
             ready!(),
             ", described AS (SELECT name, f.* FROM files f \
              JOIN ready ON f.owner=stored AND f.repo=ready.repo WHERE summary<>''), \
@@ -111,7 +146,7 @@ impl Store {
              SELECT name, array_agg(DISTINCT word[1]) \
              FROM texts, regexp_matches(content, '[a-z]{4,}', 'g') AS word GROUP BY name"
         ))
-        .fetch_all(&self.pool)
+        .fetch_all(pool)
         .await
     }
 }
@@ -129,11 +164,13 @@ pub(crate) async fn dependents(
     let load = async {
         // As in Python, reviews keep this current for the repositories they are about.
         if let (Some(private), true) = (private, shared.publish) {
-            query("UPDATE repos SET private=$3 WHERE platform=$1 AND owner||'/'||repo=$2")
+            store
+                .pool
+                .query("UPDATE repos SET private=$3 WHERE platform=$1 AND owner||'/'||repo=$2")
                 .bind(PLATFORM)
                 .bind(&pr.repo)
                 .bind(private)
-                .execute(&store.pool)
+                .execute()
                 .await?;
         }
         let (_, mut edges) = store.links(Some(&pr.repo)).await?;
@@ -161,25 +198,33 @@ pub(crate) async fn blast_radius(
     owner: &str,
     repo: &str,
 ) -> crate::Result<Value> {
-    let files = query_as::<_, (String, String, Vec<String>, i64)>(
-        "SELECT f.path, f.summary, array_agg(DISTINCT s.name), \
-         count(DISTINCT (r.source_path, r.source_symbol)) FROM files f \
+    let files = store
+        .pool
+        .query_as::<(String, String, sqlx::types::Json<Vec<String>>, i64)>(sql!(
+            "SELECT f.path, f.summary, ",
+            ["jsonb_agg", "json_group_array"],
+            "(DISTINCT s.name), \
+         count(DISTINCT ",
+            ["jsonb_build_array", "json_array"],
+            "(r.source_path, r.source_symbol)) FROM files f \
          JOIN symbols s ON s.owner=f.owner AND s.repo=f.repo AND s.file_path=f.path \
          JOIN symbol_refs r ON r.owner=f.owner AND r.repo=f.repo \
          AND r.target_path=f.path AND r.target_symbol=s.name AND r.source_path<>f.path \
          WHERE f.owner=$1 AND f.repo=$2 GROUP BY f.path, f.summary \
-         ORDER BY 4 DESC, f.path COLLATE \"C\"",
-    );
-    let files = read(files.bind(key).bind(repo).fetch_all(&store.pool)).await?;
-    let internal = files
-        .into_iter()
-        .map(|(path, summary, mut symbols, users)| {
-            // Not in SQL, where the order depends on the database's locale.
-            symbols.sort();
-            let users = format!("{users} dependent{}", if users == 1 { "" } else { "s" });
-            json!({"path":path,"summary":format!("{summary} — {users}"),
+         ORDER BY 4 DESC, f.path",
+            [" COLLATE \"C\"", ""]
+        ));
+    let files = read(files.bind(key).bind(repo).fetch_all()).await?;
+    let internal =
+        files
+            .into_iter()
+            .map(|(path, summary, sqlx::types::Json(mut symbols), users)| {
+                // Not in SQL, where the order depends on the database's locale.
+                symbols.sort();
+                let users = format!("{users} dependent{}", if users == 1 { "" } else { "s" });
+                json!({"path":path,"summary":format!("{summary} — {users}"),
             "affected_symbols":symbols,"depth":1})
-        });
+            });
     let internal: Vec<_> = internal.collect();
     let (_, edges) = read(store.links(Some(&format!("{owner}/{repo}")))).await?;
     let others = edges
@@ -239,12 +284,29 @@ struct Custom {
     reason: String,
 }
 
+macro_rules! custom_fields {
+    () => {
+        "('id', id, 'source_repo', source_repo,
+         'target_repo', target_repo, 'reason', reason, 'created_at', created_at)"
+    };
+}
+
+macro_rules! decision_fields {
+    () => {
+        "('source_repo', source_repo,
+         'target_repo', target_repo, 'status', status, 'created_at', created_at)"
+    };
+}
+
 async fn overrides(State(app): State<App>) -> Reply {
     let store = store(&app)?;
-    let rows = query_scalar::<_, Value>(
-        "SELECT to_jsonb(o) FROM relationship_overrides o ORDER BY created_at",
-    );
-    let rows = read(rows.fetch_all(&store.pool)).await?;
+    let rows = store.pool.query_scalar::<Value>(sql!(
+        "SELECT ",
+        object,
+        decision_fields!(),
+        " FROM relationship_overrides o ORDER BY created_at"
+    ));
+    let rows = read(rows.fetch_all()).await?;
     Ok(Json(rows).into_response())
 }
 
@@ -259,16 +321,20 @@ async fn set_override(
         return Err(Failure(StatusCode::BAD_REQUEST, "detail", message));
     }
     let store = store(&app)?;
-    let row = query_scalar::<_, Value>(
-        "INSERT INTO relationship_overrides AS o VALUES ($1, $2, $3, $4) \
+    let row = store
+        .pool
+        .query_scalar::<Value>(sql!(
+            "INSERT INTO relationship_overrides AS o VALUES ($1, $2, $3, $4) \
          ON CONFLICT (source_repo, target_repo) DO UPDATE SET status=EXCLUDED.status, \
-         created_at=EXCLUDED.created_at RETURNING to_jsonb(o)",
-    )
-    .bind(text(&link.source_repo))
-    .bind(text(&link.target_repo))
-    .bind(link.status)
-    .bind(now()?);
-    Ok(Json(read(row.fetch_one(&store.pool)).await?).into_response())
+         created_at=EXCLUDED.created_at RETURNING ",
+            object,
+            decision_fields!()
+        ))
+        .bind(text(&link.source_repo))
+        .bind(text(&link.target_repo))
+        .bind(link.status)
+        .bind(now()?);
+    Ok(Json(read(row.fetch_one()).await?).into_response())
 }
 
 async fn remove_override(
@@ -278,17 +344,24 @@ async fn remove_override(
 ) -> Reply {
     admin(&user)?;
     let store = store(&app)?;
-    let row = query("DELETE FROM relationship_overrides WHERE source_repo=$1 AND target_repo=$2")
+    let row = store
+        .pool
+        .query("DELETE FROM relationship_overrides WHERE source_repo=$1 AND target_repo=$2")
         .bind(text(&link.source_repo))
         .bind(text(&link.target_repo));
-    read(row.execute(&store.pool)).await?;
+    read(row.execute()).await?;
     done()
 }
 
 async fn customs(State(app): State<App>) -> Reply {
     let store = store(&app)?;
-    let rows = query_scalar::<_, Value>("SELECT to_jsonb(c) FROM custom_edges c ORDER BY id");
-    let rows = read(rows.fetch_all(&store.pool)).await?;
+    let rows = store.pool.query_scalar::<Value>(sql!(
+        "SELECT ",
+        object,
+        custom_fields!(),
+        " FROM custom_edges c ORDER BY id"
+    ));
+    let rows = read(rows.fetch_all()).await?;
     Ok(Json(rows).into_response())
 }
 
@@ -299,15 +372,19 @@ async fn add_custom(
 ) -> Reply {
     admin(&user)?;
     let store = store(&app)?;
-    let row = query_scalar::<_, Value>(
-        "INSERT INTO custom_edges AS c (source_repo, target_repo, reason, created_at) \
-         VALUES ($1, $2, $3, $4) RETURNING to_jsonb(c)",
-    )
-    .bind(text(&link.source_repo))
-    .bind(text(&link.target_repo))
-    .bind(text(&link.reason))
-    .bind(now()?);
-    Ok(Json(read(row.fetch_one(&store.pool)).await?).into_response())
+    let row = store
+        .pool
+        .query_scalar::<Value>(sql!(
+            "INSERT INTO custom_edges AS c (source_repo, target_repo, reason, created_at) \
+         VALUES ($1, $2, $3, $4) RETURNING ",
+            object,
+            custom_fields!()
+        ))
+        .bind(text(&link.source_repo))
+        .bind(text(&link.target_repo))
+        .bind(text(&link.reason))
+        .bind(now()?);
+    Ok(Json(read(row.fetch_one()).await?).into_response())
 }
 
 async fn remove_custom(
@@ -317,8 +394,11 @@ async fn remove_custom(
 ) -> Reply {
     admin(&user)?;
     let store = store(&app)?;
-    let row = query("DELETE FROM custom_edges WHERE id=$1").bind(id);
-    read(row.execute(&store.pool)).await?;
+    let row = store
+        .pool
+        .query("DELETE FROM custom_edges WHERE id=$1")
+        .bind(id);
+    read(row.execute()).await?;
     done()
 }
 

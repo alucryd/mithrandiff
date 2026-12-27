@@ -139,12 +139,9 @@ one at a time.
 - Done for PostgreSQL. [Shared review history](guide.md#set-up-the-database)
   stores delivery outcomes, diagnostics, findings and file progress in Python's
   tables, and `review-rest` continues from either backend.
-- Not needed here, as this fork runs on PostgreSQL. Add SQLite as a second implementation inside
-  [the store](../mithrandiff-server/src/store.rs), selected at runtime from `DATABASE_URL`
-  so one binary replaces Python for both. Use sqlx's native SQLite driver. The
-  `Any` driver has no `TIMESTAMPTZ`, and SQLite splits the tables across
-  `_app.db` and one file per repository. Separate Cargo features would
-  require choosing a database at build time.
+- Done. The [store](../mithrandiff-server/src/store.rs) selects the native SQLx
+  PostgreSQL driver when `DATABASE_URL` is set and SQLite otherwise. Both ship
+  in one binary. The drivers share queries and bind values in their native types.
 - Done. [Thread resolution](guide.md#resolve-fixed-threads) uses Python's prompt.
   Intentional differences: it runs before the review instead of alongside it,
   splits large batches, ignores thread IDs it did not ask about, rechecks the
@@ -227,11 +224,10 @@ answered within 10 ms, and a push stopped the old request in 11 ms. Repeat it wi
   directions. Rust also creates the tables and the first admin of a new one, and updates
   those of any earlier Python version. Unlike Python, it needs `ADMIN_PASSWORD` for the
   first admin and never writes a generated password to a file.
-- Only for SQLite: respect `MIRA_INDEX_DIR`. Without it the dashboard uses `./data/indexes/_app.db`
-  relative to the working directory while repository indexes default to
-  `/data/indexes`. Preserve `_relationships.db`, platform prefixes such as
-  `_gitlab/group/sub/repo.db` and existing admin credentials. Fail clearly if
-  expected data cannot be opened.
+- Done. [SQLite migration](../mithrandiff-server/src/sqlite.rs) respects `MIRA_INDEX_DIR`
+  and imports Python's repository and relationship files into `_app.db` once.
+  A single database lets history and progress commit together and supports
+  cross-repository queries without SQLite's limit on attached databases.
 - Done. The [dashboard](guide.md#try-the-dashboard) serves the UI and
   its accounts, checked request by request against Python in
   [test_dashboard.py](../compat/test_dashboard.py). It is opt-in through
@@ -316,7 +312,7 @@ repositories without an index. Neither needs the index, and they are not ported 
 8. **Done.** Links between repositories (`mithrandiff-core/src/links.rs`): the Relationships
    page and its edits, the blast radius, and dependent repositories in the prompt and the
    walkthrough. `compat/test_links.py` compares them with Python, including random
-   organizations. Intentional differences: edits are stored in PostgreSQL and not shared
+   organizations. Intentional differences: edits are stored in the main database and not shared
    with Python, the prompt only names repositories the walkthrough may name, a
    repository's own visibility comes from GitHub rather than the database, and SSH
    addresses match repositories with a dot in their name. Not ported, because no page

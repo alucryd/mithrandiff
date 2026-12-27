@@ -1,6 +1,7 @@
 //! Stores the code index in the tables Python uses.
 // The caller must not index one repository twice at the same time. Python's
 // claims are left out because only one server receives webhooks.
+use crate::db::sql;
 use crate::{
     Result,
     store::{PLATFORM, Store, failed, int, now, text},
@@ -60,24 +61,29 @@ impl Store {
     pub async fn begin_index(&self, repo: &str) -> Result<(bool, Vec<String>)> {
         let (owner, repo) = names(repo)?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        let last: Option<(bool, Vec<String>)> =
-            sqlx::query_as("SELECT pending, missing FROM index_runs WHERE owner=$1 AND repo=$2")
-                .bind(owner)
-                .bind(repo)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(failed)?;
-        sqlx::query(
+        let last: Option<(bool, sqlx::types::Json<Vec<String>>)> = tx
+            .query_as(
+                "SELECT pending, to_jsonb(missing) FROM index_runs WHERE owner=$1 AND repo=$2",
+            )
+            .sqlite("SELECT pending,missing FROM index_runs WHERE owner=$1 AND repo=$2")
+            .bind(owner)
+            .bind(repo)
+            .fetch_optional()
+            .await
+            .map_err(failed)?;
+        tx.query(
             "INSERT INTO index_runs (owner, repo, token, pending) VALUES ($1,$2,'',TRUE) \
              ON CONFLICT (owner, repo) DO UPDATE SET token='', pending=TRUE",
         )
         .bind(owner)
         .bind(repo)
-        .execute(&mut *tx)
+        .execute()
         .await
         .map_err(failed)?;
         tx.commit().await.map_err(failed)?;
-        Ok(last.unwrap_or_default())
+        Ok(last
+            .map(|(pending, missing)| (pending, missing.0))
+            .unwrap_or_default())
     }
 
     /// The index matches the repository, except for the missing files. `changed` moves
@@ -85,26 +91,30 @@ impl Store {
     pub async fn finish_index(&self, repo: &str, changed: bool, missing: &[String]) -> Result<()> {
         let (owner, repo) = names(repo)?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        sqlx::query("UPDATE index_runs SET pending=FALSE, missing=$3 WHERE owner=$1 AND repo=$2")
+        tx.query("UPDATE index_runs SET pending=FALSE, missing=$3 WHERE owner=$1 AND repo=$2")
             .bind(owner)
             .bind(repo)
-            .bind(missing)
-            .execute(&mut *tx)
+            .array(missing)
+            .execute()
             .await
             .map_err(failed)?;
-        sqlx::query(
+        tx.query(sql!(
             "UPDATE repos SET status=CASE $5 WHEN '' THEN 'ready' ELSE status END, \
-             error=$5, updated_at=NOW(), \
+             error=$5, updated_at=",
+            now,
+            ", \
              files_indexed=(SELECT COUNT(*) FROM files WHERE owner=$2 AND repo=$3), \
-             last_indexed_at=CASE WHEN $4 THEN NOW() ELSE last_indexed_at END \
-             WHERE platform=$1 AND owner=$2 AND repo=$3",
-        )
+             last_indexed_at=CASE WHEN $4 THEN ",
+            now,
+            " ELSE last_indexed_at END \
+             WHERE platform=$1 AND owner=$2 AND repo=$3"
+        ))
         .bind(PLATFORM)
         .bind(owner)
         .bind(repo)
         .bind(changed)
         .bind(incomplete(missing.len()))
-        .execute(&mut *tx)
+        .execute()
         .await
         .map_err(failed)?;
         tx.commit().await.map_err(failed)
@@ -114,65 +124,71 @@ impl Store {
     /// index that was complete once stays usable, and so does its status.
     pub async fn stop_index(&self, repo: &str, status: &str, error: &str) -> Result<()> {
         let (owner, repo) = names(repo)?;
-        sqlx::query(
-            "UPDATE repos SET status=$4, error=$5, updated_at=NOW(), \
+        self.pool
+            .query(sql!(
+                "UPDATE repos SET status=$4, error=$5, updated_at=",
+                now,
+                ", \
              files_indexed=(SELECT COUNT(*) FROM files WHERE owner=$2 AND repo=$3), \
              index_mode=CASE WHEN $4='pending' THEN 'none' ELSE index_mode END \
-             WHERE platform=$1 AND owner=$2 AND repo=$3 AND status='indexing'",
-        )
-        .bind(PLATFORM)
-        .bind(owner)
-        .bind(repo)
-        .bind(status)
-        .bind(error)
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
-        .map_err(failed)
+             WHERE platform=$1 AND owner=$2 AND repo=$3 AND status='indexing'"
+            ))
+            .bind(PLATFORM)
+            .bind(owner)
+            .bind(repo)
+            .bind(status)
+            .bind(error)
+            .execute()
+            .await
+            .map(|_| ())
+            .map_err(failed)
     }
 
     /// Show that a repository is being indexed, unless it has an index already.
     /// Returns its installation, or None if it is not a registered GitHub one.
     pub async fn show_indexing(&self, owner: &str, repo: &str) -> Result<Option<i32>> {
-        sqlx::query_scalar(
-            "UPDATE repos SET status=CASE status WHEN 'ready' THEN status ELSE 'indexing' END, \
-             error='', updated_at=NOW() WHERE platform=$1 AND owner=$2 AND repo=$3 \
-             RETURNING installation_id",
-        )
-        .bind(PLATFORM)
-        .bind(owner)
-        .bind(repo)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(failed)
+        self.pool
+            .query_scalar(sql!(
+                "UPDATE repos SET status=CASE status WHEN 'ready' THEN status ELSE 'indexing' END, \
+             error='', updated_at=",
+                now,
+                " WHERE platform=$1 AND owner=$2 AND repo=$3 \
+             RETURNING installation_id"
+            ))
+            .bind(PLATFORM)
+            .bind(owner)
+            .bind(repo)
+            .fetch_optional()
+            .await
+            .map_err(failed)
     }
 
     /// Whether someone had this repository indexed. Pushes only update.
     pub async fn is_indexed(&self, repo: &str) -> Result<bool> {
         let (owner, repo) = names(repo)?;
-        let status: Option<String> = sqlx::query_scalar(
-            "SELECT status FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3",
-        )
-        .bind(PLATFORM)
-        .bind(owner)
-        .bind(repo)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(failed)?;
+        let status: Option<String> = self
+            .pool
+            .query_scalar("SELECT status FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3")
+            .bind(PLATFORM)
+            .bind(owner)
+            .bind(repo)
+            .fetch_optional()
+            .await
+            .map_err(failed)?;
         Ok(matches!(status.as_deref(), Some("ready" | "indexing")))
     }
 
     /// Every file in the index, by path.
     pub async fn indexed(&self, repo: &str) -> Result<BTreeMap<String, Known>> {
         let (owner, repo) = names(repo)?;
-        let rows: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT path, content_hash, summary FROM files WHERE owner=$1 AND repo=$2",
-        )
-        .bind(owner)
-        .bind(repo)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(failed)?;
+        let rows: Vec<(String, String, String)> = self
+            .pool
+            .query_as("SELECT path, content_hash, summary FROM files WHERE owner=$1 AND repo=$2")
+            .bind(owner)
+            .bind(repo)
+            .fetch_all()
+            .await
+            .map_err(failed)?;
         Ok(rows
             .into_iter()
             .map(|(path, hash, summary)| (path, Known { hash, summary }))
@@ -185,7 +201,7 @@ impl Store {
         let now = now()?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
         for (file, about) in files {
-            sqlx::query(
+            tx.query(
                 "INSERT INTO files (owner, repo, path, language, summary, content_hash, loc, updated_at) \
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (owner, repo, path) DO UPDATE SET \
                  language=EXCLUDED.language, summary=EXCLUDED.summary, \
@@ -199,7 +215,7 @@ impl Store {
             .bind(hash(&file.content))
             .bind(int(file.lines()))
             .bind(now)
-            .execute(&mut *tx)
+            .execute()
             .await
             .map_err(failed)?;
 
@@ -218,11 +234,14 @@ impl Store {
             let calls = columns(calls.map(|(a, b, c)| [a, b, c].map(|v| text(v))));
             let external = about.external.iter().filter(|((k, t), _)| fits(&[k, t]));
             let external = columns(external.map(|((k, t), about)| [k, t, about].map(|v| text(v))));
-            for (delete, insert, values) in [
+            for (delete, insert, lite, values) in [
                 (
                     "DELETE FROM symbols WHERE owner=$1 AND repo=$2 AND file_path=$3",
                     "INSERT INTO symbols (owner, repo, file_path, name, kind, signature, description) \
                      SELECT $1, $2, $3, * FROM UNNEST($4::text[], $5::text[], $6::text[], $7::text[]) \
+                     ON CONFLICT DO NOTHING",
+                    "INSERT INTO symbols(owner,repo,file_path,name,kind,signature,description)
+                     SELECT $1,$2,$3,value,$5 ->> key,$6 ->> key,$7 ->> key FROM json_each($4) WHERE true
                      ON CONFLICT DO NOTHING",
                     &symbols[..],
                 ),
@@ -230,12 +249,18 @@ impl Store {
                     "DELETE FROM imports WHERE owner=$1 AND repo=$2 AND source_path=$3",
                     "INSERT INTO imports (owner, repo, source_path, target_path) \
                      SELECT $1, $2, $3, * FROM UNNEST($4::text[]) ON CONFLICT DO NOTHING",
+                    "INSERT INTO imports(owner,repo,source_path,target_path)
+                     SELECT $1,$2,$3,value FROM json_each($4) WHERE true
+                     ON CONFLICT DO NOTHING",
                     &imports[..],
                 ),
                 (
                     "DELETE FROM symbol_refs WHERE owner=$1 AND repo=$2 AND source_path=$3",
                     "INSERT INTO symbol_refs (owner, repo, source_path, source_symbol, target_path, target_symbol) \
                      SELECT $1, $2, $3, * FROM UNNEST($4::text[], $5::text[], $6::text[]) \
+                     ON CONFLICT DO NOTHING",
+                    "INSERT INTO symbol_refs(owner,repo,source_path,source_symbol,target_path,target_symbol)
+                     SELECT $1,$2,$3,value,$5 ->> key,$6 ->> key FROM json_each($4) WHERE true
                      ON CONFLICT DO NOTHING",
                     &calls[..],
                 ),
@@ -244,15 +269,23 @@ impl Store {
                     "INSERT INTO external_refs (owner, repo, file_path, kind, target, description) \
                      SELECT $1, $2, $3, * FROM UNNEST($4::text[], $5::text[], $6::text[]) \
                      ON CONFLICT DO NOTHING",
+                    "INSERT INTO external_refs(owner,repo,file_path,kind,target,description)
+                     SELECT $1,$2,$3,value,$5 ->> key,$6 ->> key FROM json_each($4) WHERE true
+                     ON CONFLICT DO NOTHING",
                     &external[..],
                 ),
             ] {
-                for (query, values) in [(delete, &[][..]), (insert, values)] {
-                    let mut query = sqlx::query(query).bind(owner).bind(repo).bind(&file.path);
+                for (query, lite, values) in [(delete, delete, &[][..]), (insert, lite, values)] {
+                    let mut query = tx
+                        .query(query)
+                        .sqlite(lite)
+                        .bind(owner)
+                        .bind(repo)
+                        .bind(&file.path);
                     for column in values {
-                        query = query.bind(column);
+                        query = query.array(column);
                     }
-                    query.execute(&mut *tx).await.map_err(failed)?;
+                    query.execute().await.map_err(failed)?;
                 }
             }
         }
@@ -263,17 +296,17 @@ impl Store {
         let (owner, repo) = names(repo)?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
         for query in [
-            "DELETE FROM files WHERE owner=$1 AND repo=$2 AND path=ANY($3)",
-            "DELETE FROM symbols WHERE owner=$1 AND repo=$2 AND file_path=ANY($3)",
-            "DELETE FROM imports WHERE owner=$1 AND repo=$2 AND source_path=ANY($3)",
-            "DELETE FROM symbol_refs WHERE owner=$1 AND repo=$2 AND source_path=ANY($3)",
-            "DELETE FROM external_refs WHERE owner=$1 AND repo=$2 AND file_path=ANY($3)",
+            sql!("DELETE FROM files WHERE owner=$1 AND repo=$2 AND path", [list "$3"]),
+            sql!("DELETE FROM symbols WHERE owner=$1 AND repo=$2 AND file_path", [list "$3"]),
+            sql!("DELETE FROM imports WHERE owner=$1 AND repo=$2 AND source_path", [list "$3"]),
+            sql!("DELETE FROM symbol_refs WHERE owner=$1 AND repo=$2 AND source_path", [list "$3"]),
+            sql!("DELETE FROM external_refs WHERE owner=$1 AND repo=$2 AND file_path", [list "$3"]),
         ] {
-            sqlx::query(query)
+            tx.query(query)
                 .bind(owner)
                 .bind(repo)
-                .bind(paths)
-                .execute(&mut *tx)
+                .array(paths)
+                .execute()
                 .await
                 .map_err(failed)?;
         }
@@ -292,26 +325,24 @@ impl Store {
         let now = now()?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
         if let Some(listed) = listed {
-            sqlx::query(
-                "DELETE FROM package_manifests WHERE owner=$1 AND repo=$2 AND file_path<>ALL($3)",
+            tx.query(
+                sql!("DELETE FROM package_manifests WHERE owner=$1 AND repo=$2 AND file_path", [except "$3"]),
             )
             .bind(owner)
             .bind(repo)
-            .bind(listed)
-            .execute(&mut *tx)
+            .array(listed)
+            .execute()
             .await
             .map_err(failed)?;
         }
         for (path, packages) in files {
-            sqlx::query(
-                "DELETE FROM package_manifests WHERE owner=$1 AND repo=$2 AND file_path=$3",
-            )
-            .bind(owner)
-            .bind(repo)
-            .bind(path)
-            .execute(&mut *tx)
-            .await
-            .map_err(failed)?;
+            tx.query("DELETE FROM package_manifests WHERE owner=$1 AND repo=$2 AND file_path=$3")
+                .bind(owner)
+                .bind(repo)
+                .bind(path)
+                .execute()
+                .await
+                .map_err(failed)?;
             let packages: Vec<_> = packages.iter().filter(|p| fits(&[&p.name])).collect();
             let flags = |flag: fn(&Package) -> bool| -> Vec<i32> {
                 packages.iter().map(|p| i32::from(flag(p))).collect()
@@ -322,23 +353,25 @@ impl Store {
                     .map(|p| [&*p.name, p.kind, &*p.version].map(text)),
             );
             // In this order, as the dashboard shows the last version in a lockfile.
-            sqlx::query(
+            tx.query(
                 "INSERT INTO package_manifests \
                  (owner, repo, file_path, updated_at, name, kind, version, is_dev, scan_eligible) \
                  SELECT $1, $2, $3, $4, name, kind, version, dev, scan \
                  FROM UNNEST($5::text[], $6::text[], $7::text[], $8::int[], $9::int[]) \
                  WITH ORDINALITY AS p (name, kind, version, dev, scan, n) ORDER BY n",
             )
+            .sqlite("INSERT INTO package_manifests(owner,repo,file_path,updated_at,name,kind,version,is_dev,scan_eligible)
+                     SELECT $1,$2,$3,$4,value,$6 ->> key,$7 ->> key,$8 ->> key,$9 ->> key FROM json_each($5) ORDER BY key")
             .bind(owner)
             .bind(repo)
             .bind(path)
             .bind(now)
-            .bind(names)
-            .bind(kinds)
-            .bind(versions)
-            .bind(flags(|p| p.dev))
-            .bind(flags(|p| p.scan))
-            .execute(&mut *tx)
+            .array(names)
+            .array(kinds)
+            .array(versions)
+            .array(flags(|p| p.dev))
+            .array(flags(|p| p.scan))
+            .execute()
             .await
             .map_err(failed)?;
         }
@@ -347,12 +380,13 @@ impl Store {
 
     pub async fn save_conventions(&self, repo: &str, rules: &str) -> Result<()> {
         let (owner, repo) = names(repo)?;
-        sqlx::query("UPDATE repos SET conventions=$4 WHERE platform=$1 AND owner=$2 AND repo=$3")
+        self.pool
+            .query("UPDATE repos SET conventions=$4 WHERE platform=$1 AND owner=$2 AND repo=$3")
             .bind(PLATFORM)
             .bind(owner)
             .bind(repo)
             .bind(text(rules))
-            .execute(&self.pool)
+            .execute()
             .await
             .map(|_| ())
             .map_err(failed)
@@ -361,11 +395,14 @@ impl Store {
     /// Forget all folders but these, whose files are gone or have no summary.
     pub async fn keep_folders(&self, repo: &str, paths: &[String]) -> Result<()> {
         let (owner, repo) = names(repo)?;
-        sqlx::query("DELETE FROM directories WHERE owner=$1 AND repo=$2 AND path<>ALL($3)")
+        self.pool
+            .query(
+                sql!("DELETE FROM directories WHERE owner=$1 AND repo=$2 AND path", [except "$3"]),
+            )
             .bind(owner)
             .bind(repo)
-            .bind(paths)
-            .execute(&self.pool)
+            .array(paths)
+            .execute()
             .await
             .map(|_| ())
             .map_err(failed)
@@ -385,7 +422,7 @@ impl Store {
             let Some(summary) = descriptions.get(&folder.path) else {
                 continue;
             };
-            sqlx::query(
+            tx.query(
                 "INSERT INTO directories (owner, repo, path, summary, file_count, updated_at) \
                  VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (owner, repo, path) DO UPDATE SET \
                  summary=EXCLUDED.summary, file_count=EXCLUDED.file_count, updated_at=EXCLUDED.updated_at",
@@ -396,7 +433,7 @@ impl Store {
             .bind(text(summary))
             .bind(int(folder.files))
             .bind(now)
-            .execute(&mut *tx)
+            .execute()
             .await
             .map_err(failed)?;
         }

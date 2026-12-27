@@ -183,11 +183,11 @@ async fn cost(State(app): State<App>) -> Reply {
     if !app.publish {
         return Err(missing().await);
     }
-    let query = sqlx::query_scalar(
+    let query = store(&app)?.pool.query_scalar(
         "SELECT coalesce(sum(file_count_estimate), 0) FROM repos \
          WHERE status='pending' AND index_mode<>'none'",
     );
-    let files = read(query.fetch_one(&store(&app)?.pool)).await?;
+    let files = read(query.fetch_one()).await?;
     let model = app.settings("").await.model.indexing();
     Ok(Json(estimate(files, model.name())).into_response())
 }
@@ -234,14 +234,14 @@ async fn setup(State(app): State<App>, Body(body): Body<Setup>) -> Reply {
         } else {
             "none"
         };
-        let query = sqlx::query(
-            "UPDATE repos SET index_mode=$4 WHERE platform=$1 AND owner=$2 AND repo=$3",
-        )
-        .bind(&choice.platform)
-        .bind(&choice.owner)
-        .bind(&choice.repo)
-        .bind(crate::store::text(mode));
-        read(query.execute(&store.pool)).await?;
+        let query = store
+            .pool
+            .query("UPDATE repos SET index_mode=$4 WHERE platform=$1 AND owner=$2 AND repo=$3")
+            .bind(&choice.platform)
+            .bind(&choice.owner)
+            .bind(&choice.repo)
+            .bind(crate::store::text(mode));
+        read(query.execute()).await?;
         if choice.enabled && start(&app, &choice.owner, &choice.repo, false).await? == Some(true) {
             started += 1;
         }

@@ -328,7 +328,7 @@ async fn execute(
             let store = shared
                 .store
                 .as_ref()
-                .ok_or("review-rest needs DATABASE_URL")?;
+                .ok_or("review-rest needs a database")?;
             let progress = store.progress(pr).await?;
             if progress.as_ref().is_some_and(|p| !p.remaining.is_empty()) {
                 return tx

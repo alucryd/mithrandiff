@@ -196,10 +196,10 @@ pub(crate) async fn settings(
     model: Model,
     database_url: Option<&str>,
 ) -> Result<Settings> {
-    match database_url.map(str::trim) {
-        None | Some("") => Settings::new(&document, model, true),
-        Some(url) => {
-            let dashboard = Store::open(url).await?.dashboard("").await?;
+    match Store::configured(database_url, false).await? {
+        None => Settings::new(&document, model, true),
+        Some(store) => {
+            let dashboard = store.dashboard("").await?;
             Settings::layered(document, &dashboard, model, true, Some(local))
         }
     }

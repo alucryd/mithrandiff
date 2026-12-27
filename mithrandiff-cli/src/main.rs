@@ -69,7 +69,7 @@ enum Command {
         #[arg(long, default_value = "https://api.osv.dev")]
         osv_api_url: String,
         /// Seconds between vulnerability scans of all indexed packages, or 0 for none.
-        /// They need --publish and DATABASE_URL.
+        /// They need --publish.
         #[arg(long, env = "MITHRANDIFF_VULN_POLL_INTERVAL", default_value_t = 3600)]
         scan_interval: u64,
         /// Internal hosts that outgoing webhooks may reach, separated by commas.
@@ -81,18 +81,18 @@ enum Command {
         /// Publish GitHub checks and comment-only reviews on the reviewed commit.
         #[arg(long)]
         publish: bool,
-        /// PostgreSQL database for settings, history, the index and the dashboard. Its tables
-        /// are created or updated at the start.
+        /// PostgreSQL URL. If unset, use SQLite under MITHRANDIFF_INDEX_DIR
+        /// (default ./data/indexes). Tables are created or updated on startup.
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: Option<String>,
         /// Password of the user admin, which is created if the database has no admin.
         #[arg(long, env = "ADMIN_PASSWORD", hide_env_values = true)]
         admin_password: Option<String>,
         /// Directory of the built dashboard. Serves it with its accounts. A binary that
-        /// contains the pages serves those without this, if it has DATABASE_URL.
+        /// contains the pages serves those without this.
         #[arg(long, env = "MITHRANDIFF_UI_DIST")]
         ui_dist: Option<PathBuf>,
-        /// Serve tools for coding agents at /mcp. Needs DATABASE_URL.
+        /// Serve tools for coding agents at /mcp.
         #[arg(long, env = "MITHRANDIFF_MCP", default_value = "off",
             value_parser = ["off", "read-only", "read-write"])]
         mcp: String,
@@ -157,7 +157,7 @@ enum Command {
         github_api_url: String,
         #[arg(long, default_value = "https://api.osv.dev")]
         osv_api_url: String,
-        /// Database of the server, for its settings, rules and index. Not written with --dry-run.
+        /// PostgreSQL URL or, if unset, use the local SQLite database if present.
         /// Only its settings are used with --stdin, and nothing with --base.
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: Option<String>,
@@ -185,7 +185,7 @@ enum Bench {
             default_value = "https://api.github.com"
         )]
         github_api_url: String,
-        /// Database of the server. It also knows the findings dismissed in a discussion.
+        /// PostgreSQL URL for dismissed findings. Defaults to the local SQLite database if present.
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: Option<String>,
     },
@@ -208,7 +208,7 @@ enum Bench {
             default_value = "https://api.github.com"
         )]
         github_api_url: String,
-        /// Database of the server, for its dashboard settings.
+        /// PostgreSQL URL for dashboard settings. Defaults to the local SQLite database if present.
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: Option<String>,
     },

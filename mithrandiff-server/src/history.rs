@@ -246,10 +246,10 @@ pub(crate) async fn refresh(State(app): State<App>, Path(login): Path<String>) -
     if !app.publish || login != "refresh" {
         return Err(missing().await);
     }
-    let query = sqlx::query_as::<_, (String, i32)>(
+    let query = store(&app)?.pool.query_as::<(String, i32)>(
         "SELECT owner||'/'||repo, installation_id FROM repos WHERE platform=$1",
     );
-    let repos = read(query.bind(PLATFORM).fetch_all(&store(&app)?.pool)).await?;
+    let repos = read(query.bind(PLATFORM).fetch_all()).await?;
     for (repo, installation) in repos {
         let installation = u64::try_from(installation).ok().filter(|id| *id != 0);
         app.history.add(repo, installation);

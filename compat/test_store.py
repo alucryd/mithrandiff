@@ -252,7 +252,7 @@ def test_refuses_an_unusable_database(mithrandiff, tmp_path, database):
     finally:
         app._exec("UPDATE _sqlx_migrations SET version = version - 1000")
     error = start(mithrandiff, tmp_path, "sqlite:///secret-path/app.db")
-    assert "SQLite is not supported yet" in error and "secret-path" not in error
+    assert "must be a PostgreSQL URL" in error and "secret-path" not in error
 
 
 def test_database_failure_keeps_the_review(serve, database):  # noqa: F811

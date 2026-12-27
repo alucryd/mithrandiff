@@ -1,5 +1,6 @@
 //! Look up packages on OSV.dev: those a pull request adds, and regularly all that
 //! indexed repositories use. Sends names and versions. Also finds who uses a package.
+use crate::db::sql;
 use crate::{
     Result, Shared, base_url,
     dashboard::{App, Reply, store},
@@ -22,7 +23,6 @@ use mithrandiff_core::{
 use reqwest::{Client, RequestBuilder, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{query, query_as, query_scalar};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
@@ -242,16 +242,18 @@ impl Store {
     /// The packages of one repository, or of all.
     async fn listed(&self, repo: Option<&str>) -> sqlx::Result<Vec<Listed>> {
         type Row = (String, String, String, String, String, String, bool);
-        let rows: Vec<Row> = query_as(concat!(
-            registered!(),
-            "SELECT DISTINCT owner, repo, kind, file_path, p.name, version, scan_eligible<>0 \
+        let rows: Vec<Row> = self
+            .pool
+            .query_as(concat!(
+                registered!(),
+                "SELECT DISTINCT owner, repo, kind, file_path, p.name, version, scan_eligible<>0 \
              FROM package_manifests p JOIN registered r ON owner=stored AND repo=r.name \
              WHERE kind IN ('npm', 'pip', 'go', 'rust', 'composer') AND version<>'' \
-             AND ($1::text IS NULL OR owner||'/'||repo=$1)"
-        ))
-        .bind(repo)
-        .fetch_all(&self.pool)
-        .await?;
+             AND (CAST($1 AS TEXT) IS NULL OR owner||'/'||repo=$1)"
+            ))
+            .bind(repo)
+            .fetch_all()
+            .await?;
         let rows = rows.into_iter();
         let rows = rows.map(|(owner, repo, kind, path, name, version, scan)| Listed {
             owner,
@@ -272,7 +274,7 @@ impl Store {
                 .iter()
                 .map(|p| [&p.owner, &p.repo, &p.name, &p.kind, &p.version].map(Clone::clone)),
         );
-        query(concat!(
+        self.pool.query(concat!(
             registered!(),
             "DELETE FROM vulnerabilities v USING registered r \
              WHERE v.owner=stored AND v.repo=r.name AND ($1::text IS NULL OR v.owner||'/'||v.repo=$1) \
@@ -282,12 +284,17 @@ impl Store {
              AND version=package_version)"
         ))
         .bind(repo)
-        .bind(owners)
-        .bind(repos)
-        .bind(names)
-        .bind(kinds)
-        .bind(versions)
-        .execute(&self.pool)
+        .sqlite(concat!(registered!(),
+            "DELETE FROM vulnerabilities AS v WHERE EXISTS(SELECT 1 FROM registered r WHERE v.owner=stored AND v.repo=r.name)
+             AND ($1 IS NULL OR v.owner||'/'||v.repo=$1)
+             AND (owner,repo,package_name,ecosystem,package_version) NOT IN
+             (SELECT value,$3 ->> key,$4 ->> key,$5 ->> key,$6 ->> key FROM json_each($2))"))
+        .array(owners)
+        .array(repos)
+        .array(names)
+        .array(kinds)
+        .array(versions)
+        .execute()
         .await?;
         Ok(())
     }
@@ -319,7 +326,7 @@ impl Store {
         });
         let rows = columns(rows);
         let mut tx = self.pool.begin().await?;
-        let mut old = query(
+        let mut old = tx.query(
             "DELETE FROM vulnerabilities v USING UNNEST($1::text[], $2::text[], $3::text[], \
              $4::text[], $5::text[]) AS used (owner, repo, name, kind, version) \
              WHERE used.owner=v.owner AND used.repo=v.repo AND used.name=package_name \
@@ -329,17 +336,22 @@ impl Store {
              AND found.repo=v.repo AND found.name=package_name AND found.kind=ecosystem \
              AND found.version=package_version AND id=cve_id)",
         )
-        .bind(owners)
-        .bind(repos)
-        .bind(names)
-        .bind(kinds)
-        .bind(versions);
+        .sqlite("DELETE FROM vulnerabilities
+            WHERE (owner,repo,package_name,ecosystem,package_version) IN
+              (SELECT value,$2 ->> key,$3 ->> key,$4 ->> key,$5 ->> key FROM json_each($1))
+            AND (owner,repo,package_name,ecosystem,package_version,cve_id) NOT IN
+              (SELECT value,$7 ->> key,$8 ->> key,$9 ->> key,$10 ->> key,$11 ->> key FROM json_each($6))")
+        .array(owners)
+        .array(repos)
+        .array(names)
+        .array(kinds)
+        .array(versions);
         for column in &rows[..6] {
-            old = old.bind(column);
+            old = old.array(column);
         }
-        old.execute(&mut *tx).await?;
+        old.execute().await?;
         // Without its details, an advisory keeps what an earlier scan knew.
-        let mut new = query(
+        let mut new = tx.query(
             "INSERT INTO vulnerabilities AS v (owner, repo, package_name, ecosystem, \
              package_version, cve_id, summary, severity, advisory_url, fixed_in, first_seen_at, \
              last_seen_at) SELECT f.*, $11, $11 FROM UNNEST($1::text[], $2::text[], $3::text[], \
@@ -351,11 +363,21 @@ impl Store {
              advisory_url=EXCLUDED.advisory_url, \
              fixed_in=coalesce(nullif(EXCLUDED.fixed_in, ''), v.fixed_in), \
              last_seen_at=EXCLUDED.last_seen_at",
+        ).sqlite("INSERT INTO vulnerabilities AS v (owner, repo, package_name, ecosystem,
+             package_version, cve_id, summary, severity, advisory_url, fixed_in, first_seen_at, last_seen_at)
+             SELECT value,$2 ->> key,$3 ->> key,$4 ->> key,$5 ->> key,$6 ->> key,$7 ->> key,
+             $8 ->> key,$9 ->> key,$10 ->> key,$11,$11 FROM json_each($1) WHERE true
+             ON CONFLICT (owner, repo, package_name, ecosystem, package_version, cve_id)
+             DO UPDATE SET summary=coalesce(nullif(EXCLUDED.summary, ''), v.summary),
+             severity=coalesce(nullif(EXCLUDED.severity, 'unknown'), v.severity),
+             advisory_url=EXCLUDED.advisory_url,
+             fixed_in=coalesce(nullif(EXCLUDED.fixed_in, ''), v.fixed_in),
+             last_seen_at=EXCLUDED.last_seen_at"
         );
         for column in &rows {
-            new = new.bind(column);
+            new = new.array(column);
         }
-        new.bind(now).execute(&mut *tx).await?;
+        new.bind(now).execute().await?;
         tx.commit().await
     }
 }
@@ -366,28 +388,28 @@ struct Limit {
 }
 
 async fn list(State(app): State<App>, Query(page): Query<Limit>) -> Reply {
-    let rows = query_scalar::<_, Value>(concat!(
+    let rows = store(&app)?.pool.query_scalar::<Value>(sql!(
         registered!(),
-        "SELECT jsonb_build_object('owner', shown, 'repo', repo, 'package_name', package_name, \
+        "SELECT ", object, "('owner', shown, 'repo', repo, 'package_name', package_name, \
          'ecosystem', ecosystem, 'package_version', package_version, 'cve_id', cve_id, \
          'summary', summary, 'severity', severity, 'advisory_url', advisory_url, \
          'fixed_in', fixed_in, 'last_seen_at', last_seen_at) \
          FROM vulnerabilities JOIN registered r ON owner=stored AND repo=r.name \
-         ORDER BY coalesce(array_position(ARRAY['critical','high','moderate','low'], severity), 5), \
+         ORDER BY CASE severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'moderate' THEN 3 WHEN 'low' THEN 4 ELSE 5 END, \
          LOWER(package_name), id LIMIT $1"
     ))
     .bind(page.limit.unwrap_or(1000).clamp(1, 5000));
-    let rows = read(rows.fetch_all(&store(&app)?.pool)).await?;
+    let rows = read(rows.fetch_all()).await?;
     Ok(Json(rows).into_response())
 }
 
 async fn summary(State(app): State<App>) -> Reply {
-    let counts = query_as::<_, (String, i64)>(concat!(
+    let counts = store(&app)?.pool.query_as::<(String, i64)>(concat!(
         registered!(),
         "SELECT severity, count(*) FROM vulnerabilities \
          JOIN registered r ON owner=stored AND repo=r.name GROUP BY severity"
     ));
-    let counts = read(counts.fetch_all(&store(&app)?.pool)).await?;
+    let counts = read(counts.fetch_all()).await?;
     let mut found = json!({"total":counts.iter().map(|(_, n)| n).sum::<i64>(),
         "critical":0,"high":0,"moderate":0,"low":0,"unknown":0});
     for (severity, n) in counts {
@@ -412,24 +434,39 @@ struct Search {
 
 /// One row for each package of a repository, from a lockfile if one matches.
 async fn search(State(app): State<App>, Query(wanted): Query<Search>) -> Reply {
-    let rows = query_scalar::<_, Value>(concat!(
-        registered!(),
-        "SELECT jsonb_build_object('owner', shown, 'repo', repo, 'name', name, 'kind', kind, \
-         'version', version, 'file_path', file_path, 'is_dev', is_dev<>0) FROM (\
-         SELECT DISTINCT ON (shown, repo, kind, LOWER(p.name)) shown, p.* \
+    let rows = store(&app)?
+        .pool
+        .query_scalar::<Value>(sql!(
+            registered!(),
+            "SELECT ",
+            object,
+            "('owner', shown, 'repo', repo, 'name', name, 'kind', kind, \
+         'version', version, 'file_path', file_path, ",
+            [
+                "'is_dev', is_dev<>0",
+                "'is_dev', json(CASE WHEN is_dev<>0 THEN 'true' ELSE 'false' END)"
+            ],
+            ") FROM (\
+         SELECT row_number() OVER (PARTITION BY shown, repo, kind, LOWER(p.name) ORDER BY ",
+            ["file_path ~ $5", "file_path REGEXP $5"],
+            " DESC, id) AS position, shown, p.* \
          FROM package_manifests p JOIN registered r ON owner=stored AND repo=r.name \
-         WHERE strpos(LOWER(p.name), LOWER($1)) > 0 AND strpos(LOWER(version), LOWER($2)) > 0 \
-         AND ($3='' OR kind=$3) AND ($4::bool IS NULL OR (is_dev<>0)=$4) \
-         ORDER BY shown, repo, kind, LOWER(p.name), file_path ~ $5 DESC, id) found \
+         WHERE ",
+            ["strpos", "instr"],
+            "(LOWER(p.name), LOWER($1)) > 0 AND ",
+            ["strpos", "instr"],
+            "(LOWER(version), LOWER($2)) > 0 \
+         AND ($3='' OR kind=$3) AND (CAST($4 AS BOOL) IS NULL OR (is_dev<>0)=$4) \
+         ) found WHERE position=1 \
          ORDER BY LOWER(name), shown, repo, kind LIMIT $6"
-    ))
-    .bind(text(&wanted.name))
-    .bind(text(&wanted.version))
-    .bind(text(&wanted.kind))
-    .bind(wanted.is_dev)
-    .bind(lockfiles())
-    .bind(wanted.limit.unwrap_or(500).clamp(1, 2000));
-    let rows = read(rows.fetch_all(&store(&app)?.pool)).await?;
+        ))
+        .bind(text(&wanted.name))
+        .bind(text(&wanted.version))
+        .bind(text(&wanted.kind))
+        .bind(wanted.is_dev)
+        .bind(lockfiles())
+        .bind(wanted.limit.unwrap_or(500).clamp(1, 2000));
+    let rows = read(rows.fetch_all()).await?;
     Ok(Json(rows).into_response())
 }
 
@@ -438,4 +475,97 @@ pub(crate) fn routes() -> Router<App> {
         .route("/api/vulnerabilities", get(list))
         .route("/api/vulnerabilities/summary", get(summary))
         .route("/api/packages/search", get(search))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mithrandiff_core::{index::Source, inventory::Package};
+
+    #[tokio::test]
+    async fn sqlite_index_and_alerts() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("../migrations/sqlite/0001_schema.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let store = Store {
+            pool: crate::db::Pool::Lite(pool),
+        };
+        store
+            .pool
+            .query("INSERT INTO repos(owner,repo) VALUES ('demo','repo')")
+            .execute()
+            .await
+            .unwrap();
+        let repo = "demo/repo";
+        let missing = vec!["a.py".to_owned()];
+        assert_eq!(store.begin_index(repo).await.unwrap(), (false, vec![]));
+        store.finish_index(repo, false, &missing).await.unwrap();
+        assert_eq!(
+            store.begin_index(repo).await.unwrap(),
+            (false, missing.clone())
+        );
+        let file = Source {
+            path: "a.py".into(),
+            content: "import b".into(),
+        };
+        let mut summary = file.clone().without_summary();
+        summary.imports.insert("b.py".into());
+        summary
+            .calls
+            .insert(("entry".into(), "b.py".into(), "helper".into()));
+        summary
+            .external
+            .insert(("npm".into(), "demo/lib".into()), "sample".into());
+        store.save_files(repo, &[(file, summary)]).await.unwrap();
+        store.finish_index(repo, true, &[]).await.unwrap();
+        assert_eq!(store.indexed(repo).await.unwrap().len(), 1);
+        store.remove_files(repo, &missing).await.unwrap();
+        assert!(store.indexed(repo).await.unwrap().is_empty());
+        let packages = ["one", "two"].map(|name| Package {
+            name: name.into(),
+            kind: "npm",
+            version: "1.2.3".into(),
+            dev: false,
+            scan: true,
+        });
+        store
+            .save_packages(
+                repo,
+                &[("package.json".into(), packages.to_vec())],
+                Some(&vec!["package.json".into()]),
+            )
+            .await
+            .unwrap();
+        let listed = store.listed(Some(repo)).await.unwrap();
+        assert_eq!(listed.len(), 2);
+        let users = listed.iter().collect::<Vec<_>>();
+        let count = async || {
+            store
+                .pool
+                .query_scalar::<i64>("SELECT count(*) FROM vulnerabilities")
+                .fetch_one()
+                .await
+                .unwrap()
+        };
+        let alert = Alert::new(&json!({"id":"test","summary":"sample"}));
+        store
+            .save_alerts(&[(&users, vec![alert])], 1.)
+            .await
+            .unwrap();
+        assert_eq!(count().await, 2);
+        store.prune(None, &users[..1]).await.unwrap();
+        assert_eq!(count().await, 1);
+        store.save_alerts(&[(&users, vec![])], 2.).await.unwrap();
+        assert_eq!(count().await, 0);
+        crate::admin::save(&store, &[("one", "1".into()), ("two", "2".into())])
+            .await
+            .unwrap();
+        assert_eq!(store.setting("two").await.unwrap().as_deref(), Some("2"));
+    }
 }

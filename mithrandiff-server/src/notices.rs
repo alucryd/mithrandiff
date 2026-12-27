@@ -1,5 +1,6 @@
 //! Tells other services about finished reviews and indexes, at the addresses
 //! admins configured. A failure is logged and never holds up a review.
+use crate::db::sql;
 use crate::{
     Result, Shared,
     dashboard::{App, Body, Failure, Reply, done, random, store},
@@ -356,17 +357,19 @@ async fn edit<T>(
     change: impl FnOnce(&mut Vec<Value>) -> std::result::Result<T, Failure>,
 ) -> std::result::Result<T, Failure> {
     let mut tx = read(store.pool.begin()).await?;
-    let query = sqlx::query(
-        "INSERT INTO settings (key, value) VALUES ($1, '[]') ON CONFLICT (key) DO NOTHING",
-    );
-    read(query.bind(KEY).execute(&mut *tx)).await?;
-    let query = sqlx::query_scalar("SELECT value FROM settings WHERE key=$1 FOR UPDATE");
-    let stored: String = read(query.bind(KEY).fetch_one(&mut *tx)).await?;
+    let query = tx
+        .query("INSERT INTO settings (key, value) VALUES ($1, '[]') ON CONFLICT (key) DO NOTHING");
+    read(query.bind(KEY).execute()).await?;
+    let query = tx.query_scalar(sql!(
+        "SELECT value FROM settings WHERE key=$1",
+        [" FOR UPDATE", ""]
+    ));
+    let stored: String = read(query.bind(KEY).fetch_one()).await?;
     let mut hooks = entries(&stored);
     let result = change(&mut hooks)?;
-    let query = sqlx::query("UPDATE settings SET value=$2 WHERE key=$1");
+    let query = tx.query("UPDATE settings SET value=$2 WHERE key=$1");
     let query = query.bind(KEY).bind(json!(hooks).to_string());
-    read(query.execute(&mut *tx)).await?;
+    read(query.execute()).await?;
     read(tx.commit()).await?;
     Ok(result)
 }

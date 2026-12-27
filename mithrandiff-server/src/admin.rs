@@ -12,7 +12,6 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sqlx::query;
 use std::{collections::HashMap, sync::LazyLock};
 
 const OVERRIDES: &str = "global_review_overrides";
@@ -184,12 +183,19 @@ pub(crate) async fn save(store: &Store, values: &[(&str, String)]) -> Result<()>
         // PostgreSQL text cannot hold NUL.
         .map(|(key, value)| (key.to_string(), crate::store::text(value)))
         .unzip();
-    let query = query(
+    let query = store.pool.query(
         "INSERT INTO settings (key, value) SELECT * FROM unnest($1::text[], $2::text[]) \
          ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
     );
-    let query = query.bind(keys).bind(values);
-    read(query.execute(&store.pool)).await.map(|_| ())
+    let query = query
+        .sqlite(
+            "INSERT INTO settings(key, value)
+         SELECT value, $2 ->> key FROM json_each($1) WHERE true
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        )
+        .array(keys)
+        .array(values);
+    read(query.execute()).await.map(|_| ())
 }
 
 /// OpenRouter treats `a-4-5` and `a-4.5` as the same model.

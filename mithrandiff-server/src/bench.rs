@@ -122,10 +122,7 @@ async fn gather(options: &Collect) -> Result<Vec<Case>> {
     }
     let github = github(&options.github_api_url, &options.token, client()?)?;
     let get = async |path: &str, accept| github.get(path, &options.token, accept).await;
-    let store = match options.database_url.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(url) => Some(Store::open(url).await?),
-    };
+    let store = Store::configured(options.database_url.as_deref(), false).await?;
     let mut cases = vec![];
     let mut seen = 0;
     for page in 1.. {

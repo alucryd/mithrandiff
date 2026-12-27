@@ -4,6 +4,7 @@ mod bench;
 mod command;
 mod context;
 mod dashboard;
+mod db;
 mod delivery;
 mod dispatch;
 mod fetch;
@@ -28,6 +29,7 @@ mod rules;
 mod settings;
 mod skips;
 mod slots;
+mod sqlite;
 mod stats;
 mod store;
 mod tools;
@@ -244,18 +246,24 @@ async fn prepare(
     }
     let settings = Settings::new(&document, model.clone(), options.publish || local.is_some())?;
     settings.model.slots.resize(settings.slots);
-    let store = match options.database_url.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(url) => {
-            let store = store::Store::open(url).await?;
-            // The command line only uses what the server set up.
-            if local.is_none() {
-                store.migrate().await?;
-                dashboard::first_admin(&store, options.admin_password).await?;
-            }
-            Some(store)
+    let store = store::Store::configured(options.database_url.as_deref(), local.is_none()).await?;
+    if local.is_none()
+        && let Some(store) = &store
+    {
+        store.migrate().await?;
+        // A webhook-only SQLite server can start without dashboard credentials.
+        if matches!(store.pool, db::Pool::Pg(_))
+            || options.admin_password.is_some()
+            || options.mcp.is_some()
+            || cfg!(feature = "ui")
+            || options
+                .ui_dist
+                .as_ref()
+                .is_some_and(|p| !p.as_os_str().is_empty())
+        {
+            dashboard::first_admin(store, options.admin_password).await?;
         }
-    };
+    }
     let (tx, rx) = mpsc::channel(256);
     let (scans, indexed) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared {
@@ -301,22 +309,18 @@ async fn listen(mut options: Options) -> Result<()> {
     let document = yaml_serde::from_slice(&yaml).map_err(|_| "invalid deployment config")?;
     let secret = std::mem::take(&mut options.webhook_secret);
     let host = std::mem::take(&mut options.host);
-    let pages = options.ui_dist.take();
+    let pages = options
+        .ui_dist
+        .clone()
+        .filter(|p| !p.as_os_str().is_empty());
+    if let Some(pages) = &pages
+        && !pages.join("index.html").is_file()
+    {
+        return Err("MITHRANDIFF_UI_DIST has no index.html");
+    }
     let (port, mcp) = (options.port, options.mcp);
     let (publish, scan_interval) = (options.publish, options.scan_interval);
     let (shared, rx, indexed) = prepare(options, document, None).await?;
-    if mcp.is_some() && shared.store.is_none() {
-        return Err("MCP needs DATABASE_URL");
-    }
-    let pages = pages.filter(|p| !p.as_os_str().is_empty());
-    if let Some(pages) = &pages {
-        if shared.store.is_none() {
-            return Err("the dashboard needs DATABASE_URL");
-        }
-        if !pages.join("index.html").is_file() {
-            return Err("MITHRANDIFF_UI_DIST has no index.html");
-        }
-    }
     let endpoint = webhook::Endpoint {
         shared: shared.clone(),
         secret: secret.into(),

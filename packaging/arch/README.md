@@ -70,7 +70,7 @@ Keep both files owned by root with mode 0600. Pacman preserves local edits.
   `llm.model`. The [server guide](../../docs/guide.md#run-a-read-only-server)
   explains the settings.
 - `/etc/mithrandiff/mithrandiff.env` holds the webhook secret, GitHub credentials,
-  optional model key and [database URL](../../docs/guide.md#set-up-the-database). For a GitHub App, install the PEM where the service
+  first admin password, optional model key and optional [database URL](../../docs/guide.md#set-up-the-database). For a GitHub App, install the PEM where the service
   account can read it, then set
   `MITHRANDIFF_GITHUB_PRIVATE_KEY=@/etc/mithrandiff/github.pem`.
 
@@ -78,8 +78,9 @@ Keep both files owned by root with mode 0600. Pacman preserves local edits.
 sudo install -o root -g mithrandiff -m 0640 github.pem /etc/mithrandiff/github.pem
 ```
 
-The binary contains the dashboard and serves it on the same port once
-`DATABASE_URL` is set. Give people access through your HTTPS reverse proxy.
+The binary serves the dashboard on the same port. Set `ADMIN_PASSWORD` for the
+first start. The service uses SQLite in `/var/lib/mithrandiff/_app.db` by default.
+Set `DATABASE_URL` for PostgreSQL. Give people access through your HTTPS reverse proxy.
 [What the dashboard can do](../../docs/guide.md#try-the-dashboard) also depends on
 `--publish`.
 

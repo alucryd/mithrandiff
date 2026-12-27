@@ -1,6 +1,6 @@
 //! The database, which can be one that the Python server used before.
-// shortcut: PostgreSQL only. SQLite needs a second implementation, because it
-// splits these tables across `_app.db` and one file per repository.
+use crate::db::sql;
+use crate::db::{Pool, Transaction};
 use crate::{
     Result,
     command::{Actor, Inline},
@@ -21,7 +21,7 @@ use mithrandiff_core::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{
-    PgPool, Postgres, SqlSafeStr, Transaction,
+    SqlSafeStr,
     migrate::{MigrateError, Migration, MigrationType, Migrator},
     postgres::PgPoolOptions,
 };
@@ -35,7 +35,7 @@ use std::{
 pub(crate) const PLATFORM: &str = "github";
 
 pub(crate) struct Store {
-    pub pool: PgPool,
+    pub pool: Pool,
 }
 
 #[derive(Default)]
@@ -189,9 +189,26 @@ pub(crate) fn coordinates(pr: &PullRequest) -> Result<(&str, &str, i32)> {
 }
 
 impl Store {
+    /// Only the server creates a database. CLI commands can also run standalone.
+    pub async fn configured(url: Option<&str>, server: bool) -> Result<Option<Self>> {
+        match url.map(str::trim).filter(|url| !url.is_empty()) {
+            Some(url) => Self::open(url).await.map(Some),
+            None if server
+                || crate::sqlite::path()
+                    .try_exists()
+                    .map_err(|_| "cannot access SQLite database")? =>
+            {
+                Ok(Some(Self {
+                    pool: Pool::Lite(crate::sqlite::open(server).await?),
+                }))
+            }
+            None => Ok(None),
+        }
+    }
+
     pub async fn open(url: &str) -> Result<Self> {
         if !url.starts_with("postgresql://") && !url.starts_with("postgres://") {
-            return Err("DATABASE_URL must be a PostgreSQL URL. SQLite is not supported yet");
+            return Err("DATABASE_URL must be a PostgreSQL URL. Leave it unset for SQLite");
         }
         let pool = PgPoolOptions::new()
             .max_connections(4)
@@ -199,11 +216,17 @@ impl Store {
             .connect(url)
             .await
             .map_err(failed)?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool: Pool::Pg(pool),
+        })
     }
 
     /// Create or update the tables, whether Python or an older version made them.
     pub async fn migrate(&self) -> Result<()> {
+        let pool = match &self.pool {
+            Pool::Pg(pool) => pool,
+            Pool::Lite(pool) => return crate::sqlite::migrate(pool).await,
+        };
         // Released ones must never change, not even a comment. Add another instead.
         let migrations = [
             (
@@ -232,9 +255,7 @@ impl Store {
             let sql = sql.into_sql_str();
             Migration::new(version, name.into(), MigrationType::Simple, sql, false)
         });
-        let done = Migrator::with_migrations(migrations.into())
-            .run(&self.pool)
-            .await;
+        let done = Migrator::with_migrations(migrations.into()).run(pool).await;
         done.map_err(|error| match error {
             MigrateError::Execute(e) | MigrateError::ExecuteMigration(e, _) => {
                 failed(e);
@@ -245,8 +266,9 @@ impl Store {
     }
 
     pub async fn has_admin(&self) -> Result<bool> {
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE is_admin)")
-            .fetch_one(&self.pool)
+        self.pool
+            .query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE is_admin)")
+            .fetch_one()
             .await
             .map_err(failed)
     }
@@ -264,39 +286,44 @@ impl Store {
             None => format!("legacy:{}", skip.repo.to_lowercase()),
         };
         // Python marks what was deleted, which a waiting review must not bring back.
-        let insert = sqlx::query(
-            "INSERT INTO webhook_skips (created_at, platform, repository, pr_number, event, \
+        let insert = self
+            .pool
+            .query(
+                "INSERT INTO webhook_skips (created_at, platform, repository, pr_number, event, \
              filter_name, reason, delivery_hash, installation_id) \
              SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9 WHERE $10 > $1 - 86400 \
              AND NOT EXISTS (SELECT 1 FROM webhook_skip_deletions \
-             WHERE scope_hash = ANY($11) AND deleted_at >= $10) \
+             WHERE scope_hash IN ($11,$12) AND deleted_at >= $10) \
              ON CONFLICT (platform, repository, delivery_hash) DO NOTHING",
-        )
-        .bind(now()?)
-        .bind(PLATFORM)
-        .bind(&skip.repo)
-        .bind(skip.number)
-        .bind(&skip.event)
-        .bind(filter)
-        .bind(reason)
-        .bind((!skip.delivery.is_empty()).then(|| hash(&skip.delivery)))
-        .bind(skip.installation)
-        .bind(skip.received)
-        .bind([hash(&format!("{PLATFORM}:{}", skip.repo)), hash(&scope)]);
-        insert.execute(&self.pool).await.map_err(failed)?;
-        let prune = sqlx::query(
+            )
+            .bind(now()?)
+            .bind(PLATFORM)
+            .bind(&skip.repo)
+            .bind(skip.number)
+            .bind(&skip.event)
+            .bind(filter)
+            .bind(reason)
+            .bind((!skip.delivery.is_empty()).then(|| hash(&skip.delivery)))
+            .bind(skip.installation)
+            .bind(skip.received)
+            .bind(hash(&format!("{PLATFORM}:{}", skip.repo)))
+            .bind(hash(&scope));
+        insert.execute().await.map_err(failed)?;
+        let prune = self.pool.query(
             "DELETE FROM webhook_skips WHERE id NOT IN \
              (SELECT id FROM webhook_skips ORDER BY created_at DESC, id DESC LIMIT 500)",
         );
-        prune.execute(&self.pool).await.map_err(failed)?;
+        prune.execute().await.map_err(failed)?;
         Ok(())
     }
 
     /// Settings admins changed in the dashboard.
     pub async fn dashboard(&self, repo: &str) -> Result<Dashboard> {
         let (owner, name) = repo.split_once('/').unwrap_or_default();
-        let query = sqlx::query_as(
-            "SELECT (SELECT value FROM settings WHERE key='global_review_overrides'), \
+        let query = self
+            .pool
+            .query_as(
+                "SELECT (SELECT value FROM settings WHERE key='global_review_overrides'), \
              (SELECT value FROM settings WHERE key='review_model'), \
              (SELECT value FROM settings WHERE key='security_model'), \
              (SELECT value FROM settings WHERE key='review_thinking_mode'), \
@@ -307,11 +334,11 @@ impl Store {
              (SELECT value FROM settings WHERE key='indexing_model'), \
              (SELECT value FROM settings WHERE key='indexing_temperature'), \
              (SELECT base_branch_policy FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3)",
-        )
-        .bind(PLATFORM)
-        .bind(owner)
-        .bind(name)
-        .fetch_one(&self.pool);
+            )
+            .bind(PLATFORM)
+            .bind(owner)
+            .bind(name)
+            .fetch_one();
         // Webhooks wait for this and GitHub gives up after 10 seconds.
         let (
             overrides,
@@ -349,12 +376,12 @@ impl Store {
     /// Names of the packages in the repository's index.
     pub async fn packages(&self, pr: &PullRequest) -> Result<Vec<String>> {
         let (owner, repo, _) = coordinates(pr)?;
-        let query = sqlx::query_scalar(
-            "SELECT DISTINCT name FROM package_manifests WHERE owner=$1 AND repo=$2",
-        )
-        .bind(owner)
-        .bind(repo)
-        .fetch_all(&self.pool);
+        let query = self
+            .pool
+            .query_scalar("SELECT DISTINCT name FROM package_manifests WHERE owner=$1 AND repo=$2")
+            .bind(owner)
+            .bind(repo)
+            .fetch_all();
         let mut names: Vec<String> = tokio::time::timeout(Duration::from_secs(20), query)
             .await
             .map_err(|_| "database timed out")?
@@ -368,16 +395,18 @@ impl Store {
     /// one, and the ten suggestions with the most samples.
     pub async fn guidance(&self, pr: &PullRequest) -> Result<Vec<String>> {
         let (owner, repo, _) = coordinates(pr)?;
-        let query = sqlx::query_scalar(
-            "SELECT text FROM (SELECT *, source='manual' written, row_number() OVER \
+        let query = self
+            .pool
+            .query_scalar(
+                "SELECT text FROM (SELECT *, source='manual' written, row_number() OVER \
              (PARTITION BY source='manual' ORDER BY sample_count DESC, id) place FROM rules \
              WHERE state='active' AND ((owner='' AND repo='') OR (owner=$1 AND repo=$2))) r \
              WHERE written OR place<=10 \
              ORDER BY written DESC, CASE WHEN written THEN owner<>'' END, place",
-        )
-        .bind(owner)
-        .bind(repo)
-        .fetch_all(&self.pool);
+            )
+            .bind(owner)
+            .bind(repo)
+            .fetch_all();
         let rules: Vec<String> = tokio::time::timeout(Duration::from_secs(20), query)
             .await
             .map_err(|_| "database timed out")?
@@ -391,7 +420,7 @@ impl Store {
     pub async fn reply(&self, pr: &PullRequest, actor: &Actor, on: &Inline) -> Result<()> {
         let (owner, repo, number) = coordinates(pr)?;
         let id = |n: u64| i64::try_from(n).unwrap_or_default();
-        sqlx::query(
+        self.pool.query(
             "INSERT INTO pr_replies (owner, repo, pr_number, pr_url, author, author_avatar_url, \
              body, comment_path, comment_line, github_comment_id, in_reply_to_id, created_at) \
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
@@ -408,7 +437,7 @@ impl Store {
         .bind(id(on.comment))
         .bind(id(on.parent.unwrap_or_default()))
         .bind(now()?)
-        .execute(&self.pool)
+        .execute()
         .await
         .map(|_| ())
         .map_err(failed)
@@ -425,64 +454,72 @@ impl Store {
     ) -> Result<()> {
         let (owner, repo, number) = coordinates(pr)?;
         let (category, severity, title) = metadata(thread);
-        sqlx::query(
-            "INSERT INTO feedback_events (owner, repo, pr_number, pr_url, comment_path, \
+        self.pool
+            .query(
+                "INSERT INTO feedback_events (owner, repo, pr_number, pr_url, comment_path, \
              comment_line, comment_category, comment_severity, comment_title, signal, actor, \
              created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'rejected',$10,$11)",
-        )
-        .bind(owner)
-        .bind(repo)
-        .bind(number)
-        .bind(url)
-        .bind(&thread.path)
-        .bind(int(thread.line))
-        .bind(category)
-        .bind(severity)
-        .bind(text(&title))
-        .bind(actor)
-        .bind(now()?)
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
-        .map_err(failed)
+            )
+            .bind(owner)
+            .bind(repo)
+            .bind(number)
+            .bind(url)
+            .bind(&thread.path)
+            .bind(int(thread.line))
+            .bind(category)
+            .bind(severity)
+            .bind(text(&title))
+            .bind(actor)
+            .bind(now()?)
+            .execute()
+            .await
+            .map(|_| ())
+            .map_err(failed)
     }
 
     /// The user with this name and their password hash.
     pub async fn credentials(&self, name: &str) -> Result<Option<(User, String)>> {
-        let row: Option<(i32, String, bool, String, String)> = sqlx::query_as(
-            "SELECT id, username, is_admin, theme, password_hash FROM users WHERE username=$1",
-        )
-        .bind(text(name))
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(failed)?;
+        let row: Option<(i32, String, bool, String, String)> = self
+            .pool
+            .query_as(
+                "SELECT id, username, is_admin, theme, password_hash FROM users WHERE username=$1",
+            )
+            .bind(text(name))
+            .fetch_optional()
+            .await
+            .map_err(failed)?;
         Ok(row.map(|(id, name, admin, theme, hash)| ((id, name, admin, theme).into(), hash)))
     }
 
     pub async fn session(&self, token: &str) -> Result<Option<User>> {
-        let row: Option<Account> = sqlx::query_as(
-            "SELECT u.id, u.username, u.is_admin, u.theme FROM sessions s \
-             JOIN users u ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>NOW()",
-        )
-        .bind(token)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(failed)?;
+        let row: Option<Account> = self
+            .pool
+            .query_as(sql!(
+                "SELECT u.id, u.username, u.is_admin, u.theme FROM sessions s \
+             JOIN users u ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>",
+                now
+            ))
+            .bind(token)
+            .fetch_optional()
+            .await
+            .map_err(failed)?;
         Ok(row.map(Into::into))
     }
 
     /// The current owner of an MCP key, and whether it may change anything.
     pub async fn key_owner(&self, hash: &str) -> Result<Option<(User, bool)>> {
-        let row: Option<(i32, String, bool, String, String)> = sqlx::query_as(
-            "SELECT u.id, u.username, u.is_admin, u.theme, k.access FROM mcp_api_keys k \
+        let row: Option<(i32, String, bool, String, String)> = self
+            .pool
+            .query_as(
+                "SELECT u.id, u.username, u.is_admin, u.theme, k.access FROM mcp_api_keys k \
              JOIN users u ON u.id=k.user_id \
              WHERE k.token_hash=$1 AND (k.expires_at IS NULL OR k.expires_at>$2)",
-        )
-        .bind(hash)
-        .bind(now()?)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(failed)?;
+            )
+            .bind(hash)
+            .bind(now()?)
+            .fetch_optional()
+            .await
+            .map_err(failed)?;
         Ok(row.map(|(id, name, admin, theme, access)| {
             let writes = admin && access == "read-write";
             ((id, name, admin, theme).into(), writes)
@@ -491,25 +528,52 @@ impl Store {
 
     pub async fn sign_in(&self, user: i32, token: &str, seconds: u32) -> Result<()> {
         let now = now()?;
-        sqlx::query(
-            "WITH seen AS (UPDATE users SET last_login_at=$3 WHERE id=$2), \
+        if let Pool::Lite(pool) = &self.pool {
+            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(failed)?;
+            sqlx::query("UPDATE users SET last_login_at=$1 WHERE id=$2")
+                .bind(now)
+                .bind(user)
+                .execute(&mut *tx)
+                .await
+                .map_err(failed)?;
+            sqlx::query("DELETE FROM sessions WHERE expires_at<=$1")
+                .bind(now)
+                .execute(&mut *tx)
+                .await
+                .map_err(failed)?;
+            sqlx::query(
+                "INSERT INTO sessions(token,user_id,created_at,expires_at) VALUES ($1,$2,$3,$4)",
+            )
+            .bind(token)
+            .bind(user)
+            .bind(now)
+            .bind(now + f64::from(seconds))
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+            return tx.commit().await.map_err(failed);
+        }
+        self.pool
+            .query(
+                "WITH seen AS (UPDATE users SET last_login_at=$3 WHERE id=$2), \
              expired AS (DELETE FROM sessions WHERE expires_at<=NOW()) \
              INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2,to_timestamp($4))",
-        )
-        .bind(token)
-        .bind(user)
-        .bind(now)
-        .bind(now + f64::from(seconds))
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
-        .map_err(failed)
+            )
+            .bind(token)
+            .bind(user)
+            .bind(now)
+            .bind(now + f64::from(seconds))
+            .execute()
+            .await
+            .map(|_| ())
+            .map_err(failed)
     }
 
     pub async fn sign_out(&self, token: &str) -> Result<()> {
-        sqlx::query("DELETE FROM sessions WHERE token=$1")
+        self.pool
+            .query("DELETE FROM sessions WHERE token=$1")
             .bind(token)
-            .execute(&self.pool)
+            .execute()
             .await
             .map(|_| ())
             .map_err(failed)
@@ -517,42 +581,45 @@ impl Store {
 
     /// End a user's sessions, except the one with this token.
     pub async fn end_sessions(&self, user: i32, keep: Option<&str>) -> Result<()> {
-        sqlx::query("DELETE FROM sessions WHERE user_id=$1 AND token IS DISTINCT FROM $2")
+        self.pool
+            .query("DELETE FROM sessions WHERE user_id=$1 AND token IS DISTINCT FROM $2")
             .bind(user)
             .bind(keep)
-            .execute(&self.pool)
+            .execute()
             .await
             .map(|_| ())
             .map_err(failed)
     }
 
     pub async fn set_password(&self, user: i32, hash: &str) -> Result<()> {
-        sqlx::query("UPDATE users SET password_hash=$2 WHERE id=$1")
+        self.pool
+            .query("UPDATE users SET password_hash=$2 WHERE id=$1")
             .bind(user)
             .bind(hash)
-            .execute(&self.pool)
+            .execute()
             .await
             .map(|_| ())
             .map_err(failed)
     }
 
     pub async fn set_theme(&self, user: i32, theme: &str) -> Result<()> {
-        sqlx::query("UPDATE users SET theme=$2 WHERE id=$1")
+        self.pool
+            .query("UPDATE users SET theme=$2 WHERE id=$1")
             .bind(user)
             .bind(theme)
-            .execute(&self.pool)
+            .execute()
             .await
             .map(|_| ())
             .map_err(failed)
     }
 
     pub async fn users(&self) -> Result<Vec<User>> {
-        let rows: Vec<(i32, String, bool, String, f64)> = sqlx::query_as(
-            "SELECT id, username, is_admin, theme, last_login_at FROM users ORDER BY id",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(failed)?;
+        let rows: Vec<(i32, String, bool, String, f64)> = self
+            .pool
+            .query_as("SELECT id, username, is_admin, theme, last_login_at FROM users ORDER BY id")
+            .fetch_all()
+            .await
+            .map_err(failed)?;
         Ok(rows
             .into_iter()
             .map(|(id, name, admin, theme, seen)| User {
@@ -564,38 +631,42 @@ impl Store {
 
     /// None if the name is taken.
     pub async fn create_user(&self, name: &str, hash: &str, admin: bool) -> Result<Option<User>> {
-        let row: Option<Account> = sqlx::query_as(
-            "INSERT INTO users (username, password_hash, is_admin) VALUES ($1,$2,$3) \
+        let row: Option<Account> = self
+            .pool
+            .query_as(
+                "INSERT INTO users (username, password_hash, is_admin) VALUES ($1,$2,$3) \
              ON CONFLICT (username) DO NOTHING RETURNING id, username, is_admin, theme",
-        )
-        .bind(text(name))
-        .bind(hash)
-        .bind(admin)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(failed)?;
+            )
+            .bind(text(name))
+            .bind(hash)
+            .bind(admin)
+            .fetch_optional()
+            .await
+            .map_err(failed)?;
         Ok(row.map(Into::into))
     }
 
     /// Their sessions and keys go with them.
     pub async fn delete_user(&self, user: i32) -> Result<()> {
-        sqlx::query("DELETE FROM users WHERE id=$1")
+        self.pool
+            .query("DELETE FROM users WHERE id=$1")
             .bind(user)
-            .execute(&self.pool)
+            .execute()
             .await
             .map(|_| ())
             .map_err(failed)
     }
 
     pub async fn keys(&self, user: i32) -> Result<Vec<Key>> {
-        sqlx::query_as(
-            "SELECT id, name, access, created_at, expires_at FROM mcp_api_keys \
+        self.pool
+            .query_as(
+                "SELECT id, name, access, created_at, expires_at FROM mcp_api_keys \
              WHERE user_id=$1 ORDER BY created_at DESC",
-        )
-        .bind(user)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(failed)
+            )
+            .bind(user)
+            .fetch_all()
+            .await
+            .map_err(failed)
     }
 
     pub async fn create_key(
@@ -608,45 +679,49 @@ impl Store {
         days: Option<u32>,
     ) -> Result<()> {
         let now = now()?;
-        sqlx::query(
-            "INSERT INTO mcp_api_keys (id, token_hash, user_id, name, access, created_at, \
+        self.pool
+            .query(
+                "INSERT INTO mcp_api_keys (id, token_hash, user_id, name, access, created_at, \
              expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-        )
-        .bind(id)
-        .bind(hash)
-        .bind(user)
-        .bind(text(name))
-        .bind(access)
-        .bind(now)
-        .bind(days.map(|d| now + f64::from(d) * 86400.0))
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
-        .map_err(failed)
+            )
+            .bind(id)
+            .bind(hash)
+            .bind(user)
+            .bind(text(name))
+            .bind(access)
+            .bind(now)
+            .bind(days.map(|d| now + f64::from(d) * 86400.0))
+            .execute()
+            .await
+            .map(|_| ())
+            .map_err(failed)
     }
 
     /// Whether the user had this key.
     pub async fn revoke_key(&self, user: i32, id: &str) -> Result<bool> {
-        sqlx::query("DELETE FROM mcp_api_keys WHERE user_id=$1 AND id=$2")
+        self.pool
+            .query("DELETE FROM mcp_api_keys WHERE user_id=$1 AND id=$2")
             .bind(user)
             .bind(text(id))
-            .execute(&self.pool)
+            .execute()
             .await
-            .map(|done| done.rows_affected() > 0)
+            .map(|done| done > 0)
             .map_err(failed)
     }
 
     pub async fn setting(&self, key: &str) -> Result<Option<String>> {
-        sqlx::query_scalar("SELECT value FROM settings WHERE key=$1")
+        self.pool
+            .query_scalar("SELECT value FROM settings WHERE key=$1")
             .bind(key)
-            .fetch_optional(&self.pool)
+            .fetch_optional()
             .await
             .map_err(failed)
     }
 
     pub async fn repo_count(&self) -> Result<i64> {
-        sqlx::query_scalar("SELECT COUNT(*) FROM repos")
-            .fetch_one(&self.pool)
+        self.pool
+            .query_scalar("SELECT COUNT(*) FROM repos")
+            .fetch_one()
             .await
             .map_err(failed)
     }
@@ -668,8 +743,9 @@ impl Store {
         } else {
             "open"
         };
-        sqlx::query(
-            "INSERT INTO pull_requests (owner, repo, number, author, title, url, state, draft, \
+        self.pool
+            .query(
+                "INSERT INTO pull_requests (owner, repo, number, author, title, url, state, draft, \
              created_at, updated_at, merged_at, closed_at) \
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) \
              ON CONFLICT (owner, repo, number) DO UPDATE SET \
@@ -680,23 +756,23 @@ impl Store {
              created_at=COALESCE(NULLIF(pull_requests.created_at,0), excluded.created_at), \
              merged_at=COALESCE(NULLIF(excluded.merged_at,0), pull_requests.merged_at), \
              closed_at=COALESCE(NULLIF(excluded.closed_at,0), pull_requests.closed_at)",
-        )
-        .bind(owner)
-        .bind(repo)
-        .bind(number)
-        .bind(string(&details["user"]["login"]))
-        .bind(string(&details["title"]))
-        .bind(string(&details["html_url"]))
-        .bind(state)
-        .bind(i32::from(details["draft"] == true))
-        .bind(moment(&details["created_at"]).unwrap_or(now))
-        .bind(moment(&details["updated_at"]).unwrap_or(now))
-        .bind(moment(&details["merged_at"]).unwrap_or_default())
-        .bind(moment(&details["closed_at"]).unwrap_or_default())
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
-        .map_err(failed)
+            )
+            .bind(owner)
+            .bind(repo)
+            .bind(number)
+            .bind(string(&details["user"]["login"]))
+            .bind(string(&details["title"]))
+            .bind(string(&details["html_url"]))
+            .bind(state)
+            .bind(i32::from(details["draft"] == true))
+            .bind(moment(&details["created_at"]).unwrap_or(now))
+            .bind(moment(&details["updated_at"]).unwrap_or(now))
+            .bind(moment(&details["merged_at"]).unwrap_or_default())
+            .bind(moment(&details["closed_at"]).unwrap_or_default())
+            .execute()
+            .await
+            .map(|_| ())
+            .map_err(failed)
     }
 
     /// Someone was asked for a review. The first time counts, but an estimate
@@ -709,40 +785,42 @@ impl Store {
         estimate: bool,
     ) -> Result<()> {
         let (owner, repo, number) = coordinates(pr)?;
-        sqlx::query(
-            "INSERT INTO pr_reviewers (owner, repo, pr_number, reviewer, requested_at) \
+        self.pool
+            .query(
+                "INSERT INTO pr_reviewers (owner, repo, pr_number, reviewer, requested_at) \
              VALUES ($1,$2,$3,$4,$5) \
              ON CONFLICT (owner, repo, pr_number, reviewer) DO UPDATE SET \
              requested_at=excluded.requested_at WHERE pr_reviewers.requested_at=0 \
              OR (NOT $6 AND excluded.requested_at<pr_reviewers.requested_at)",
-        )
-        .bind(owner)
-        .bind(repo)
-        .bind(number)
-        .bind(reviewer)
-        .bind(at)
-        .bind(estimate)
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
-        .map_err(failed)
+            )
+            .bind(owner)
+            .bind(repo)
+            .bind(number)
+            .bind(reviewer)
+            .bind(at)
+            .bind(estimate)
+            .execute()
+            .await
+            .map(|_| ())
+            .map_err(failed)
     }
 
     /// Forget a request nobody answered.
     pub async fn unrequested(&self, pr: &PullRequest, reviewer: &str) -> Result<()> {
         let (owner, repo, number) = coordinates(pr)?;
-        sqlx::query(
-            "DELETE FROM pr_reviewers WHERE owner=$1 AND repo=$2 AND pr_number=$3 \
+        self.pool
+            .query(
+                "DELETE FROM pr_reviewers WHERE owner=$1 AND repo=$2 AND pr_number=$3 \
              AND reviewer=$4 AND responded_at=0",
-        )
-        .bind(owner)
-        .bind(repo)
-        .bind(number)
-        .bind(reviewer)
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
-        .map_err(failed)
+            )
+            .bind(owner)
+            .bind(repo)
+            .bind(number)
+            .bind(reviewer)
+            .execute()
+            .await
+            .map(|_| ())
+            .map_err(failed)
     }
 
     /// A person's review: the first answer and the latest state.
@@ -756,13 +834,13 @@ impl Store {
     ) -> Result<()> {
         let (owner, repo, number) = coordinates(pr)?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        sqlx::query(
-            "INSERT INTO pr_reviewers (owner, repo, pr_number, reviewer, responded_at, state, \
+        tx.query(
+            sql!("INSERT INTO pr_reviewers (owner, repo, pr_number, reviewer, responded_at, state, \
              bare_approval) VALUES ($1,$2,$3,$4,$5,$6,$7) \
              ON CONFLICT (owner, repo, pr_number, reviewer) DO UPDATE SET responded_at= \
-             LEAST(COALESCE(NULLIF(pr_reviewers.responded_at,0), excluded.responded_at), excluded.responded_at), \
+             ", ["LEAST","min"], "(COALESCE(NULLIF(pr_reviewers.responded_at,0), excluded.responded_at), excluded.responded_at), \
              state=COALESCE(NULLIF(excluded.state,''), pr_reviewers.state), \
-             bare_approval=excluded.bare_approval",
+             bare_approval=excluded.bare_approval"),
         )
         .bind(owner)
         .bind(repo)
@@ -771,10 +849,10 @@ impl Store {
         .bind(at)
         .bind(state)
         .bind(i32::from(bare))
-        .execute(&mut *tx)
+        .execute()
         .await
         .map_err(failed)?;
-        sqlx::query(
+        tx.query(
             "UPDATE pull_requests SET first_review_at=$4 WHERE owner=$1 AND repo=$2 \
              AND number=$3 AND (first_review_at=0 OR first_review_at>$4)",
         )
@@ -782,7 +860,7 @@ impl Store {
         .bind(repo)
         .bind(number)
         .bind(at)
-        .execute(&mut *tx)
+        .execute()
         .await
         .map_err(failed)?;
         tx.commit().await.map_err(failed)
@@ -809,7 +887,7 @@ impl Store {
         let [additions, deletions, files] = done.size.map(int);
         let mut tx = self.pool.begin().await.map_err(failed)?;
         // Some events lack the ID and avatar. Keep the ones we have.
-        let person: i32 = sqlx::query_scalar(
+        let person: i32 = tx.query_scalar(
             "INSERT INTO contributors (provider, external_login, external_id, avatar_url, is_bot, \
              created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$6) \
              ON CONFLICT (provider, external_login) DO UPDATE SET \
@@ -823,37 +901,37 @@ impl Store {
         .bind(user["avatar_url"].as_str().unwrap_or_default())
         .bind(done.bot)
         .bind(now)
-        .fetch_one(&mut *tx)
+        .fetch_one()
         .await
         .map_err(failed)?;
-        let new = sqlx::query(
-            "INSERT INTO contributions (contributor_id, owner, repo, kind, external_key, \
+        let new = tx
+            .query(
+                "INSERT INTO contributions (contributor_id, owner, repo, kind, external_key, \
              pr_number, title, additions, deletions, changed_files, merged, event_at, event_day, \
              created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) \
              ON CONFLICT (owner, repo, kind, external_key) DO NOTHING",
-        )
-        .bind(person)
-        .bind(owner)
-        .bind(repo)
-        .bind(done.kind)
-        .bind(&done.key)
-        .bind(int(done.number))
-        .bind(text(done.title))
-        .bind(additions)
-        .bind(deletions)
-        .bind(files)
-        .bind(done.merged)
-        .bind(done.at)
-        .bind(&day)
-        .bind(now)
-        .execute(&mut *tx)
-        .await
-        .map_err(failed)?
-        .rows_affected()
+            )
+            .bind(person)
+            .bind(owner)
+            .bind(repo)
+            .bind(done.kind)
+            .bind(&done.key)
+            .bind(int(done.number))
+            .bind(text(done.title))
+            .bind(additions)
+            .bind(deletions)
+            .bind(files)
+            .bind(done.merged)
+            .bind(done.at)
+            .bind(&day)
+            .bind(now)
+            .execute()
+            .await
+            .map_err(failed)?
             == 1;
         if new {
             let of = |kind| i32::from(done.kind == kind);
-            sqlx::query(
+            tx.query(
                 "INSERT INTO contribution_days (contributor_id, day, commits, prs_opened, \
                  prs_merged, reviews, total) VALUES ($1,$2,$3,$4,$5,$6,1) \
                  ON CONFLICT (contributor_id, day) DO UPDATE SET \
@@ -869,12 +947,12 @@ impl Store {
             .bind(of("pr_opened"))
             .bind(of("pr_merged"))
             .bind(of("review"))
-            .execute(&mut *tx)
+            .execute()
             .await
             .map_err(failed)?;
         } else {
             // A push can change the title and size.
-            sqlx::query(
+            tx.query(
                 "UPDATE contributions SET title=$5, additions=$6, deletions=$7, changed_files=$8, \
                  merged=$9 WHERE owner=$1 AND repo=$2 AND kind=$3 AND external_key=$4",
             )
@@ -887,7 +965,7 @@ impl Store {
             .bind(deletions)
             .bind(files)
             .bind(done.merged)
-            .execute(&mut *tx)
+            .execute()
             .await
             .map_err(failed)?;
         }
@@ -905,16 +983,17 @@ impl Store {
     ) -> Result<bool> {
         let (owner, repo, number) = coordinates(pr)?;
         let mut tx = self.rules(pr).await?;
-        let known: Vec<(String, String, i32, String)> = sqlx::query_as(
-            "SELECT signal, comment_path, comment_line, comment_title FROM feedback_events \
+        let known: Vec<(String, String, i32, String)> = tx
+            .query_as(
+                "SELECT signal, comment_path, comment_line, comment_title FROM feedback_events \
              WHERE owner=$1 AND repo=$2 AND pr_number=$3",
-        )
-        .bind(owner)
-        .bind(repo)
-        .bind(number)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(failed)?;
+            )
+            .bind(owner)
+            .bind(repo)
+            .bind(number)
+            .fetch_all()
+            .await
+            .map_err(failed)?;
         if known
             .iter()
             .any(|(signal, ..)| signal == "accepted" || signal == "human_review")
@@ -931,7 +1010,7 @@ impl Store {
         };
         let now = now()?;
         for event in findings.iter().filter(|e| !rejected(e)).chain(&human) {
-            sqlx::query(
+            tx.query(
                 "INSERT INTO feedback_events (owner, repo, pr_number, pr_url, comment_path, \
                  comment_line, comment_category, comment_severity, comment_title, signal, actor, \
                  pr_author, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
@@ -949,7 +1028,7 @@ impl Store {
             .bind(&event.actor)
             .bind(&merge.author)
             .bind(now)
-            .execute(&mut *tx)
+            .execute()
             .await
             .map_err(failed)?;
         }
@@ -973,25 +1052,27 @@ impl Store {
         authors: bool,
     ) -> Result<(Vec<HumanComment>, Vec<Decided>)> {
         let (owner, repo, _) = coordinates(pr)?;
-        let comments: Vec<(String, i32, String, String)> = sqlx::query_as(
-            "SELECT comment_path, comment_line, actor, comment_title FROM \
+        let comments: Vec<(String, i32, String, String)> = self
+            .pool
+            .query_as(
+                "SELECT comment_path, comment_line, actor, comment_title FROM \
              (SELECT * FROM feedback_events WHERE owner=$1 AND repo=$2 \
              ORDER BY created_at DESC LIMIT 500) recent \
              WHERE signal='human_review' ORDER BY created_at DESC, id",
-        )
-        .bind(owner)
-        .bind(repo)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(failed)?;
-        let decided: Vec<(String, String)> = sqlx::query_as(
+            )
+            .bind(owner)
+            .bind(repo)
+            .fetch_all()
+            .await
+            .map_err(failed)?;
+        let decided: Vec<(String, String)> = self.pool.query_as(
             "SELECT CASE state WHEN 'active' THEN 'approved' ELSE 'rejected' END, text FROM rules \
              WHERE ((owner='' AND repo='') OR (owner=$1 AND repo=$2)) AND state<>'suggested' \
              ORDER BY updated_at DESC, id",
         )
         .bind(owner)
         .bind(repo)
-        .fetch_all(&self.pool)
+        .fetch_all()
         .await
         .map_err(failed)?;
         let comments = comments
@@ -1014,15 +1095,16 @@ impl Store {
     pub async fn suggest(&self, pr: &PullRequest, mut rules: Vec<Suggestion>) -> Result<()> {
         let (owner, repo, _) = coordinates(pr)?;
         let mut tx = self.rules(pr).await?;
-        let decided: Vec<String> = sqlx::query_scalar(
-            "SELECT path_pattern FROM rules WHERE owner=$1 AND repo=$2 \
+        let decided: Vec<String> = tx
+            .query_scalar(
+                "SELECT path_pattern FROM rules WHERE owner=$1 AND repo=$2 \
              AND source='human_pattern' AND state<>'suggested'",
-        )
-        .bind(owner)
-        .bind(repo)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(failed)?;
+            )
+            .bind(owner)
+            .bind(repo)
+            .fetch_all()
+            .await
+            .map_err(failed)?;
         rules.retain(|rule| !decided.contains(&rule.pattern));
         if rules.is_empty() {
             return Ok(());
@@ -1031,48 +1113,49 @@ impl Store {
             upsert(&mut tx, owner, repo, rule).await?;
         }
         let patterns: Vec<_> = rules.into_iter().map(|rule| rule.pattern).collect();
-        sqlx::query(
-            "DELETE FROM rules WHERE owner=$1 AND repo=$2 AND state='suggested' \
-             AND source='human_pattern' AND path_pattern<>ALL($3)",
+        tx.query(
+            sql!("DELETE FROM rules WHERE owner=$1 AND repo=$2 AND state='suggested' \
+             AND source='human_pattern' AND path_pattern", [except "$3"]),
         )
         .bind(owner)
         .bind(repo)
-        .bind(patterns)
-        .execute(&mut *tx)
+        .array(patterns)
+        .execute()
         .await
         .map_err(failed)?;
         tx.commit().await.map_err(failed)
     }
 
     /// The tables have no unique keys, so take turns changing a repository's rules.
-    async fn rules(&self, pr: &PullRequest) -> Result<Transaction<'static, Postgres>> {
+    async fn rules(&self, pr: &PullRequest) -> Result<Transaction> {
         let mut tx = self.pool.begin().await.map_err(failed)?;
+        if matches!(tx, Transaction::Lite(_)) {
+            return Ok(tx);
+        }
         // Fail rather than wait forever behind a stuck session.
         for query in [
             "SET LOCAL lock_timeout='10s'",
             "SET LOCAL statement_timeout='20s'",
         ] {
-            sqlx::query(query).execute(&mut *tx).await.map_err(failed)?;
+            tx.query(query).execute().await.map_err(failed)?;
         }
-        sqlx::query(
-            "SELECT pg_advisory_xact_lock(hashtextextended('mithrandiff-rules:' || $1, 0))",
-        )
-        .bind(&pr.repo)
-        .execute(&mut *tx)
-        .await
-        .map_err(failed)?;
+        tx.query("SELECT pg_advisory_xact_lock(hashtextextended('mithrandiff-rules:' || $1, 0))")
+            .bind(&pr.repo)
+            .execute()
+            .await
+            .map_err(failed)?;
         Ok(tx)
     }
 
     /// Paths and titles of the findings people dismissed.
     pub async fn dismissed(&self, pr: &PullRequest) -> Result<Vec<(String, String)>> {
         let (owner, repo, number) = coordinates(pr)?;
-        let query = sqlx::query_as(
+        let query = self.pool.query_as(
             "SELECT comment_path, comment_title FROM feedback_events \
              WHERE owner=$1 AND repo=$2 AND pr_number=$3 AND signal='rejected'",
         );
         let rows = query.bind(owner).bind(repo).bind(number);
-        rows.fetch_all(&self.pool).await.map_err(failed)
+        rows.fetch_all().await.map_err(failed)
     }
 
     /// Keep how a review went, with a reason if it failed.
@@ -1084,21 +1167,23 @@ impl Store {
         error: &str,
     ) -> Result<()> {
         let (owner, repo, number) = coordinates(pr)?;
-        let query = sqlx::query(
-            "INSERT INTO review_runs (owner, repo, pr_number, review_id, status, error, steps, \
+        let query = self
+            .pool
+            .query(
+                "INSERT INTO review_runs (owner, repo, pr_number, review_id, status, error, steps, \
              duration_ms, created_at, dropped) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-        )
-        .bind(owner)
-        .bind(repo)
-        .bind(number)
-        .bind(work.review.get())
-        .bind(status)
-        .bind(text(error))
-        .bind(json!(work.usage.steps(true)))
-        .bind(int(work.begun.elapsed().as_millis()))
-        .bind(now()?)
-        .bind(work.dropped.get().unwrap_or(&json!([])))
-        .execute(&self.pool);
+            )
+            .bind(owner)
+            .bind(repo)
+            .bind(number)
+            .bind(work.review.get())
+            .bind(status)
+            .bind(text(error))
+            .bind(json!(work.usage.steps(true)))
+            .bind(int(work.begun.elapsed().as_millis()))
+            .bind(now()?)
+            .bind(work.dropped.get().unwrap_or(&json!([])))
+            .execute();
         let saved = tokio::time::timeout(Duration::from_secs(20), query);
         let saved = saved.await.map_err(|_| "database write timed out")?;
         saved.map(|_| ()).map_err(failed)
@@ -1130,39 +1215,40 @@ impl Store {
             .collect();
         let categories = categories.into_iter().collect::<Vec<_>>().join(",");
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        let id: i32 = sqlx::query_scalar(
-            "INSERT INTO review_events (owner, repo, pr_number, pr_title, pr_url, \
+        let id: i32 = tx
+            .query_scalar(
+                "INSERT INTO review_events (owner, repo, pr_number, pr_title, pr_url, \
              comments_posted, blockers, warnings, suggestions, files_reviewed, lines_changed, \
              tokens_used, duration_ms, categories, author, author_avatar_url, reviewed_paths, \
              created_at, outcome_json) \
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) \
              RETURNING id",
-        )
-        .bind(owner)
-        .bind(repo)
-        .bind(number)
-        .bind(&review.title)
-        .bind(&review.url)
-        .bind(int(review.comments.len()))
-        .bind(count(&[Severity::Blocker]))
-        .bind(count(&[Severity::Warning]))
-        .bind(count(&[Severity::Suggestion, Severity::Nitpick]))
-        .bind(int(review.reviewed_paths.len()))
-        .bind(int(review.lines_changed))
-        .bind(int(review.tokens))
-        .bind(int(review.duration.as_millis()))
-        .bind(text(&categories))
-        .bind(&review.author)
-        .bind(&review.avatar)
-        .bind(json!(review.reviewed_paths).to_string())
-        .bind(now)
-        .bind(review.outcome.to_string())
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(failed)?;
+            )
+            .bind(owner)
+            .bind(repo)
+            .bind(number)
+            .bind(&review.title)
+            .bind(&review.url)
+            .bind(int(review.comments.len()))
+            .bind(count(&[Severity::Blocker]))
+            .bind(count(&[Severity::Warning]))
+            .bind(count(&[Severity::Suggestion, Severity::Nitpick]))
+            .bind(int(review.reviewed_paths.len()))
+            .bind(int(review.lines_changed))
+            .bind(int(review.tokens))
+            .bind(int(review.duration.as_millis()))
+            .bind(text(&categories))
+            .bind(&review.author)
+            .bind(&review.avatar)
+            .bind(json!(review.reviewed_paths).to_string())
+            .bind(now)
+            .bind(review.outcome.to_string())
+            .fetch_one()
+            .await
+            .map_err(failed)?;
         for c in &review.comments {
             // GitHub's batch endpoint returns no comment IDs. Zero means unknown.
-            sqlx::query(
+            tx.query(
                 "INSERT INTO review_comments (owner, repo, review_id, pr_number, pr_url, path, \
                  line, severity, category, title, body, github_comment_id, created_at) \
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$12)",
@@ -1179,22 +1265,25 @@ impl Store {
             .bind(text(&c.title))
             .bind(text(&c.body))
             .bind(now)
-            .execute(&mut *tx)
+            .execute()
             .await
             .map_err(failed)?;
         }
         let mut progress = load(&mut tx, pr).await?.unwrap_or_default();
         progress.merge(review);
-        sqlx::query(
+        tx.query(sql!(
             "INSERT INTO pr_review_progress (platform, owner, repo, pr_number, total_paths, \
              reviewed_paths, skipped_paths, chunk_index, last_reviewed_sha, updated_at) \
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9,''),NOW()) \
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9,''),",
+            now,
+            ") \
              ON CONFLICT (platform, owner, repo, pr_number) DO UPDATE SET \
              total_paths=EXCLUDED.total_paths, reviewed_paths=EXCLUDED.reviewed_paths, \
              skipped_paths=EXCLUDED.skipped_paths, chunk_index=EXCLUDED.chunk_index, \
              last_reviewed_sha=COALESCE($9, pr_review_progress.last_reviewed_sha), \
-             updated_at=NOW()",
-        )
+             updated_at=",
+            now
+        ))
         .bind(PLATFORM)
         .bind(owner)
         .bind(repo)
@@ -1204,7 +1293,7 @@ impl Store {
         .bind(json!(progress.remaining).to_string())
         .bind(progress.passes)
         .bind(&review.reviewed_sha)
-        .execute(&mut *tx)
+        .execute()
         .await
         .map_err(failed)?;
         tx.commit().await.map_err(failed)?;
@@ -1212,17 +1301,18 @@ impl Store {
     }
 }
 
-async fn count_patterns(tx: &mut Transaction<'_, Postgres>, owner: &str, repo: &str) -> Result<()> {
-    let events: Vec<(String, String)> = sqlx::query_as(
-        "SELECT comment_category, comment_path FROM \
+async fn count_patterns(tx: &mut Transaction, owner: &str, repo: &str) -> Result<()> {
+    let events: Vec<(String, String)> = tx
+        .query_as(
+            "SELECT comment_category, comment_path FROM \
          (SELECT * FROM feedback_events WHERE owner=$1 AND repo=$2 \
          ORDER BY created_at DESC LIMIT 2000) recent WHERE signal='rejected'",
-    )
-    .bind(owner)
-    .bind(repo)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(failed)?;
+        )
+        .bind(owner)
+        .bind(repo)
+        .fetch_all()
+        .await
+        .map_err(failed)?;
     let events: Vec<_> = events
         .into_iter()
         .map(|(category, path)| Rejection { category, path })
@@ -1235,35 +1325,31 @@ async fn count_patterns(tx: &mut Transaction<'_, Postgres>, owner: &str, repo: &
 
 /// New rules wait for an admin, and existing ones keep their state. Once somebody
 /// decided on a rule, its text no longer changes.
-async fn upsert(
-    tx: &mut Transaction<'_, Postgres>,
-    owner: &str,
-    repo: &str,
-    rule: &Suggestion,
-) -> Result<()> {
+async fn upsert(tx: &mut Transaction, owner: &str, repo: &str, rule: &Suggestion) -> Result<()> {
     let now = now()?;
-    let known = sqlx::query(
-        "UPDATE rules SET sample_count=$7, \
+    let known = tx
+        .query(
+            "UPDATE rules SET sample_count=$7, \
          content=CASE WHEN state='suggested' THEN $5 ELSE content END, \
          source=CASE WHEN state='suggested' THEN $6 ELSE source END, \
          updated_at=CASE WHEN state='suggested' THEN $8 ELSE updated_at END \
          WHERE owner=$1 AND repo=$2 AND category=$3 AND path_pattern=$4 AND source<>'manual'",
-    )
-    .bind(owner)
-    .bind(repo)
-    .bind(&rule.category)
-    .bind(&rule.pattern)
-    .bind(text(&rule.text))
-    .bind(rule.source)
-    .bind(int(rule.samples))
-    .bind(now)
-    .execute(&mut **tx)
-    .await
-    .map_err(failed)?;
-    if known.rows_affected() > 0 {
+        )
+        .bind(owner)
+        .bind(repo)
+        .bind(&rule.category)
+        .bind(&rule.pattern)
+        .bind(text(&rule.text))
+        .bind(rule.source)
+        .bind(int(rule.samples))
+        .bind(now)
+        .execute()
+        .await
+        .map_err(failed)?;
+    if known > 0 {
         return Ok(());
     }
-    sqlx::query(
+    tx.query(
         "INSERT INTO rules (owner, repo, category, path_pattern, content, source, \
          sample_count, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)",
     )
@@ -1275,7 +1361,7 @@ async fn upsert(
     .bind(rule.source)
     .bind(int(rule.samples))
     .bind(now)
-    .execute(&mut **tx)
+    .execute()
     .await
     .map(|_| ())
     .map_err(failed)
@@ -1295,17 +1381,17 @@ impl Progress {
     }
 }
 
-async fn load(tx: &mut Transaction<'_, Postgres>, pr: &PullRequest) -> Result<Option<Progress>> {
+async fn load(tx: &mut Transaction, pr: &PullRequest) -> Result<Option<Progress>> {
     let (owner, repo, number) = coordinates(pr)?;
-    let row: Option<(String, String, String, i32)> = sqlx::query_as(
-        "SELECT reviewed_paths, skipped_paths, last_reviewed_sha, chunk_index FROM pr_review_progress \
-         WHERE platform=$1 AND owner=$2 AND repo=$3 AND pr_number=$4 FOR UPDATE",
+    let row: Option<(String, String, String, i32)> = tx.query_as(
+        sql!("SELECT reviewed_paths, skipped_paths, last_reviewed_sha, chunk_index FROM pr_review_progress \
+         WHERE platform=$1 AND owner=$2 AND repo=$3 AND pr_number=$4", [" FOR UPDATE",""]),
     )
     .bind(PLATFORM)
     .bind(owner)
     .bind(repo)
     .bind(number)
-    .fetch_optional(&mut **tx)
+    .fetch_optional()
     .await
     .map_err(failed)?;
     let Some((reviewed, remaining, commit, passes)) = row else {

@@ -1,5 +1,6 @@
 //! The rules reviews follow, and the review settings of one repository. Everyone
 //! can read them and suggest rules, and admins change them.
+use crate::db::sql;
 use crate::{
     Result,
     dashboard::{App, Body, Failure, Reply, done, missing, store},
@@ -17,27 +18,38 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{query, query_scalar};
+
+macro_rules! rule_repo {
+    () => {
+        "'owner', CASE WHEN substr(owner,1,8)='_gitlab/' THEN substr(owner,9)
+            WHEN substr(owner,1,9)='_forgejo/' THEN substr(owner,10)
+            WHEN substr(owner,1,11)='_bitbucket/' THEN substr(owner,12)
+            ELSE owner END, 'repo', repo"
+    };
+}
 
 /// A rule without the platform its owner is stored under.
 macro_rules! shown {
     () => {
-        "jsonb_build_object('id', id, 'owner', \
-         regexp_replace(owner, '^_(gitlab|forgejo|bitbucket)/', ''), 'repo', repo, \
+        concat!(
+            "('id', id, ",
+            rule_repo!(),
+            ",
          'title', title, 'content', content, 'text', text, 'state', state, 'source', source, \
          'category', category, 'path_pattern', path_pattern, 'sample_count', sample_count, \
          'created_by', created_by, 'updated_at', updated_at)"
+        )
     };
 }
 
 /// The same as Python's learning, for MCP clients.
 macro_rules! learned {
-    () => {
-        "jsonb_build_object('id', id, 'rule_text', text, 'source_signal', source, \
+    ($active:literal $(,$extra:expr)?) => {
+        concat!("('id', id, 'rule_text', text, 'source_signal', source, \
          'category', category, 'path_pattern', path_pattern, 'sample_count', sample_count, \
-         'active', state<>'off', 'status', CASE state WHEN 'suggested' THEN 'pending' \
+         'active', ", $active, ", 'status', CASE state WHEN 'suggested' THEN 'pending' \
          WHEN 'active' THEN 'approved' ELSE 'rejected' END, 'created_by', created_by, \
-         'updated_at', updated_at)"
+         'updated_at', updated_at", $($extra,)? ")")
     };
 }
 
@@ -133,15 +145,17 @@ async fn set_policy(store: &Store, owner: &str, repo: &str, body: &Value) -> Rep
         return refuse(bad, reason);
     }
     policy["branches"] = json!(branches);
-    let query = query(
-        "UPDATE repos SET base_branch_policy=$3 WHERE owner=$1 AND repo=$2 AND platform=\
+    let query = store
+        .pool
+        .query(
+            "UPDATE repos SET base_branch_policy=$3 WHERE owner=$1 AND repo=$2 AND platform=\
          (SELECT platform FROM repos WHERE owner=$1 AND repo=$2 ORDER BY \
-         array_position(ARRAY['github','gitlab','forgejo','bitbucket'], platform) LIMIT 1)",
-    )
-    .bind(owner)
-    .bind(repo)
-    .bind(text(&policy.to_string()));
-    if read(query.execute(&store.pool)).await?.rows_affected() == 0 {
+         CASE platform WHEN 'github' THEN 1 WHEN 'gitlab' THEN 2 WHEN 'forgejo' THEN 3 WHEN 'bitbucket' THEN 4 ELSE 5 END LIMIT 1)",
+        )
+        .bind(owner)
+        .bind(repo)
+        .bind(text(&policy.to_string()));
+    if read(query.execute()).await? == 0 {
         return not_found("Repository not registered with this Mithrandiff instance".into());
     }
     Ok(Json(policy).into_response())
@@ -154,13 +168,16 @@ struct Wanted {
 }
 
 async fn rules(State(app): State<App>, Query(wanted): Query<Wanted>) -> Reply {
-    let query = query_scalar::<_, Value>(concat!(
-        "SELECT ",
-        shown!(),
-        " FROM rules WHERE $1='' OR state=$1 ORDER BY updated_at DESC, id DESC"
-    ))
-    .bind(wanted.state);
-    Ok(Json(read(query.fetch_all(&store(&app)?.pool)).await?).into_response())
+    let query = store(&app)?
+        .pool
+        .query_scalar::<Value>(sql!(
+            "SELECT ",
+            object,
+            shown!(),
+            " FROM rules WHERE $1='' OR state=$1 ORDER BY updated_at DESC, id DESC"
+        ))
+        .bind(wanted.state);
+    Ok(Json(read(query.fetch_all()).await?).into_response())
 }
 
 /// A rule for one repository, or for all of them without an owner.
@@ -196,19 +213,22 @@ async fn create_rule(
     Body(rule): Body<Rule>,
 ) -> Reply {
     let store = store(&app)?;
-    let query = query_scalar::<_, Value>(concat!(
-        "INSERT INTO rules (owner, repo, title, content, state, created_by, created_at, \
+    let query = store
+        .pool
+        .query_scalar::<Value>(sql!(
+            "INSERT INTO rules (owner, repo, title, content, state, created_by, created_at, \
          updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING ",
-        shown!()
-    ))
-    .bind(rule.key(store).await?)
-    .bind(&rule.repo)
-    .bind(text(rule.title.trim()))
-    .bind(text(rule.content.trim()))
-    .bind(first_state(&user))
-    .bind(&user.name)
-    .bind(now()?);
-    Ok(Json(read(query.fetch_one(&store.pool)).await?).into_response())
+            object,
+            shown!()
+        ))
+        .bind(rule.key(store).await?)
+        .bind(&rule.repo)
+        .bind(text(rule.title.trim()))
+        .bind(text(rule.content.trim()))
+        .bind(first_state(&user))
+        .bind(&user.name)
+        .bind(now()?);
+    Ok(Json(read(query.fetch_one()).await?).into_response())
 }
 
 /// Anyone may suggest a rule. It has no effect until an admin approves it.
@@ -231,20 +251,23 @@ async fn update_rule(
 ) -> Reply {
     let store = store(&app)?;
     // One statement, so nobody can edit their rule just after it was approved.
-    let query = query_scalar::<_, Value>(concat!(
-        "UPDATE rules SET owner=$2, repo=$3, title=$4, content=$5, updated_at=$6 \
+    let query = store
+        .pool
+        .query_scalar::<Value>(sql!(
+            "UPDATE rules SET owner=$2, repo=$3, title=$4, content=$5, updated_at=$6 \
          WHERE id=$1 AND ($7 OR (created_by=$8 AND state='suggested')) RETURNING ",
-        shown!()
-    ))
-    .bind(id)
-    .bind(rule.key(store).await?)
-    .bind(&rule.repo)
-    .bind(text(rule.title.trim()))
-    .bind(text(rule.content.trim()))
-    .bind(now()?)
-    .bind(user.admin)
-    .bind(&user.name);
-    let row = read(query.fetch_optional(&store.pool)).await?;
+            object,
+            shown!()
+        ))
+        .bind(id)
+        .bind(rule.key(store).await?)
+        .bind(&rule.repo)
+        .bind(text(rule.title.trim()))
+        .bind(text(rule.content.trim()))
+        .bind(now()?)
+        .bind(user.admin)
+        .bind(&user.name);
+    let row = read(query.fetch_optional()).await?;
     if row.is_none() {
         admin(&user)?;
     }
@@ -270,17 +293,20 @@ async fn decide_rule(
     Body(decision): Body<Decision>,
 ) -> Reply {
     admin(&user)?;
-    let query = query_scalar::<_, Value>(concat!(
-        "UPDATE rules SET state=$2, updated_at=$3 WHERE id=$1 RETURNING ",
-        shown!()
-    ))
-    .bind(id)
-    .bind(match decision.state {
-        Switch::Active => "active",
-        Switch::Off => "off",
-    })
-    .bind(now()?);
-    found(read(query.fetch_optional(&store(&app)?.pool)).await?)
+    let query = store(&app)?
+        .pool
+        .query_scalar::<Value>(sql!(
+            "UPDATE rules SET state=$2, updated_at=$3 WHERE id=$1 RETURNING ",
+            object,
+            shown!()
+        ))
+        .bind(id)
+        .bind(match decision.state {
+            Switch::Active => "active",
+            Switch::Off => "off",
+        })
+        .bind(now()?);
+    found(read(query.fetch_optional()).await?)
 }
 
 async fn delete_rule(
@@ -289,8 +315,11 @@ async fn delete_rule(
     Path(id): Path<i32>,
 ) -> Reply {
     admin(&user)?;
-    let query = query("DELETE FROM rules WHERE id=$1").bind(id);
-    read(query.execute(&store(&app)?.pool)).await?;
+    let query = store(&app)?
+        .pool
+        .query("DELETE FROM rules WHERE id=$1")
+        .bind(id);
+    read(query.execute()).await?;
     done()
 }
 
@@ -303,22 +332,29 @@ struct Filter {
 
 /// The rules of repositories, as MCP clients know them.
 async fn learnings(State(app): State<App>, Query(filter): Query<Filter>) -> Reply {
-    let query = query_scalar::<_, Value>(concat!(
-        "SELECT ",
-        learned!(),
-        " || jsonb_build_object('owner', \
-         regexp_replace(owner, '^_(gitlab|forgejo|bitbucket)/', ''), 'repo', repo) \
-         FROM rules WHERE repo<>'' AND ($1='' OR state=$1) ORDER BY updated_at DESC, id DESC \
+    let query = store(&app)?
+        .pool
+        .query_scalar::<Value>(sql!(
+            "SELECT ",
+            object,
+            [
+                learned!("state<>'off'", concat!(", ", rule_repo!())),
+                learned!(
+                    "json(CASE WHEN state<>'off' THEN 'true' ELSE 'false' END)",
+                    concat!(", ", rule_repo!())
+                )
+            ],
+            " FROM rules WHERE repo<>'' AND ($1='' OR state=$1) ORDER BY updated_at DESC, id DESC \
          LIMIT $2"
-    ))
-    .bind(match filter.status.as_str() {
-        "pending" => "suggested",
-        "approved" => "active",
-        "rejected" => "off",
-        other => other,
-    })
-    .bind(filter.limit.unwrap_or(500).clamp(1, 2000));
-    Ok(Json(read(query.fetch_all(&store(&app)?.pool)).await?).into_response())
+        ))
+        .bind(match filter.status.as_str() {
+            "pending" => "suggested",
+            "approved" => "active",
+            "rejected" => "off",
+            other => other,
+        })
+        .bind(filter.limit.unwrap_or(500).clamp(1, 2000));
+    Ok(Json(read(query.fetch_all()).await?).into_response())
 }
 
 /// The learning at `owner/repo/id`, with its repository.
@@ -347,13 +383,17 @@ impl<'a> Learning<'a> {
     }
 
     async fn load(&self) -> Checked<Value> {
-        let query = query_scalar::<_, Value>(concat!(
+        let query = self.store.pool.query_scalar::<Value>(sql!(
             "SELECT ",
-            learned!(),
+            object,
+            [
+                learned!("state<>'off'"),
+                learned!("json(CASE WHEN state<>'off' THEN 'true' ELSE 'false' END)")
+            ],
             " FROM rules WHERE owner=$1 AND repo=$2 AND id=$3"
         ));
         let query = query.bind(&self.key).bind(self.repo).bind(self.id);
-        match read(query.fetch_optional(&self.store.pool)).await? {
+        match read(query.fetch_optional()).await? {
             Some(row) => Ok(row),
             None => not_found("Learning not found".into()),
         }
@@ -361,14 +401,16 @@ impl<'a> Learning<'a> {
 
     /// Like Python, this succeeds if the learning is gone.
     async fn set(&self, on: bool) -> Result<()> {
-        let query =
-            query("UPDATE rules SET state=$4, updated_at=$5 WHERE owner=$1 AND repo=$2 AND id=$3")
-                .bind(&self.key)
-                .bind(self.repo)
-                .bind(self.id)
-                .bind(if on { "active" } else { "off" })
-                .bind(now()?);
-        read(query.execute(&self.store.pool)).await.map(|_| ())
+        let query = self
+            .store
+            .pool
+            .query("UPDATE rules SET state=$4, updated_at=$5 WHERE owner=$1 AND repo=$2 AND id=$3")
+            .bind(&self.key)
+            .bind(self.repo)
+            .bind(self.id)
+            .bind(if on { "active" } else { "off" })
+            .bind(now()?);
+        read(query.execute()).await.map(|_| ())
     }
 }
 
@@ -437,20 +479,26 @@ async fn post_learning(
     };
     let store = store(&app)?;
     let key = owner_key(store, owner, repo).await?;
-    let query = query_scalar::<_, Value>(concat!(
-        "INSERT INTO rules (owner, repo, content, category, path_pattern, state, created_by, \
+    let query = store
+        .pool
+        .query_scalar::<Value>(sql!(
+            "INSERT INTO rules (owner, repo, content, category, path_pattern, state, created_by, \
          created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING ",
-        learned!()
-    ))
-    .bind(key)
-    .bind(repo)
-    .bind(text(&body.rule_text))
-    .bind(text(&body.category))
-    .bind(text(&body.path_pattern))
-    .bind(first_state(&user))
-    .bind(&user.name)
-    .bind(now()?);
-    Ok(Json(read(query.fetch_one(&store.pool)).await?).into_response())
+            object,
+            [
+                learned!("state<>'off'"),
+                learned!("json(CASE WHEN state<>'off' THEN 'true' ELSE 'false' END)")
+            ]
+        ))
+        .bind(key)
+        .bind(repo)
+        .bind(text(&body.rule_text))
+        .bind(text(&body.category))
+        .bind(text(&body.path_pattern))
+        .bind(first_state(&user))
+        .bind(&user.name)
+        .bind(now()?);
+    Ok(Json(read(query.fetch_one()).await?).into_response())
 }
 
 async fn switch_learning(

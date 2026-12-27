@@ -253,7 +253,7 @@ def test_dashboard_is_off_unless_asked(serve, database, mithrandiff, pages, tmp_
         assert client.get("/").status_code == client.get("/api/auth/me").status_code == 404
     config = tmp_path / "deployment.yaml"
     for env, reason in [
-        ({"MITHRANDIFF_UI_DIST": str(pages)}, "DATABASE_URL"),
+        ({"MITHRANDIFF_UI_DIST": str(pages), "MIRA_INDEX_DIR": str(tmp_path)}, "ADMIN_PASSWORD"),
         ({"MITHRANDIFF_UI_DIST": str(tmp_path), "DATABASE_URL": database[0]}, "index.html"),
     ]:
         env |= {

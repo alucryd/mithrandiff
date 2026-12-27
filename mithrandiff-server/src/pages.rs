@@ -1,5 +1,6 @@
 //! The dashboard's read-only pages: repositories, reviews, activity and
 //! statistics. They only show repositories in the registry, like Python.
+use crate::db::sql;
 use crate::{
     Result,
     dashboard::{App, Failure, Reply, missing, store},
@@ -16,7 +17,6 @@ use axum::{
 use mithrandiff_core::review::is_lockfile;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sqlx::{query_as, query_scalar};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     time::Duration,
@@ -54,6 +54,18 @@ macro_rules! stored_owner {
 }
 pub(crate) use stored_owner;
 
+macro_rules! event {
+    ($prefix:literal) => {
+        concat!("('owner', ", $prefix, ".owner, 'repo', ", $prefix, ".repo, ",
+        "'id', e.id, 'pr_number', e.pr_number, 'pr_title', e.pr_title, 'pr_url', e.pr_url,
+        'author', e.author, 'author_avatar_url', e.author_avatar_url, 'categories', e.categories,
+        'comments_posted', e.comments_posted, 'blockers', e.blockers, 'warnings', e.warnings,
+        'suggestions', e.suggestions, 'files_reviewed', e.files_reviewed, 'lines_changed', e.lines_changed,
+        'tokens_used', e.tokens_used, 'duration_ms', e.duration_ms, 'created_at', e.created_at,
+        'outcome_json', e.outcome_json, 'reviewed_paths', e.reviewed_paths)")
+    }
+}
+
 /// Every review `e` of a registered repository `r`.
 macro_rules! reviews {
     () => {
@@ -67,8 +79,10 @@ macro_rules! reviews {
 
 /// The last failed run of each pull request without any review, as a review that
 /// found nothing. Otherwise nobody would see why it failed.
-const FAILED: &str = concat!(
-    "SELECT DISTINCT ON (r.owner, r.repo, w.pr_number) jsonb_build_object(\
+const FAILED: crate::db::Sql = sql!(
+    "SELECT event FROM (SELECT row_number() OVER (PARTITION BY r.owner, r.repo, w.pr_number ORDER BY w.created_at DESC, w.id DESC) AS position, ",
+    object,
+    "(\
      'id', -w.id, 'owner', r.owner, 'repo', r.repo, 'pr_number', w.pr_number, \
      'pr_title', coalesce(p.title, ''), 'pr_url', coalesce(p.url, ''), \
      'author', coalesce(p.author, ''), 'author_avatar_url', '', 'categories', '', \
@@ -76,15 +90,15 @@ const FAILED: &str = concat!(
      'files_reviewed', 0, 'lines_changed', 0, 'tokens_used', 0, \
      'duration_ms', w.duration_ms, 'created_at', w.created_at, 'outcome_json', \
      '{\"version\":1,\"drafted\":null,\"retained\":0,\"delivered\":0,\"failed\":0,\"unknown\":0,\
-     \"status\":\"not_attempted\",\"coverage\":\"failed\",\"delivery_error\":false}') \
+     \"status\":\"not_attempted\",\"coverage\":\"failed\",\"delivery_error\":false}') AS event \
      FROM (SELECT owner, repo, ",
     stored_owner!(),
     " AS stored FROM repos) r JOIN review_runs w ON w.owner=r.stored AND w.repo=r.repo \
      LEFT JOIN pull_requests p ON p.owner=w.owner AND p.repo=w.repo AND p.number=w.pr_number \
-     WHERE w.status='failed' AND NOT EXISTS (SELECT FROM review_events e \
+     WHERE w.status='failed' AND NOT EXISTS (SELECT 1 FROM review_events e \
      WHERE e.owner=w.owner AND e.repo=w.repo AND e.pr_number=w.pr_number) \
      AND ($1 = '' OR concat(r.owner, '/', r.repo) = $1) \
-     ORDER BY r.owner, r.repo, w.pr_number, w.created_at DESC"
+      ) ranked WHERE position=1"
 );
 
 /// Totals per period, whose format is $1.
@@ -186,15 +200,19 @@ pub(crate) fn policy(data: &Value) -> Option<Value> {
 }
 
 async fn repos(State(app): State<App>) -> Reply {
-    let query = query_scalar::<_, Value>(
-        "SELECT jsonb_build_object('owner', owner, 'repo', repo, 'platform', platform, \
+    let query = store(&app)?.pool.query_scalar::<Value>(sql!(
+        "SELECT ",
+        object,
+        "('owner', owner, 'repo', repo, 'platform', platform, \
          'status', status, 'index_mode', index_mode, 'file_count', files_indexed, \
          'file_count_estimate', file_count_estimate, 'installation_id', installation_id, \
          'error', error, 'last_indexed', \
-         to_char(last_indexed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"')) \
-         FROM repos ORDER BY owner, repo",
-    );
-    Ok(Json(read(query.fetch_all(&store(&app)?.pool)).await?).into_response())
+         ",
+        indexed_at,
+        ") \
+         FROM repos ORDER BY owner, repo"
+    ));
+    Ok(Json(read(query.fetch_all()).await?).into_response())
 }
 
 /// The storage owner, branch policy and last indexing of a repository.
@@ -206,15 +224,15 @@ pub(crate) async fn registered(
     repo: &str,
 ) -> Result<Option<Registered>> {
     // The same name can exist on several platforms.
-    let query = query_as(concat!(
+    let query = store.pool.query_as(sql!(
         "SELECT ",
         stored_owner!(),
         ", base_branch_policy, \
-         to_char(last_indexed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') \
+         ", indexed_at, " \
          FROM repos WHERE owner=$1 AND repo=$2 ORDER BY \
-         array_position(ARRAY['github','gitlab','forgejo','bitbucket'], platform) LIMIT 1"
+         CASE platform WHEN 'github' THEN 1 WHEN 'gitlab' THEN 2 WHEN 'forgejo' THEN 3 WHEN 'bitbucket' THEN 4 ELSE 5 END LIMIT 1"
     ));
-    read(query.bind(owner).bind(repo).fetch_optional(&store.pool)).await
+    read(query.bind(owner).bind(repo).fetch_optional()).await
 }
 
 #[derive(Deserialize)]
@@ -293,18 +311,22 @@ async fn review_logs(
         let status = StatusCode::UNPROCESSABLE_ENTITY;
         return Err(Failure(status, "detail", "Invalid limit or number".into()));
     }
-    let query = query_as::<_, (Value, String)>(
-        "SELECT jsonb_build_object('review_id', id, 'pr_number', pr_number, \
+    let query = store
+        .pool
+        .query_as::<(Value, String)>(sql!(
+            "SELECT ",
+            object,
+            "('review_id', id, 'pr_number', pr_number, \
          'created_at', created_at, 'duration_ms', duration_ms, 'tokens_used', tokens_used), \
          outcome_json FROM review_events WHERE owner=$1 AND repo=$2 \
-         AND ($3::int IS NULL OR pr_number=$3) ORDER BY created_at DESC, id \
-         LIMIT CASE WHEN $3::int IS NULL THEN 200 END",
-    )
-    .bind(key)
-    .bind(repo)
-    .bind(page.pr_number);
+         AND (CAST($3 AS INT) IS NULL OR pr_number=$3) ORDER BY created_at DESC, id \
+         LIMIT CASE WHEN CAST($3 AS INT) IS NULL THEN 200 ELSE 2147483647 END"
+        ))
+        .bind(key)
+        .bind(repo)
+        .bind(page.pr_number);
     let mut logs = vec![];
-    for (mut log, stored) in read(query.fetch_all(&store.pool)).await? {
+    for (mut log, stored) in read(query.fetch_all()).await? {
         let outcome = outcome(&stored);
         let diagnostics = serde_json::from_value(parsed(&stored)["diagnostics"].clone());
         let diagnostics: Option<Diagnostics> = diagnostics.ok();
@@ -362,28 +384,35 @@ async fn repo(
             return Ok(Json(body).into_response());
         }
         "reviews" => {
-            let query = query_scalar::<_, Value>(
-                "SELECT to_jsonb(e) FROM review_events e WHERE owner=$1 AND repo=$2 \
-                 ORDER BY created_at DESC, id LIMIT $3",
-            )
-            .bind(&key)
-            .bind(repo)
-            .bind(page.limit.unwrap_or(50).clamp(0, 1000));
-            let rows = read(query.fetch_all(&store.pool)).await?;
+            let query = store
+                .pool
+                .query_scalar::<Value>(sql!(
+                    "SELECT ",
+                    object,
+                    event!("e"),
+                    " FROM review_events e WHERE owner=$1 AND repo=$2 \
+                 ORDER BY created_at DESC, id LIMIT $3"
+                ))
+                .bind(&key)
+                .bind(repo)
+                .bind(page.limit.unwrap_or(50).clamp(0, 1000));
+            let rows = read(query.fetch_all()).await?;
             rows.iter().map(|row| review(row).into()).collect()
         }
         "review-logs" => review_logs(store, &key, repo, &page).await?,
         "packages" => packages(store, &key, repo).await?,
         "vulnerabilities" => {
-            let query = query_scalar(
-                "SELECT jsonb_build_object('package_name', package_name, 'ecosystem', ecosystem, \
+            let query = store.pool.query_scalar(sql!(
+                "SELECT ",
+                object,
+                "('package_name', package_name, 'ecosystem', ecosystem, \
                  'package_version', package_version, 'cve_id', cve_id, 'summary', summary, \
                  'severity', severity, 'advisory_url', advisory_url, 'fixed_in', fixed_in, \
                  'last_seen_at', last_seen_at) FROM vulnerabilities WHERE owner=$1 AND repo=$2 \
-                 ORDER BY coalesce(array_position(ARRAY['critical','high','moderate','low'], \
-                 severity), 5), LOWER(package_name), id",
-            );
-            read(query.bind(&key).bind(repo).fetch_all(&store.pool)).await?
+                 ORDER BY CASE severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2
+                 WHEN 'moderate' THEN 3 WHEN 'low' THEN 4 ELSE 5 END, LOWER(package_name), id"
+            ));
+            read(query.bind(&key).bind(repo).fetch_all()).await?
         }
         // No page asks about certain files.
         "blast-radius" if page.changed_paths.is_none() => {
@@ -397,23 +426,32 @@ async fn repo(
 
 /// Indexed files and how many references they hold to other repositories.
 async fn files(store: &Store, owner: &str, repo: &str) -> Result<(Vec<Value>, i64)> {
-    let files = query_scalar(
-        "SELECT jsonb_build_object('path', path, 'language', language, 'summary', summary, \
-         'loc', loc, 'symbols', coalesce((SELECT jsonb_agg(jsonb_build_object('name', name, \
+    let files = store.pool.query_scalar(sql!(
+        "SELECT ",
+        object,
+        "('path', path, 'language', language, 'summary', summary, \
+         'loc', loc, 'symbols', coalesce((SELECT ",
+        ["jsonb_agg", "json_group_array"],
+        "(",
+        object,
+        "('name', name, \
          'kind', kind, 'signature', signature)) FROM symbols s \
          WHERE s.owner=$1 AND s.repo=$2 AND s.file_path=f.path), '[]'), \
-         'imports', coalesce((SELECT jsonb_agg(target_path) FROM imports i \
+         'imports', coalesce((SELECT ",
+        ["jsonb_agg", "json_group_array"],
+        "(target_path) FROM imports i \
          WHERE i.owner=$1 AND i.repo=$2 AND i.source_path=f.path), '[]')) \
-         FROM files f WHERE owner=$1 AND repo=$2 ORDER BY path COLLATE \"C\"",
-    );
-    let refs = query_scalar(
+         FROM files f WHERE owner=$1 AND repo=$2 ORDER BY path",
+        [" COLLATE \"C\"", ""]
+    ));
+    let refs = store.pool.query_scalar(
         "SELECT count(*) FROM external_refs x JOIN files f \
          ON f.owner=x.owner AND f.repo=x.repo AND f.path=x.file_path \
          WHERE x.owner=$1 AND x.repo=$2",
     );
     Ok((
-        read(files.bind(owner).bind(repo).fetch_all(&store.pool)).await?,
-        read(refs.bind(owner).bind(repo).fetch_one(&store.pool)).await?,
+        read(files.bind(owner).bind(repo).fetch_all()).await?,
+        read(refs.bind(owner).bind(repo).fetch_one()).await?,
     ))
 }
 
@@ -422,11 +460,11 @@ type Row = (i32, String, String, String, String, bool);
 
 /// One entry per package, with each version and the files that ask for it.
 async fn packages(store: &Store, owner: &str, repo: &str) -> Result<Vec<Value>> {
-    let query = query_as::<_, Row>(
+    let query = store.pool.query_as::<Row>(
         "SELECT id, name, kind, version, file_path, is_dev <> 0 FROM package_manifests \
          WHERE owner=$1 AND repo=$2 ORDER BY LOWER(name), id",
     );
-    let rows = read(query.bind(owner).bind(repo).fetch_all(&store.pool)).await?;
+    let rows = read(query.bind(owner).bind(repo).fetch_all()).await?;
     type Versions = BTreeMap<String, BTreeSet<(String, String, bool)>>;
     let mut found: BTreeMap<(String, String), (Row, Versions)> = BTreeMap::new();
     for row in rows {
@@ -482,15 +520,15 @@ async fn activity(State(app): State<App>, Query(search): Query<Search>) -> Reply
     let words: Vec<_> = words.split_whitespace().collect();
     // shortcut: a search reads every title, because `lower` in SQL depends on
     // the database's locale. Add a search column if histories get huge.
-    let query = query_as::<_, (i32, String)>(concat!(
+    let query = pool.query_as::<(i32, String)>(concat!(
         "SELECT e.id, concat(pr_title, ' #', pr_number, ' ', r.owner, '/', r.repo, ' ', categories) ",
         reviews!(),
         "WHERE $1 = '' OR concat(r.owner, '/', r.repo) = $1 \
          ORDER BY created_at DESC, e.id LIMIT $2"
     ))
     .bind(&search.repo)
-    .bind(words.is_empty().then_some(limit as i64));
-    let ids: Vec<i32> = read(query.fetch_all(pool))
+    .bind(if words.is_empty() {limit as i64} else {i64::MAX});
+    let ids: Vec<i32> = read(query.fetch_all())
         .await?
         .into_iter()
         .filter(|(_, text)| {
@@ -500,14 +538,17 @@ async fn activity(State(app): State<App>, Query(search): Query<Search>) -> Reply
         .map(|(id, _)| id)
         .take(limit)
         .collect();
-    let query = query_scalar::<_, Value>(concat!(
-        "SELECT to_jsonb(e) || jsonb_build_object('owner', r.owner, 'repo', r.repo) ",
-        reviews!(),
-        "WHERE e.id = ANY($1) ORDER BY created_at DESC, e.id"
-    ))
-    .bind(ids);
-    let mut rows = read(query.fetch_all(pool)).await?;
-    let failed = read(query_scalar(FAILED).bind(&search.repo).fetch_all(pool)).await?;
+    let query = pool
+        .query_scalar::<Value>(sql!(
+            "SELECT ",
+            object, event!("r"),
+            " ",
+            reviews!(),
+            "WHERE e.id", [list "$1"], " ORDER BY created_at DESC, e.id"
+        ))
+        .array(ids);
+    let mut rows = read(query.fetch_all()).await?;
+    let failed = read(pool.query_scalar(FAILED).bind(&search.repo).fetch_all()).await?;
     rows.extend(failed.into_iter().filter(|row: &Value| {
         let text = |key: &str| row[key].as_str().unwrap_or_default();
         let (title, owner, repo) = (text("pr_title"), text("owner"), text("repo"));
@@ -528,10 +569,12 @@ async fn activity(State(app): State<App>, Query(search): Query<Search>) -> Reply
             event
         })
         .collect();
-    let query = query_scalar::<_, String>(
-        "SELECT concat(owner, '/', repo) COLLATE \"C\" FROM repos ORDER BY 1",
-    );
-    let repos = read(query.fetch_all(pool)).await?;
+    let query = pool.query_scalar::<String>(sql!(
+        "SELECT concat(owner, '/', repo)",
+        [" COLLATE \"C\"", ""],
+        " FROM repos ORDER BY 1"
+    ));
+    let repos = read(query.fetch_all()).await?;
     Ok(Json(json!({"events":events,"repos":repos})).into_response())
 }
 
@@ -553,42 +596,63 @@ async fn pull_request(
     let Some((key, ..)) = registered(store, &owner, &repo).await? else {
         return not_found(format!("Repo {owner}/{repo} not found"));
     };
-    let rows = async |sql: &'static str| -> Result<Vec<Value>> {
-        let query = query_scalar(sql).bind(&key).bind(&repo).bind(number);
-        read(query.fetch_all(&store.pool)).await
+    let rows = async |sql: crate::db::Sql| -> Result<Vec<Value>> {
+        let query = store
+            .pool
+            .query_scalar(sql)
+            .bind(&key)
+            .bind(&repo)
+            .bind(number);
+        read(query.fetch_all()).await
     };
-    let events = rows(
-        "SELECT to_jsonb(e) FROM review_events e WHERE owner=$1 AND repo=$2 AND pr_number=$3 \
-         ORDER BY created_at DESC, id",
-    )
+    let events = rows(sql!(
+        "SELECT ",
+        object,
+        event!("e"),
+        " FROM review_events e WHERE owner=$1 AND repo=$2 AND pr_number=$3 \
+         ORDER BY created_at DESC, id"
+    ))
     .await?;
-    let comments = rows(
-        "SELECT jsonb_build_object('id', id, 'review_id', review_id, 'path', path, 'line', line, \
+    let comments = rows(sql!(
+        "SELECT ",
+        object,
+        "('id', id, 'review_id', review_id, 'path', path, 'line', line, \
          'severity', severity, 'category', category, 'title', title, 'body', body, \
          'github_comment_id', github_comment_id, 'created_at', created_at) FROM review_comments \
-         WHERE owner=$1 AND repo=$2 AND pr_number=$3 ORDER BY created_at, id",
-    )
+         WHERE owner=$1 AND repo=$2 AND pr_number=$3 ORDER BY created_at, id"
+    ))
     .await?;
-    let replies = rows(
-        "SELECT jsonb_build_object('id', id, 'author', author, \
+    let replies = rows(sql!(
+        "SELECT ",
+        object,
+        "('id', id, 'author', author, \
          'author_avatar_url', author_avatar_url, 'body', body, 'comment_path', comment_path, \
          'comment_line', comment_line, 'in_reply_to_id', in_reply_to_id, \
          'created_at', created_at) FROM pr_replies \
-         WHERE owner=$1 AND repo=$2 AND pr_number=$3 ORDER BY created_at, id",
-    )
+         WHERE owner=$1 AND repo=$2 AND pr_number=$3 ORDER BY created_at, id"
+    ))
     .await?;
-    let mut runs = rows(
-        "SELECT jsonb_build_object('id', id, 'review_id', review_id, 'status', status, \
-         'error', error, 'steps', steps, 'dropped', dropped, 'duration_ms', duration_ms, 'created_at', created_at) \
-         FROM review_runs WHERE owner=$1 AND repo=$2 AND pr_number=$3 ORDER BY created_at, id",
-    )
+    let mut runs = rows(sql!(
+        "SELECT ",
+        object,
+        "('id', id, 'review_id', review_id, 'status', status, \
+         'error', error, ",
+        [
+            "'steps', steps, 'dropped', dropped",
+            "'steps', json(steps), 'dropped', json(dropped)"
+        ],
+        ", 'duration_ms', duration_ms, 'created_at', created_at) \
+         FROM review_runs WHERE owner=$1 AND repo=$2 AND pr_number=$3 ORDER BY created_at, id"
+    ))
     .await?;
     let first = if events.is_empty() && !runs.is_empty() {
-        rows(
-            "SELECT jsonb_build_object('pr_title', title, 'pr_url', url, 'author', author, \
+        rows(sql!(
+            "SELECT ",
+            object,
+            "('pr_title', title, 'pr_url', url, 'author', author, \
              'author_avatar_url', '') FROM pull_requests \
-             WHERE owner=$1 AND repo=$2 AND number=$3",
-        )
+             WHERE owner=$1 AND repo=$2 AND number=$3"
+        ))
         .await?
         .pop()
         .or(Some(
@@ -641,13 +705,15 @@ async fn pull_request(
 }
 
 async fn skipped(State(app): State<App>) -> Reply {
-    let query = query_scalar::<_, Value>(
-        "SELECT jsonb_build_object('created_at', created_at, 'platform', platform, \
+    let query = store(&app)?.pool.query_scalar::<Value>(sql!(
+        "SELECT ",
+        object,
+        "('created_at', created_at, 'platform', platform, \
          'repository', repository, 'pr_number', pr_number, 'event', event, \
          'filter_name', filter_name, 'reason', reason) \
-         FROM webhook_skips ORDER BY created_at DESC, id DESC LIMIT 500",
-    );
-    Ok(Json(read(query.fetch_all(&store(&app)?.pool)).await?).into_response())
+         FROM webhook_skips ORDER BY created_at DESC, id DESC LIMIT 500"
+    ));
+    Ok(Json(read(query.fetch_all()).await?).into_response())
 }
 
 /// Reviews, index runs and answers that are waiting or running.
@@ -675,8 +741,28 @@ impl Period {
 }
 
 async fn totals(store: &Store, format: &str, since: Option<f64>) -> Result<Vec<Value>> {
-    let query = query_scalar(TOTALS).bind(format).bind(since);
-    read(query.fetch_all(&store.pool)).await
+    let query = store
+        .pool
+        .query_scalar(TOTALS)
+        .sqlite(concat!(
+            "WITH e AS (SELECT strftime(CASE $1 WHEN 'YYYY-MM' THEN '%Y-%m'
+            WHEN 'YYYY-MM-DD' THEN '%Y-%m-%d' WHEN '\"all\"' THEN 'all' ELSE '%G-W%V' END,
+            created_at,'unixepoch') AS date,e.* ",
+            reviews!(),
+            "WHERE $2 IS NULL OR created_at >= $2),
+         c AS (SELECT date, trim(value) AS name, count(*) AS n
+         FROM e,json_each('[' || replace(json_quote(categories), ',', '\",\"') || ']')
+         WHERE trim(value)<>'' GROUP BY 1,2)
+         SELECT json_object('date', date, 'reviews', count(*), 'comments', sum(comments_posted),
+         'blockers', sum(blockers), 'warnings', sum(warnings), 'suggestions', sum(suggestions),
+         'lines_changed', sum(lines_changed), 'tokens_used', sum(tokens_used),
+         'files_reviewed', sum(files_reviewed), 'duration_ms', sum(duration_ms), 'categories',
+         json((SELECT json_group_object(name,n) FROM c WHERE c.date=e.date)))
+         FROM e GROUP BY date ORDER BY date"
+        ))
+        .bind(format)
+        .bind(since);
+    read(query.fetch_all()).await
 }
 
 async fn stats(State(app): State<App>, Query(period): Query<Period>) -> Reply {
@@ -687,12 +773,12 @@ async fn stats(State(app): State<App>, Query(period): Query<Period>) -> Reply {
     let reviews = sum("reviews");
     let average = sum("comments") as f64 / reviews.max(1) as f64;
     let categories = all.as_ref().map_or(json!({}), |t| t["categories"].clone());
-    let query = query_as::<_, (i64, i64)>(concat!(
+    let query = store.pool.query_as::<(i64, i64)>(concat!(
         "SELECT (SELECT count(*) FROM repos), (SELECT count(*) FROM files f JOIN (SELECT repo, ",
         stored_owner!(),
         " AS stored FROM repos) r ON f.owner=r.stored AND f.repo=r.repo)"
     ));
-    let (repos, files) = read(query.fetch_one(&store.pool)).await?;
+    let (repos, files) = read(query.fetch_one()).await?;
     let links = read(store.link_count()).await.ok();
     // No page shows the number of groups, which takes long to find.
     let body = json!({"total_repos":repos,"total_files":files,"total_edges":links,

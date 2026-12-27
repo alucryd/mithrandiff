@@ -4,7 +4,7 @@ Mithrandiff reviews GitHub pull requests with an OpenAI-compatible model. It onl
 results locally until you add [`--publish`](#publish-github-reviews-and-checks). It also
 serves the [dashboard](#try-the-dashboard) and
 [tools for coding agents](#connect-coding-agents-over-mcp). GitHub is the only platform so
-far, and stored data needs PostgreSQL.
+far. Storage defaults to SQLite. Set `DATABASE_URL` to use PostgreSQL.
 
 Coming from the Python version? The server
 [takes over its database](#set-up-the-database), and the [checklist](../packaging/arch/TRIAL.md)
@@ -398,7 +398,7 @@ default and takes several model requests** for each part of a diff, one after th
 
 ### Scan indexed packages for vulnerabilities
 
-With `--publish` and `DATABASE_URL`, Mithrandiff looks up the packages of every indexed
+With `--publish`, Mithrandiff looks up the packages of every indexed
 repository on [OSV.dev](https://osv.dev) at startup, every hour, and for one repository
 after its manifests changed. The dashboard's vulnerability pages show the result.
 
@@ -488,12 +488,12 @@ The Rust server can serve the built dashboard, sign people in and show
 repositories, reviews, activity, statistics and reviewers. Admins can change
 settings, models, rules, branch policies and outgoing webhooks, index repositories and
 edit relationships. Build the pages first, then put them into the binary with the `ui`
-feature. It serves them whenever `DATABASE_URL` is set.
+feature. Set `ADMIN_PASSWORD` for the first start on a new database.
 
 ```bash
 (cd ui && npm ci && npm run build)
 cargo build --release --locked -p mithrandiff-cli --features ui
-DATABASE_URL=... target/release/mithrandiff serve --config /path/to/mithrandiff.yaml
+target/release/mithrandiff serve --config /path/to/mithrandiff.yaml
 ```
 
 - The binary holds the pages as they were when it was compiled. After a change in
@@ -516,8 +516,8 @@ DATABASE_URL=... target/release/mithrandiff serve --config /path/to/mithrandiff.
 - The packages page finds repositories by package and version. Unlike in Python, `_`
   and `%` stand for themselves.
 - Relationships and the blast radius are found like in Python. **Links that admins
-  confirm, dismiss or add are not shared with Python**, which keeps them in
-  `_relationships.db`. Enter them again in Rust. No page brings back a dismissed link, but
+  confirm, dismiss or add are not shared with Python** after the initial SQLite import.
+  For PostgreSQL, enter them again in Rust. No page brings back a dismissed link, but
   `DELETE /api/relationships/overrides?source_repo=…&target_repo=…` does.
 - With hundreds of large repositories, the relationships page can take many seconds.
 - The overview does not show indexing in progress on the Python server.
@@ -531,13 +531,12 @@ DATABASE_URL=... target/release/mithrandiff serve --config /path/to/mithrandiff.
   webhooks. Unlike Python, it does not look for the pages elsewhere.
 - Signing in and everything people change in the dashboard write to the database
   even without `--publish`.
-- Python creates the first admin and its password.
 - Behind HTTPS, have the proxy set `X-Forwarded-Proto` so the cookie is `Secure`.
 
 ## Connect coding agents over MCP
 
 `--mcp read-only` or `MITHRANDIFF_MCP=read-only` serves the same tools as Python at `/mcp`.
-It needs `DATABASE_URL`, but not the dashboard pages.
+It uses the same database as the dashboard and works without the dashboard pages.
 
 - Send `Authorization: Bearer <key>` with a key from either dashboard's **MCP API
   keys** page. The [main README](https://github.com/alucryd/mithrandiff/blob/98a1749d52a60b251a64c92b5cc783a117293a30/README.md#mcp-for-coding-agents) shows how to set
@@ -573,13 +572,30 @@ env_vars = ["MITHRANDIFF_SESSION"]
 
 ## Set up the database
 
-Set `DATABASE_URL` to a PostgreSQL database, either an empty one or the one your Python
-server used. Mithrandiff creates or updates its tables when the server starts. Back up an
-existing database first.
+Both drivers ship in the same binary. The server creates or updates the tables on
+startup. Back up existing data first.
 
-- For a new database, also set `ADMIN_PASSWORD`. It creates the user `admin`. Once there
-  is an admin, it is ignored and you can remove it.
-- The database user must own the tables, and be allowed to create more.
+- **SQLite** is the default when `DATABASE_URL` is unset or blank. It stores everything
+  in `./data/indexes/_app.db` relative to the working directory. To choose another
+  directory, set `MITHRANDIFF_INDEX_DIR` (formerly `MIRA_INDEX_DIR`). Use a private,
+  writable local directory. SQLite creates WAL and shared-memory files there too.
+- **PostgreSQL** is selected by `DATABASE_URL` or `--database-url` starting with
+  `postgresql://` or `postgres://`. The user must own the tables and be able to
+  create more. A bad URL or failed connection stops startup. Changing backends
+  switches data stores without copying data between them.
+- **First admin**. Set `ADMIN_PASSWORD` for a new PostgreSQL database or when starting
+  the dashboard or MCP for the first time on SQLite. The server creates `admin`
+  only if there is no administrator. Remove the variable afterwards. A webhook-only
+  SQLite server can start without it.
+- **Moving from Python SQLite**. Stop Python and back up the directory, including
+  any WAL files. On first startup Mithrandiff upgrades `_app.db` in place, preserving
+  accounts, and imports `_relationships.db` and the repository databases under the
+  index directory, including nested platform directories. With neither directory
+  variable set, Python kept the repository and relationship files in `/data/indexes`.
+  Those source files stay unchanged. Subsequent writes go to `_app.db` only. Review IDs
+  may change to avoid collisions between repositories. Keep the backup for rollback.
+- `review` and `bench` use the configured PostgreSQL database or the local SQLite
+  file if it exists. They still work standalone without a local database.
 - Python's global rules, repository rules (also called review context) and learnings
   become one list of rules. Python's tables stay, but nothing reads them anymore.
 - If an update fails, nothing changes and the server does not start. It also refuses a
@@ -594,8 +610,6 @@ transaction. `review-rest` continues from it, also after a review by Python.
   [a copy](../packaging/arch/TRIAL.md).
 - Without `--publish`, reviews write nothing to the database. Only the tables are updated,
   and what people change in the dashboard is saved.
-- An unset `DATABASE_URL` disables history. SQLite is not supported yet and a
-  SQLite URL is refused.
 - A failed write does not undo the review. Check `history_saved` in the JSON
   output and stderr.
 - A push or shutdown that interrupts delivery itself leaves no record, even if
@@ -832,7 +846,7 @@ works as an address too. Only GitHub is supported.
 - Settings come from `--config`, or else the closest `.mithrandiff.yaml` in this directory or
   above. Without a model endpoint, OpenRouter is used, as in Python.
   `--model`, `--max-comments`, `--confidence` and `--no-walkthrough` win over the file.
-- With `DATABASE_URL`, the review uses the server's rules, index and dashboard settings.
+- With a server database, the review uses the server's rules, index and dashboard settings.
   The file and the options win over the dashboard, except that the dashboard's models win
   over the file's. The review is added to the history unless it is a dry run.
 - `--output json` prints the findings for programs. Problems go to stderr. The exit code
@@ -872,7 +886,7 @@ git diff | target/release/mithrandiff review --stdin
 
 This sends the diff to the model and posts nothing. Mithrandiff does not know which repository the
 diff belongs to, so there are no team conventions, repository rules or index. With
-`DATABASE_URL`, the dashboard's settings and models apply, as in Python. If the database
+a server database, the dashboard's settings and models apply, as in Python. If the database
 cannot be read, the command fails instead of using other settings. Add `--recording` to
 [replay a review](#replay-a-single-review) without a model.
 
@@ -895,7 +909,7 @@ Mithrandiff or the Python version posted. Each reviewed commit becomes a case wi
 | Label | Meaning |
 |---|---|
 | `accepted` | The code under it changed before the merge |
-| `rejected` | Somebody replied with `reject`, `dismiss`, `resolve` or `ignore`. With `DATABASE_URL`, also those dismissed in a discussion |
+| `rejected` | Somebody replied with `reject`, `dismiss`, `resolve` or `ignore`. With a server database, also those dismissed in a discussion |
 | `ignored` | Merged without either. It says little |
 
 `run` reviews the cases one after the other, with the settings of `--config`. It is your own
@@ -910,7 +924,7 @@ everything.
   another problem in the same place.
 - Models do not give the same answer twice. Do not read much into a difference of one or two.
 - The index, the rules and the vulnerability lookup are not used, so the live server knows
-  more. With `DATABASE_URL`, `run` uses the settings of its dashboard.
+  more. With a server database, `run` uses the settings of its dashboard.
 - Cases whose review fails are listed but not counted.
 
 ## Replay a single review
@@ -1037,5 +1051,6 @@ are needed. Many compare the answers with the last Python version, which `uv` in
 [pinned commit](../compat/pyproject.toml). When Mithrandiff should differ from it on purpose, replace
 the comparison with the expected result.
 
-The [database tests](../compat/test_store.py) start a temporary PostgreSQL cluster. They are
-skipped locally if the PostgreSQL server binaries are missing.
+The [SQLite tests](../compat/test_sqlite.py) use temporary directories. The
+[PostgreSQL tests](../compat/test_store.py) start a temporary cluster and are skipped
+locally if the PostgreSQL server binaries are missing.

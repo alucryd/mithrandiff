@@ -529,6 +529,7 @@ def serve(mithrandiff, tmp_path):
                 "MITHRANDIFF_BOT_NAME": "miracodeai",
                 "TEST_MODEL_KEY": "model-key",
                 "TOKIO_WORKER_THREADS": "2",
+                "MIRA_INDEX_DIR": str(tmp_path / "indexes"),
             }
             if app:
                 key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
