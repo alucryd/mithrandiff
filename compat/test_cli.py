@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import HERE, renamed
+from conftest import PYTHON, renamed
 from test_server import DIFF, REPLY, Services, Simulation, add_thread, verdicts
 
 URL = "https://github.com/demo/repo/pull/1"
@@ -335,11 +335,8 @@ def checkout(tmp_path):
 
 def compare(review, github, reply, env=(), **source):
     """The review prompt, after checking it and the result against Python's."""
-    # With what `conftest.py` changes.
-    start = f"import sys; sys.path.insert(0, {str(HERE)!r}); import conftest; "
-    python = [sys.executable, "-c", start + "from mira.cli import main; main(prog_name='mira')"]
     results, prompts = [], []
-    for command in (None, python):
+    for command in (None, PYTHON):
         own = env if command is None else {}
         with review("--output", "json", env=own, command=command, **source) as run:
             prompts.append(answer(github, reply)[False])

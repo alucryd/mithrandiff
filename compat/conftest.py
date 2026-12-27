@@ -5,18 +5,40 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
+from jinja2 import FileSystemLoader
 
 import review_data
-from mira.llm.prompts import footguns
+from mira.llm.prompts import footguns, review
 
 HERE = Path(__file__).parent
 PAUSED = "mithrandiff-paused"
 # Our own addition, so that the rest of the prompts can be compared.
 footguns._FOOTGUNS["rust"] = review_data.RUST
+
+
+class Loader(FileSystemLoader):
+    """Python's prompts, but without asking for tests. Its self-check drops that again."""
+
+    def get_source(self, environment, template):
+        text, *rest = super().get_source(environment, template)
+        if template == "review.jinja2":
+            text = re.sub(r'- If the PR adds [^\n]*"Missing test coverage"[^\n]*\n', "", text)
+            text = text.replace("missing abstractions, missing tests", "missing abstractions")
+            logging = "- Adding logging statements\n"
+            ours = "- Missing tests or test coverage (coverage tools report this)\n"
+            text = text.replace(logging, logging + ours)
+        return text, *rest
+
+
+review.FileSystemLoader = Loader
+# Python's command line with the changes above.
+_START = f"import sys; sys.path.insert(0, {str(HERE)!r}); import conftest; "
+PYTHON = [sys.executable, "-c", _START + "from mira.cli import main; main(prog_name='mira')"]
 
 
 def renamed(answer):

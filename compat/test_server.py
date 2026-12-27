@@ -2179,6 +2179,8 @@ def agrees(ours, python, markdown):
     assert len(facts) >= 3
     for fact in facts:
         fact = fact.replace(" to retry the failed files.", " to retry.")
+        ours_too = " confirm, or that are not on a changed line."
+        fact = fact.replace(" confirm from the diff.", ours_too)
         assert fact.removeprefix("- ").strip("*") in ours
 
 
@@ -2443,6 +2445,29 @@ def test_unconfirmed_findings_are_listed_like_python(serve, show):
         assert result["confidence"]["score"] == 5
         expected = python.to_markdown(reviewed_files=1, unverified_findings=held)
         agrees(sim.writes[-2][1]["body"], python, expected)
+
+
+@pytest.mark.parametrize("show", [True, False])
+def test_solid_findings_outside_the_diff_are_listed(serve, show):
+    """GitHub takes no comments there. The usual limits apply to them."""
+    review = {**CHECKED, "show_unverified_findings": show}
+    with serve(publish=True, review=review) as sim:
+        sim.webhook(1)
+        outside = json.loads(REPLY)["comments"][0] | {"line": 900, "severity": "warning"}
+        drafts = [
+            outside | {"title": "Overflow in the parent"},
+            outside | {"title": "Unsure", "body": "Other words.", "line": 700, "confidence": 0.1},
+            outside | {"title": "placeholder", "body": "x", "line": 500, "confidence": 0.1},
+        ]
+        sim.call().reply(json.dumps({"comments": drafts}))
+        score = {"score": 5, "label": "Safe", "reason": "Small."}
+        sim.call().reply(json.dumps({"summary": "Updates totals.", "confidence_score": score}))
+        result = sim.result()["result"]
+        assert result["findings"] == 0 and result["confidence"]["score"] == 5
+        body = sim.writes[-2][1]["body"]
+        assert ("- `src/cart.rs:900` — Overflow in the parent" in body) == show
+        assert ("Worth a look (not verified)</b> — 1<" in body) == show
+        assert "Unsure" not in body and "placeholder" not in body
 
 
 @pytest.mark.parametrize("stage", ["dependency", "check", "walkthrough", "summary", "pr_summary"])

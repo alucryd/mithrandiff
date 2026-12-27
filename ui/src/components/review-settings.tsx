@@ -144,7 +144,7 @@ const GROUPS: { title: string; fields: Field[] }[] = [
       review(
         "show_unverified_findings",
         "Show unverified findings",
-        "List findings the self-check could not confirm in the walkthrough."
+        "List findings in the walkthrough that the self-check could not confirm, or that are not on a changed line."
       ),
     ],
   },

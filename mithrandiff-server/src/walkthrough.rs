@@ -281,7 +281,7 @@ pub(crate) fn render(
             lines.push(format!("- _…and {} more_", unverified.len() - 5));
         }
         parts.push(format!(
-            "<details>\n<summary><b>Worth a look (not verified)</b> — {}</summary>\n\n_Possible issues Mithrandiff's self-check could not confirm from the diff. Not posted as comments; check them yourself._\n\n{}\n\n</details>",
+            "<details>\n<summary><b>Worth a look (not verified)</b> — {}</summary>\n\n_Possible issues Mithrandiff's self-check could not confirm, or that are not on a changed line. Not posted as comments; check them yourself._\n\n{}\n\n</details>",
             unverified.len(),
             lines.join("\n")
         ));

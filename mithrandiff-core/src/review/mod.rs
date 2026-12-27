@@ -285,7 +285,7 @@ pub struct Plan {
 
 pub struct Outcome {
     pub comments: Vec<Comment>,
-    /// Findings the self-check could not confirm. Never posted as comments.
+    /// Findings the self-check could not confirm, or outside the diff. Never posted as comments.
     pub unverified: Vec<Comment>,
     /// Every other finding the model wrote.
     pub dropped: Vec<Dropped>,
@@ -552,6 +552,7 @@ impl Plan {
         }
         let mut comments = vec![];
         let mut dropped = vec![];
+        let mut outside = vec![];
         let mut key_issues = vec![];
         let mut failed_paths = vec![];
         let mut summaries = vec![];
@@ -564,6 +565,7 @@ impl Plan {
                 (_, Some(parsed)) => {
                     comments.extend(parsed.comments);
                     dropped.extend(parsed.dropped);
+                    outside.extend(parsed.outside);
                     if pass != Pass::Quality {
                         key_issues.extend(parsed.key_issues);
                     }
@@ -583,6 +585,12 @@ impl Plan {
         comments.extend(self.scanned);
         let (comments, filtered) = findings::filter(comments, &self.config);
         dropped.extend(filtered);
+        let mut unverified = vec![];
+        if self.config.review.show_unverified_findings {
+            // Already in `dropped`, whatever this filter says.
+            (unverified, _) = findings::filter(outside, &self.config);
+            unverified.retain(|c| !comments.iter().any(|kept| findings::duplicate(c, kept)));
+        }
         let total_chunks = self.chunks.len();
         let original = summaries.join(" ");
         let summary = if let Some(reason) = self.skip_reason {
@@ -622,7 +630,7 @@ impl Plan {
             .collect();
         Ok(Outcome {
             comments,
-            unverified: vec![],
+            unverified,
             dropped,
             key_issues,
             summary: cap(&summary),

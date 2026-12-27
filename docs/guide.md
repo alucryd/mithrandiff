@@ -140,7 +140,10 @@ Python's, the layout is our own.
 - Set `review.include_summary: false` or `review.walkthrough: false` in the YAML
   to skip either.
 - Set `review.show_unverified_findings: true` to also list findings the self-check
-  could not confirm. Unlike in Python, they do not lower the score.
+  could not confirm, and those about a line of a changed file that is not in the
+  diff, as GitHub takes no comments there. The latter must meet the usual severity and
+  confidence, but the self-check does not see them. Unlike in Python, neither lowers the
+  score.
 - If the reply has no description, Mithrandiff asks up to twice more. With a minimum
   score, it does the same for a missing score.
 - A small folded diagram shows how the changed files relate, unless
@@ -722,6 +725,8 @@ rules are included, so findings that enforce them are not graded as style.
   does not compile, or breaks an existing test, is graded as unsupported. Mithrandiff does not
   wait for CI. Checks that failed or still run do not count against a finding, and results only
   reported as commit statuses are not read.
+- Unlike in Python, reviews do not mention missing tests, as the self-check dropped those
+  findings anyway. Add a rule if you want them.
 - If the call fails or returns no grades, Mithrandiff keeps every finding and adds
   a `self_critique` entry to `model_errors`.
 - Set `review.self_critique: false` in the YAML, or turn it off in the dashboard,

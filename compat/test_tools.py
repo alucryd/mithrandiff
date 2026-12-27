@@ -1,16 +1,13 @@
 """The model reads and searches the repository during a review, as in Python."""
 
 import json
-import sys
-from pathlib import Path
 
 import pytest
 
-from conftest import renamed
+from conftest import PYTHON, renamed
 from test_cli import QUIET, checkout, git, github, review  # noqa: F401
 from test_server import DIFF, REPLY, serve, walkthrough  # noqa: F401
 
-PYTHON = [str(Path(sys.executable).with_name("mira"))]
 KEY = "ghp_" + "a1B2" * 9
 CLEAN = '{"comments": []}'
 

@@ -234,12 +234,12 @@ impl Critic {
             }
         }
         if self.show_unverified {
-            outcome.unverified = drafts
+            let plausible = drafts
                 .iter()
                 .enumerate()
                 .filter(|&(i, c)| plausible[i] && !kept[i] && !c.is_simplification())
-                .map(|(_, &c)| c.clone())
-                .collect();
+                .map(|(_, &c)| c.clone());
+            outcome.unverified.extend(plausible);
         }
         let mut verdicts = kept.into_iter().zip(reasons);
         let comments = &mut outcome.comments;

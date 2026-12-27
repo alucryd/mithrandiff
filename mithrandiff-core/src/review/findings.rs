@@ -204,6 +204,8 @@ fn heading(title: &str) -> String {
     title.chars().take(80).collect()
 }
 
+const OUTSIDE: &str = "The line is not in the diff";
+
 impl Draft {
     /// One finding of a reply, or None if it is unusable. Some models write null
     /// for what they leave out, or the confidence in percent.
@@ -246,7 +248,6 @@ impl Draft {
         {
             return Err(self.misplaced("It suggests a change without saying why"));
         }
-        const OUTSIDE: &str = "The line is not in the diff";
         if self.line < 1 {
             return Err(self.misplaced(OUTSIDE));
         }
@@ -354,6 +355,9 @@ impl KeyIssue {
 pub(super) struct Parsed {
     pub comments: Vec<Comment>,
     pub dropped: Vec<Dropped>,
+    /// Those of `dropped` about another line of a changed file. GitHub takes no
+    /// comments there.
+    pub outside: Vec<Comment>,
     pub key_issues: Vec<KeyIssue>,
     pub summary: String,
 }
@@ -391,7 +395,13 @@ pub(super) fn parse(text: &str, files: &[File], pass: Pass) -> Option<Parsed> {
     for draft in drafts {
         match draft.locate(files, pass) {
             Ok(comment) => parsed.comments.push(comment),
-            Err(dropped) => parsed.dropped.push(*dropped),
+            Err(dropped) => {
+                let line = dropped.comment.line;
+                if dropped.reason == OUTSIDE && line > 0 && pass != Pass::Quality {
+                    parsed.outside.push(dropped.comment.clone());
+                }
+                parsed.dropped.push(*dropped);
+            }
         }
     }
     Some(parsed)
@@ -415,7 +425,7 @@ fn similarity(a: &str, b: &str, identifiers: bool) -> f64 {
     a.intersection(&b).count() as f64 / a.union(&b).count() as f64
 }
 
-fn duplicate(a: &Comment, b: &Comment) -> bool {
+pub(super) fn duplicate(a: &Comment, b: &Comment) -> bool {
     // Their wording is a template, so two packages or two keys look alike.
     if a.certain && b.certain {
         return (&a.path, a.line) == (&b.path, b.line);
