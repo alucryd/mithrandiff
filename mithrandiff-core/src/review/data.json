@@ -571,6 +571,20 @@
       "**Case-sensitive lookup of an email, username, or domain** — `where(email: email)` against a block/allow list lets `User@Example.com` slip past an entry for `user@example.com`; normalise with `downcase` on both the stored and the queried value.",
       "**Domain allow-list regex without a boundary** — `/@(#{domains})/` matches `evil-example.com` and `example.com.attacker.tld`; anchor with `\\A` and `\\z` (or `@(?:#{domains})\\z`) and escape the domain."
     ],
+    "rust": [
+      "**Panic on input** — `unwrap()`, `expect()`, `[i]` and `unreachable!()` on a value from a file, the network or a user turn bad input into a crash. Return an error. They are fine for invariants the code itself upholds.",
+      "**Guard held across `.await`** — a `std::sync::MutexGuard`, `RefCell` borrow or database connection kept over an await point can deadlock or starve other tasks. A temporary in a `match` or `if let` head lives longer than it looks.",
+      "**Swallowed `Result`** — `let _ = f()`, `.ok()`, `unwrap_or_default()` and `a.and(b)` drop an error. `filter_map(Result::ok)` silently skips items, and never ends on an iterator that repeats its error.",
+      "**`?` skips the cleanup** — an early return in a loop or before the last step leaves the remaining items, temporary files or a half-written output behind.",
+      "**`as` truncates and wraps** — `len as u32` and `x as usize` never fail, they change the value. Use `try_from`. Plain `+`, `-` and `*` wrap in release builds: use `checked_*` or `saturating_*` on sizes and offsets from outside.",
+      "**Byte offsets in `str`** — `&s[..n]` panics inside a multi-byte character. Use `char_indices`, `get(..n)` or `floor_char_boundary`.",
+      "**Allocation from a declared size** — `vec![0; n]`, `with_capacity(n)` or `read_to_end` on a decoder, with a size from a header, lets a small file use all memory. Cap it first.",
+      "**Blocking work in async code** — `std::fs`, heavy computing or a synchronous client in an async function stalls every task on that worker thread. Use `spawn_blocking`.",
+      "**Cancelled halfway** — a future dropped by `select!` or a timeout stops at its last `.await`, so state changed before it stays half done. Dropping a `JoinHandle` does not stop its task and hides its panic.",
+      "**`read` and `write` may do less** — both return how many bytes they handled. Use `read_exact` and `write_all`, and `flush` a `BufWriter`, as its drop ignores errors.",
+      "**`unsafe` without a reason that holds** — check the stated invariant against every caller: aliasing, alignment, initialized memory, lifetimes of raw pointers, and a manual `Send` or `Sync`.",
+      "**`Eq`, `Hash` and `Ord` that disagree** — a manual `PartialEq` next to a derived `Hash`, or a `cmp` that ignores a field, loses entries in maps, sets and `dedup`."
+    ],
     "typescript": [
       "**`forEach` with async callback** — does NOT wait. Use `for...of` with `await` or `Promise.all(array.map(...))`.",
       "**`as` casts bypass type-checking** — `x as Foo` doesn't validate, it asserts. If `x` isn't actually a `Foo`, you'll get runtime errors with no warning.",

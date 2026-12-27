@@ -200,6 +200,17 @@ pub struct Config {
     /// Taken from the repository's documentation for contributors.
     #[serde(skip)]
     pub conventions: String,
+    /// Our findings from earlier reviews of this pull request.
+    #[serde(skip)]
+    pub earlier: Vec<Earlier>,
+}
+
+#[derive(Clone)]
+pub struct Earlier {
+    pub path: String,
+    pub line: u64,
+    pub body: String,
+    pub resolved: bool,
 }
 
 impl Default for Config {
@@ -215,6 +226,7 @@ impl Default for Config {
             only_paths: None,
             rules: vec![],
             conventions: String::new(),
+            earlier: vec![],
         }
     }
 }
@@ -394,6 +406,24 @@ impl Plan {
     /// Tell that request what the repository already depends on.
     pub fn set_packages(&mut self, names: Vec<String>) {
         self.packages = names;
+    }
+
+    /// The files to review.
+    pub fn selected(&self) -> &[String] {
+        &self.selected
+    }
+
+    /// Add what the folders of the files say to the repository's conventions.
+    pub fn add_conventions(&mut self, text: &str) {
+        let known = &mut self.config.conventions;
+        if !known.is_empty() && !text.is_empty() {
+            known.push_str("\n\n");
+        }
+        known.push_str(text);
+    }
+
+    pub fn set_earlier(&mut self, earlier: Vec<Earlier>) {
+        self.config.earlier = earlier;
     }
 
     /// Files whose surroundings the review could use.

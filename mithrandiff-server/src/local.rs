@@ -1,6 +1,6 @@
 //! One review from the command line, through the same steps as the server's.
 use crate::{
-    Deployment, Options, Result, Shared, client, delivery, dispatch,
+    Deployment, Options, Result, Shared, client, context, delivery, dispatch,
     git::{self, Branch},
     github::valid_name,
     model::{Model, Report},
@@ -219,7 +219,8 @@ async fn review_diff(
     let mut config = settings.config.clone();
     config.conventions = branch.conventions.clone();
     config.bot_name = BOT.into();
-    let plan = Plan::prepare(&branch.diff, config, |s| s.chars().count() / 4)?;
+    let mut plan = Plan::prepare(&branch.diff, config, |s| s.chars().count() / 4)?;
+    context::add_folder_rules(&mut plan, &tools::Source::Branch(&branch)).await;
     let gated = settings.minimum.is_some();
     // The files of a bare diff are unknown.
     let tools = if branch.files.is_empty() {

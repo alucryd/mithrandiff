@@ -18,6 +18,15 @@ pub(crate) enum Source<'a> {
     Branch(&'a Branch),
 }
 
+impl Source<'_> {
+    pub async fn read(&self, path: &str) -> Option<String> {
+        match self {
+            Source::Branch(branch) => branch.read(path).await,
+            Source::Github(target) => target.file(path).await.ok(),
+        }
+    }
+}
+
 type Content = Option<Arc<str>>;
 
 /// Shared by all requests of a review, so that each file is only read once.
@@ -78,10 +87,7 @@ impl<'a> Tools<'a> {
         if let Some(known) = self.files.lock().unwrap().get(path) {
             return known.clone();
         }
-        let content = match &self.source {
-            Source::Branch(branch) => branch.read(path).await,
-            Source::Github(target) => target.file(path).await.ok(),
-        };
+        let content = self.source.read(path).await;
         let content: Content = content.map(|text| clean(&text).into());
         let mut files = self.files.lock().unwrap();
         files.insert(path.to_owned(), content.clone());

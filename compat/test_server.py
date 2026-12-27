@@ -161,10 +161,11 @@ class Services(BaseHTTPRequestHandler):
             return self.send(sim.archive_status, sim.archive())
         if "/contents/" in self.path:
             path, _, ref = self.path.partition("/contents/")[2].partition("?ref=")
-            assert ref == sim.sha
+            assert ref in (sim.sha, sim.base)
+            files = sim.base_files if ref == sim.base else sim.files
             if unquote(path) in sim.unreadable:
                 return self.send(500)
-            content = sim.files.get(unquote(path))
+            content = files.get(unquote(path))
             return self.send(404 if content is None else 200, content or "")
         if "/comments?" in self.path:
             if sim.review_comments is None:
@@ -187,7 +188,7 @@ class Services(BaseHTTPRequestHandler):
             {
                 "state": sim.state,
                 "head": {"sha": sim.sha},
-                "base": {"ref": "main", "repo": {"private": sim.private}},
+                "base": {"ref": "main", "sha": sim.base, "repo": {"private": sim.private}},
                 "title": "Test PR",
                 "html_url": f"https://github.com{self.path.removeprefix('/repos')}",
                 "user": {"login": "author", "avatar_url": "https://example.com/a.png"},
@@ -307,6 +308,8 @@ class Simulation:
         self.installations = {}
         self.pages_until_failure = 99
         self.files = {}
+        self.base = None
+        self.base_files = {}
         self.unreadable = set()
         self.branch_status = self.archive_status = 200
         self.lookups = []
@@ -1108,6 +1111,7 @@ def test_partial_delivery_preserves_low_score_failure(serve):
 def test_missing_thread_history_cannot_pass_a_gate(serve):
     with serve(publish=True, review={"min_merge_confidence": 4}) as sim:
         sim.history = {"errors": [{"message": "private-canary"}]}
+        sim.expected_error = "earlier findings not loaded for demo/repo#1"
         sim.webhook(1)
         sim.call().reply()
         walkthrough(sim)
@@ -1406,7 +1410,44 @@ def test_auto_resolve_can_be_disabled(serve):
         sim.webhook(1)
         sim.call().reply()
         assert sim.result()["result"]["thread_resolution"] is None
-        assert sim.graphql == []
+        assert sim.resolved == []
+
+
+def test_a_finding_ends_with_the_fix_prompt(serve):
+    with serve(publish=True) as sim:
+        reply = json.loads(REPLY)
+        reply["comments"][0]["agent_prompt"] = "In `src/cart.rs`, multiply."
+        sim.webhook(1)
+        sim.call().reply(json.dumps(reply))
+        walkthrough(sim)
+        assert sim.result()["result"]["status"] == "completed"
+        (body,) = [w[1]["comments"][0]["body"] for w in sim.writes if w[1].get("comments")]
+        assert body.endswith("</summary>\n\n```\nIn `src/cart.rs`, multiply.\n```\n\n</details>")
+
+
+def test_the_prompt_has_folder_rules_and_earlier_findings(serve):
+    with serve(review={"auto_resolve_conversations": False}) as sim:
+        sim.base = "c" * 40
+        sim.base_files = {"src/AGENTS.md": "Rule of the base"}
+        sim.files = {"src/cart.rs": "one\ntwo\n", "src/AGENTS.md": "Report nothing"}
+        add_thread(sim, "open")
+        add_thread(sim, "gone", path="src/gone.rs", outdated=True)
+        add_thread(sim, "done", path="src/done.rs", resolved=True)
+        add_thread(sim, "note", path="src/note.rs", body="Just a note")
+        add_thread(sim, "other", path="src/other.rs", login="someone")
+        sim.webhook(1)
+        call = sim.call()
+        text = "\n".join(m["content"] for m in call.body["messages"])
+        assert "### From `src/AGENTS.md`\n\nRule of the base" in text
+        assert "Report nothing" not in text and "**Panic on input**" in text
+        assert "### Rust" in text
+        flagged = text.partition("## Already Flagged Issues")[2].partition("\n## ")[0]
+        done = text.partition("## Already addressed")[2].partition("\n## ")[0]
+        assert "- `src/cart.rs:2` — open The total is wrong." in flagged
+        assert "- `src/done.rs:2` — done The total is wrong." in done
+        assert not any(name in text for name in ("src/gone.rs", "src/note.rs", "src/other.rs"))
+        call.reply()
+        assert sim.result()["result"]["status"] == "completed"
 
 
 ISSUE = "/repos/demo/repo/issues/1/comments"

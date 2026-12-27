@@ -107,7 +107,10 @@ without a check. The local `conclusion` describes the intended result.
   close the check. GitHub may have accepted a write before cancellation.
   Inspect `check_error` and stderr if GitHub did not confirm a check update.
 - Mithrandiff suppresses a finding matching an open bot thread by path,
-  anchor, severity and title.
+  anchor, severity and title. The model also sees the 30 latest open and the 30 latest
+  resolved findings of the pull request, and is told not to raise them again.
+- A finding can end with a folded prompt for a coding agent that fixes it. The model
+  writes it, so read it before you use it.
 
 ### Summary and walkthrough
 
@@ -167,8 +170,11 @@ follows what is set in the dashboard, served by either server.
 - The active rules on the **Rules** page are added to the review prompt: all those a
   person wrote, for every repository and then for this one, followed by the ten
   [suggested by Mithrandiff](#learn-from-feedback) with the most samples.
-- The team conventions in the [code index](#keep-the-index-up-to-date), up to 8,000
-  characters.
+- The team conventions in the [code index](#keep-the-index-up-to-date), up to 16,000
+  characters of each file and 24,000 in total.
+- The `AGENTS.md` of every folder above a changed file, the closest first, with the same
+  limits. These need no index. Mithrandiff reads them from the base branch, so a pull
+  request cannot change the rules it is reviewed with.
 
 Changes take effect on the next review without a restart. If the rules cannot be
 read, the review runs without them and stderr says so.

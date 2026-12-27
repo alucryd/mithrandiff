@@ -299,14 +299,16 @@ Port indexing in these steps:
    conventions. `compat/test_index.py` compares the parsers with Python, and
    `compat/test_push.py` covers storage and unreadable files. Intentional differences:
    a push that changes a conventions file updates them, removing the last such file
-   clears them, and manifests over 16 MiB are left out. The parsers for review comments
+   clears them, their limits are higher, and manifests over 16 MiB are left out. The parsers for review comments
    stay separate, as those only take packages OSV.dev can look up.
 7. **Done.** Give reviews the index as context, with symbol search, and the team
    conventions. `compat/test_context.py` compares the prompt with Python. Intentional
    differences: the context only fills what is left of `max_context_tokens`, at most 20
    files are read, methods are not repeated after their type, functions with a
    parameter list over several lines are not cut, methods in Rust's `impl` blocks are
-   found, and a repository without an index gets no context.
+   found, a repository without an index gets no context, and the `AGENTS.md` of folders
+   with changes is added from the base branch. The prompt also has a list of common
+   mistakes in Rust, which Python lacks (`RUST` in `compat/review_data.py`).
 
 Python also gives reviews the commit history of each file and imported code for
 repositories without an index. Neither needs the index, and they are not ported yet.

@@ -136,9 +136,9 @@ If the new commits look fine, return zero comments. That's the correct outcome o
 {% if resolved_threads %}
 ## Already addressed in earlier review rounds
 
-These issues were flagged in a previous round and the author has addressed
-them (the threads are resolved). Do NOT re-flag the same lines, the same
-class of issue, or related concerns in the same area:
+These issues were flagged in a previous round, and their threads are resolved:
+the author fixed them, or a person dismissed them. Do NOT raise them again, unless
+the current code clearly brings a fixed one back:
 
 {% for t in resolved_threads %}
 - `{{ t.path }}:{{ t.line }}` — {{ t.description }}

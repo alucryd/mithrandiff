@@ -2,7 +2,7 @@ use super::{
     Config, DATA, Message,
     context::shorten,
     diff::{Change, File},
-    instruct, moved,
+    instruct, moved, verify,
 };
 use minijinja::{Environment, context, syntax::SyntaxConfig, value::Serde};
 use regex::Regex;
@@ -168,6 +168,17 @@ fn review(
     config: &Config,
 ) -> Result<Vec<Message>, &'static str> {
     let paths: Vec<_> = files.iter().map(|f| &f.path).collect();
+    // The latest ones, as a long discussion must not crowd out the diff.
+    const EARLIER: usize = 30;
+    let earlier = |resolved| {
+        let found = config.earlier.iter().rev();
+        let found = found.filter(|e| e.resolved == resolved).take(EARLIER);
+        let found = found.map(|e| {
+            serde_json::json!({"path": e.path, "line": e.line,
+                "description": verify::description(&e.body)})
+        });
+        Serde(found.collect::<Vec<_>>())
+    };
     let rendered = REVIEW
         .get_template("review")
         .unwrap()
@@ -183,6 +194,8 @@ fn review(
             pr_description=>config.description.as_str(),
             footguns=>Serde(footguns(files)),
             rules=>Serde(&config.rules),
+            existing_comments=>earlier(false),
+            resolved_threads=>earlier(true),
         ))
         .map_err(|_| "could not render review prompt")?;
     let mut messages = assemble(&rendered, files, config);

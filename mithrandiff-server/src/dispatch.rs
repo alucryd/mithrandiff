@@ -2,8 +2,8 @@
 //! a request to stop. Capacity is returned when JoinSet confirms cleanup.
 use crate::{
     Result, Shared, command, context,
-    delivery::{Check, Delivery, Receipt, Review},
-    github::{State, Target},
+    delivery::{self, Check, Delivery, Receipt, Review},
+    github::{State, Target, Thread},
     indexing::Job as Indexing,
     installs::{self, Change},
     learn, links, local,
@@ -21,7 +21,7 @@ use crate::{
     webhook::Trigger,
 };
 use mithrandiff_core::{
-    review::{Plan, cap, release_notes, summarize, without_thoughts},
+    review::{Earlier, Plan, cap, release_notes, summarize, without_thoughts},
     scheduler::{Action, Event, PullRequest, RunId, Scheduler},
 };
 use serde_json::{Value, json};
@@ -616,6 +616,23 @@ async fn perform(
     Ok(output)
 }
 
+/// What the model is told not to raise again. With a personal token, the badge
+/// separates our findings from comments that person wrote.
+fn earlier(threads: Vec<Thread>) -> Vec<Earlier> {
+    let ours = threads
+        .into_iter()
+        .filter(|t| delivery::severity(&t.body).is_some());
+    // The code under an open but outdated one changed, so look again.
+    ours.filter(|t| t.resolved || !t.outdated)
+        .map(|t| Earlier {
+            path: t.path,
+            line: t.line,
+            body: t.body,
+            resolved: t.resolved,
+        })
+        .collect()
+}
+
 async fn analyze(
     shared: &Shared,
     settings: &Settings,
@@ -660,6 +677,11 @@ async fn analyze(
     cfg.only_paths = only;
     cfg.bot_name = shared.bot.clone();
     let mut plan = Plan::prepare(&diff, cfg, |s| s.chars().count() / 4)?;
+    // From the base, as the author of the pull request must not change the rules.
+    if let Some(sha) = &state.base.sha {
+        let base = Target { sha, ..*target };
+        context::add_folder_rules(&mut plan, &Source::Github(&base)).await;
+    }
     let dependents = links::dependents(shared, pr, state.private()).await;
     context::add(shared, target, &mut plan, &dependents).await;
     vulnerabilities::check(shared, target, &mut plan).await;
@@ -687,6 +709,16 @@ async fn analyze(
     } else {
         None
     };
+    // After that, so that threads it just closed count as resolved.
+    if !plan.selected().is_empty() {
+        match target.all_threads().await {
+            Ok(threads) => plan.set_earlier(earlier(threads)),
+            Err(reason) => eprintln!(
+                "Mithrandiff earlier findings not loaded for {}#{}: {reason}",
+                pr.repo, pr.number
+            ),
+        }
+    }
     let tools = Tools::new(Source::Github(target), &settings.config, &plan);
     let report = settings
         .model

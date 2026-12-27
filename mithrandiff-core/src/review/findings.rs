@@ -75,6 +75,7 @@ struct Draft {
     suggestion: Option<String>,
     #[serde(default)]
     existing_code: String,
+    agent_prompt: Option<String>,
 }
 fn other() -> String {
     "other".to_string()
@@ -94,6 +95,9 @@ pub struct Comment {
     pub body: String,
     pub confidence: f64,
     pub suggestion: Option<String>,
+    /// How a coding agent can fix it.
+    #[serde(skip)]
+    pub agent_prompt: Option<String>,
     /// Quote and diff for the self-check. Never published.
     #[serde(skip)]
     pub(super) evidence: String,
@@ -139,6 +143,7 @@ pub(super) fn secret(path: &str, line: u64, label: &str) -> Comment {
         body,
         confidence: 0.9,
         suggestion: None,
+        agent_prompt: None,
         evidence: String::new(),
         certain: true,
     }
@@ -211,6 +216,7 @@ impl Draft {
             body: self.body,
             confidence: self.confidence,
             suggestion: None,
+            agent_prompt: None,
             evidence: String::new(),
             certain: false,
         };
@@ -279,6 +285,7 @@ impl Draft {
             body: self.body,
             confidence: self.confidence,
             suggestion,
+            agent_prompt: self.agent_prompt.filter(|s| !s.trim().is_empty()),
         })
     }
 }

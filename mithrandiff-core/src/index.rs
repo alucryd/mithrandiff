@@ -362,25 +362,78 @@ fn rules_in(text: &str) -> String {
     kept.join("\n").trim().to_owned()
 }
 
+/// Characters of one file with conventions, and of all of them.
+const CONVENTION: usize = 16_000;
+const ALL_CONVENTIONS: usize = 24_000;
+
 /// The team's conventions for the review prompt, from the contents by path.
 pub fn conventions(files: &BTreeMap<String, String>) -> String {
+    sections(files, CONVENTIONS)
+}
+
+/// Where the folders of these files can have their own `AGENTS.md`, the outer
+/// ones first.
+pub fn folder_rules(paths: &[String]) -> Vec<String> {
+    // shortcut: 40 folders, raise it if larger pull requests miss rules.
+    const FOLDERS: usize = 40;
+    let folders: BTreeSet<_> = paths
+        .iter()
+        .flat_map(|path| path.match_indices('/').map(|(end, _)| &path[..end]))
+        .map(|folder| (folder.matches('/').count(), folder))
+        .collect();
+    let folders = folders.into_iter().take(FOLDERS);
+    folders.map(|(_, f)| format!("{f}/AGENTS.md")).collect()
+}
+
+/// The conventions of single folders, by path. The inner ones come first, as they
+/// say more about the files and the room is limited.
+pub fn folder_conventions(files: &BTreeMap<String, String>) -> String {
+    let mut paths: Vec<_> = files.keys().map(String::as_str).collect();
+    paths.sort_by_key(|path| std::cmp::Reverse(path.matches('/').count()));
+    let text = sections(files, paths);
+    if text.is_empty() {
+        return text;
+    }
+    format!("Each of these only applies to files in its folder.\n\n{text}")
+}
+
+fn sections<'a>(
+    files: &BTreeMap<String, String>,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> String {
     let mut sections: Vec<String> = vec![];
     let mut used = 0;
-    for path in CONVENTIONS {
+    for path in paths {
         let mut rules = files.get(path).map(|t| rules_in(t)).unwrap_or_default();
         if rules.is_empty() {
             continue;
         }
-        if let Some((end, _)) = rules.char_indices().nth(4000) {
+        if let Some((end, _)) = rules.char_indices().nth(CONVENTION) {
             rules.truncate(end);
             rules.push_str("\n…(truncated)");
         }
         let section = format!("### From `{path}`\n\n{rules}");
         used += section.chars().count();
-        if used > 8000 {
+        if used > ALL_CONVENTIONS {
             break;
         }
         sections.push(section);
     }
     sections.join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inner_folders_come_first() {
+        let paths = ["a/b/x.rs", "a/y.rs", "z.rs"].map(String::from);
+        let found = folder_rules(&paths);
+        assert_eq!(found, ["a/AGENTS.md", "a/b/AGENTS.md"]);
+        let files = found.into_iter().map(|path| (path, "Be kind".into()));
+        let text = folder_conventions(&files.collect());
+        assert!(text.find("`a/b/AGENTS.md`") < text.find("`a/AGENTS.md`"));
+        assert_eq!(folder_conventions(&BTreeMap::new()), "");
+    }
 }

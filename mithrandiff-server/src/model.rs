@@ -1052,7 +1052,7 @@ impl Model {
         temperature: Option<f64>,
     ) -> std::result::Result<String, String> {
         if let Some(first) = messages.first_mut() {
-            const OUTPUT: &str = "Return a JSON object with summary and a comments array. Each comment needs path, line, severity, category, title, body, confidence (0 to 1), existing_code and optional end_line and suggestion. Add a key_issues array, empty if nothing is critical. Each key issue needs issue, path and line.";
+            const OUTPUT: &str = "Return a JSON object with summary and a comments array. Each comment needs path, line, severity, category, title, body, confidence (0 to 1), existing_code and optional end_line, suggestion and agent_prompt (how a coding agent can fix it). Add a key_issues array, empty if nothing is critical. Each key issue needs issue, path and line.";
             // The first system message is fixed text, with nothing from the PR.
             for tool in [
                 "Use the `submit_review` tool to submit your findings. The tool schema defines the required structure.",

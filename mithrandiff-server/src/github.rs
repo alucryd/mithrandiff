@@ -61,6 +61,7 @@ pub(crate) struct Label {
 pub(crate) struct Branch {
     #[serde(rename = "ref")]
     pub name: String,
+    pub sha: Option<String>,
     #[serde(default)]
     repo: Option<Visibility>,
 }

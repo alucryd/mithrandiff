@@ -80,7 +80,7 @@ fn sections(lines: &[&str], issues: &[Issue]) -> String {
 }
 
 /// The title and explanation without the badge, suggestion and agent prompt.
-fn description(body: &str) -> String {
+pub(super) fn description(body: &str) -> String {
     let mut text = body;
     for marker in ["**Suggested fix:**", "```suggestion", "<details>"] {
         if let Some((before, _)) = text.split_once(marker) {

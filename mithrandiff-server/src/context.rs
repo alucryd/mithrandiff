@@ -4,10 +4,11 @@ use crate::{
     github::Target,
     push::READS,
     store::{PLATFORM, Store, coordinates, failed},
+    tools::Source,
 };
 use futures_util::future::join_all;
 use mithrandiff_core::{
-    index::folder,
+    index::{folder, folder_conventions, folder_rules},
     links::Edge,
     review::{Dependent, Entry, Nearby, Plan},
     scheduler::PullRequest,
@@ -53,6 +54,17 @@ pub(crate) async fn add(
         sources.extend(found.filter_map(|(path, content)| Some((path, content.ok()?))));
     }
     plan.set_context(&nearby, &sources);
+}
+
+/// Add the `AGENTS.md` of the folders with changes to the conventions.
+pub(crate) async fn add_folder_rules(plan: &mut Plan, source: &Source<'_>) {
+    let mut found = BTreeMap::new();
+    for paths in folder_rules(plan.selected()).chunks(READS) {
+        let contents = join_all(paths.iter().map(|path| source.read(path))).await;
+        let known = paths.iter().cloned().zip(contents);
+        found.extend(known.filter_map(|(path, content)| Some((path, content?))));
+    }
+    plan.add_conventions(&folder_conventions(&found));
 }
 
 impl Store {

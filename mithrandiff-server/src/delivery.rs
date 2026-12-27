@@ -132,6 +132,17 @@ pub(crate) fn metadata(t: &Thread) -> (&'static str, &'static str, String) {
     (category, severity, title(&t.body))
 }
 
+/// Folded, as it only matters to those who use it.
+fn fix_prompt(prompt: &str) -> String {
+    let prompt: String = prompt.trim().chars().take(4000).collect();
+    // Longer than any fence inside.
+    let ticks = prompt.split(|c| c != '`').map(str::len).max();
+    let fence = "`".repeat(ticks.unwrap_or(0).max(2) + 1);
+    format!(
+        "\n\n<details>\n<summary>Prompt to fix it with an AI agent</summary>\n\n{fence}\n{prompt}\n{fence}\n\n</details>"
+    )
+}
+
 fn inline(c: &Comment) -> Value {
     let (id, label) = category(&c.category);
     let (_, severity, badge, _) = SEVERITIES
@@ -143,6 +154,11 @@ fn inline(c: &Comment) -> Value {
         "{FINDING}{severity} {id} -->\n{badge} **{label}**\n\n**{}**\n\n{}",
         c.title, c.body
     );
+    let fences = body.lines().filter(|s| s.trim_start().starts_with("```"));
+    // It must not swallow what follows.
+    if fences.count() % 2 == 1 {
+        body.push_str("\n```");
+    }
     if let Some(suggestion) = &c.suggestion {
         let text = html_escape::decode_html_entities(suggestion);
         let mut lines: Vec<_> = text.lines().collect();
@@ -153,17 +169,11 @@ fn inline(c: &Comment) -> Value {
             lines.pop();
         }
         if !lines.is_empty() && !lines.iter().any(|s| s.trim().starts_with("```")) {
-            if body
-                .lines()
-                .filter(|s| s.trim_start().starts_with("```"))
-                .count()
-                % 2
-                == 1
-            {
-                body.push_str("\n```");
-            }
             body.push_str(&format!("\n\n```suggestion\n{}\n```", lines.join("\n")));
         }
+    }
+    if let Some(prompt) = &c.agent_prompt {
+        body.push_str(&fix_prompt(prompt));
     }
     let mut args =
         json!({"path":c.path,"body":body,"side":"RIGHT","line":c.end_line.unwrap_or(c.line)});
@@ -546,5 +556,12 @@ mod tests {
             }
         }
         assert_eq!(severity("A person's comment\n\nabout a Blocker"), None);
+    }
+
+    #[test]
+    fn the_fix_prompt_cannot_leave_its_fence() {
+        let folded = fix_prompt("Use:\n````\ny\n````\n</details>");
+        assert!(folded.contains("\n\n`````\nUse:"));
+        assert!(folded.ends_with("</details>\n`````\n\n</details>"));
     }
 }

@@ -10,8 +10,13 @@ from pathlib import Path
 
 import pytest
 
+import review_data
+from mira.llm.prompts import footguns
+
 HERE = Path(__file__).parent
 PAUSED = "mithrandiff-paused"
+# Our own addition, so that the rest of the prompts can be compared.
+footguns._FOOTGUNS["rust"] = review_data.RUST
 
 
 def renamed(answer):

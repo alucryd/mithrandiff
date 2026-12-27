@@ -8,7 +8,7 @@ import json
 from types import SimpleNamespace
 
 from mira.core.file_types import EXTENSION_LANGUAGES
-from mira.index import indexer
+from mira.index import conventions, indexer
 from mira.index.conventions import extract_conventions
 from mira.index.extract import extract_symbols
 from mira.index.manifests import is_manifest, parse_manifest
@@ -89,8 +89,8 @@ CONVENTIONS = [
     {},
     {"AGENTS.md": "# Rules\nBe kind\n## Setup\nrun\n### Naming\nlost\n## Style\nshort\n"},
     {"AGENTS.md": "## Installation\nnpm i\n", ".cursorrules": "No ternaries"},
-    {"AGENTS.md": "é" * 4001, "CONTRIBUTING.md": "b" * 3900, "STYLE.md": "c"},
-    {"AGENTS.md": "a" * 3000, "CONTRIBUTING.md": "b" * 9000, "STYLE.md": "c" * 4000},
+    {"AGENTS.md": "é" * 16001, "CONTRIBUTING.md": "b" * 7900, "STYLE.md": "c"},
+    {"AGENTS.md": "a" * 7000, "CONTRIBUTING.md": "b" * 20000, "STYLE.md": "c" * 4000},
     {"AGENTS.md": "# Pull Requests\nx\n#### Deep\ny\n# Pull requesting\nz", "OTHER.md": "no"},
 ]
 
@@ -346,7 +346,7 @@ def inventory(path, content):
     ]
 
 
-def test_indexing_matches_python(binary):  # noqa: F811
+def test_indexing_matches_python(binary, monkeypatch):  # noqa: F811
     sample = {
         "paths": PATHS,
         "exclude": EXCLUDE,
@@ -389,6 +389,9 @@ def test_indexing_matches_python(binary):  # noqa: F811
         python = [(s.name, s.start_line, s.end_line) for s in extract_symbols(code, language)]
         assert [(s["name"], s["start"], s["end"]) for s in found] == python, language
         assert python or language in ("", "css")
+    # Python's limits lost most of a longer file.
+    monkeypatch.setattr(conventions, "_MAX_PER_FILE_CHARS", 16_000)
+    monkeypatch.setattr(conventions, "_MAX_TOTAL_CHARS", 24_000)
     assert report["conventions"] == [extract_conventions(files) for files in CONVENTIONS]
 
 
