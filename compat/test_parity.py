@@ -99,7 +99,8 @@ def reference_verdict(engine, case):
     _clamp_confidence_to_findings(
         wt,
         [SimpleNamespace(severity=Severity[level.upper()]) for level in case.get("comments", [])],
-        unverified=int(case.get("unverified", False)),
+        # Python lowers the score for these. We only list them.
+        unverified=0,
         failed_chunks=int(case.get("failed_chunk", False)),
         total_chunks=2,
         security_failed=case.get("security_failed", False),

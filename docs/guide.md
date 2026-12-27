@@ -140,7 +140,7 @@ Python's, the layout is our own.
 - Set `review.include_summary: false` or `review.walkthrough: false` in the YAML
   to skip either.
 - Set `review.show_unverified_findings: true` to also list findings the self-check
-  could not confirm. They keep the score below 5 if nothing else is found.
+  could not confirm. Unlike in Python, they do not lower the score.
 - If the reply has no description, Mithrandiff asks up to twice more. With a minimum
   score, it does the same for a missing score.
 - A small folded diagram shows how the changed files relate, unless
@@ -712,7 +712,7 @@ rules are included, so findings that enforce them are not graded as style.
 
 - Proven findings are kept and unsupported ones are dropped. Plausible ones are
   kept if they are warnings or blockers with a confidence of at least 0.75.
-- Dropped findings are not posted or counted in the merge score, unless
+- Dropped findings are not posted or counted in the merge score.
   `review.show_unverified_findings` lists the plausible ones in the walkthrough.
 - The dashboard lists every finding that was not posted under its review, with what stopped it:
   the self-check and its reason, a low confidence or severity, a duplicate, the maximum of

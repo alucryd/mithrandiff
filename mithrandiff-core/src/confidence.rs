@@ -93,8 +93,8 @@ impl Findings {
             Basis::Blockers { .. } => Score(2),
             Basis::Incomplete | Basis::Warnings { .. } => Score(3),
             Basis::StillOpen(_) => Score(initial.0.min(4)),
-            Basis::Unverified => Score(4),
-            Basis::Clean => Score(5),
+            // Listed for a person to check. They must not fail a minimum of 5.
+            Basis::Unverified | Basis::Clean => Score(5),
         }
     }
 
@@ -157,16 +157,16 @@ mod tests {
     }
 
     #[test]
-    fn equality_passes_but_an_unconfirmed_finding_prevents_five() {
+    fn unconfirmed_findings_do_not_lower_the_score() {
         let findings = Findings {
             initial: Some(Score(3)),
             unverified: true,
             ..Default::default()
         };
         assert_eq!(
-            findings.evaluate(Some(Score(4))),
+            findings.evaluate(Some(Score(5))),
             Verdict {
-                score: Some(Score(4)),
+                score: Some(Score(5)),
                 gate_failed: false
             }
         );
