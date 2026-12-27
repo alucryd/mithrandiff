@@ -73,7 +73,7 @@ def python(create, monkeypatch):
     return run
 
 
-def test_new_and_old_databases_end_up_the_same(mira, tmp_path, create, python):
+def test_new_and_old_databases_end_up_the_same(mithrandiff, tmp_path, create, python):
     new, current, old = create("new"), python("current"), python("old")
     reference = schema(current)
     assert len({row[0] for row in reference}) > 25
@@ -93,10 +93,10 @@ def test_new_and_old_databases_end_up_the_same(mira, tmp_path, create, python):
         conn.execute(ROW)
     assert schema(old) != reference
 
-    assert "created the user admin" in upgrade(mira, tmp_path, new, ADMIN_PASSWORD="first")
+    assert "created the user admin" in upgrade(mithrandiff, tmp_path, new, ADMIN_PASSWORD="first")
     for url in (current, old):
         # The admin that Python made stays.
-        messages = upgrade(mira, tmp_path, url, ADMIN_PASSWORD="ignored")
+        messages = upgrade(mithrandiff, tmp_path, url, ADMIN_PASSWORD="ignored")
         assert "listening on" in messages and "created the user" not in messages
         with psycopg.connect(url) as conn:
             ((stored,),) = conn.execute("SELECT password_hash FROM users").fetchall()
@@ -113,7 +113,7 @@ def test_new_and_old_databases_end_up_the_same(mira, tmp_path, create, python):
         ]
 
 
-def test_takes_over_every_kind_of_rule(mira, tmp_path, python):
+def test_takes_over_every_kind_of_rule(mithrandiff, tmp_path, python):
     url = python("rules")
     learned = [
         # id, text, signal, active, status, and the state to expect
@@ -140,7 +140,7 @@ def test_takes_over_every_kind_of_rule(mira, tmp_path, python):
             "VALUES ('_gitlab/a/b', 'c', 'Docs', E'x\\ny', 5)"
         )
     for _ in range(2):  # Starting again copies nothing twice.
-        assert "listening on" in upgrade(mira, tmp_path, url)
+        assert "listening on" in upgrade(mithrandiff, tmp_path, url)
     with psycopg.connect(url) as conn:
         found = conn.execute(
             "SELECT id, owner, repo, text, source, state, sample_count FROM rules ORDER BY id"
@@ -154,16 +154,16 @@ def test_takes_over_every_kind_of_rule(mira, tmp_path, python):
     ]
 
 
-def test_the_first_admin_needs_a_password(mira, tmp_path, create):
+def test_the_first_admin_needs_a_password(mithrandiff, tmp_path, create):
     url = create("admins")
     for env in ({}, {"ADMIN_PASSWORD": ""}):
-        messages = upgrade(mira, tmp_path, url, **env)
+        messages = upgrade(mithrandiff, tmp_path, url, **env)
         assert "Set ADMIN_PASSWORD" in messages and "listening on" not in messages
-    messages = upgrade(mira, tmp_path, url, ADMIN_PASSWORD="first secret")
+    messages = upgrade(mithrandiff, tmp_path, url, ADMIN_PASSWORD="first secret")
     assert "listening on" in messages and "first secret" not in messages
     # It is no longer needed, and does not change the password.
-    assert "listening on" in upgrade(mira, tmp_path, url)
-    assert "listening on" in upgrade(mira, tmp_path, url, ADMIN_PASSWORD="second")
+    assert "listening on" in upgrade(mithrandiff, tmp_path, url)
+    assert "listening on" in upgrade(mithrandiff, tmp_path, url, ADMIN_PASSWORD="second")
     with psycopg.connect(url) as conn:
         ((name, admin, stored),) = conn.execute(
             "SELECT username, is_admin, password_hash FROM users"
@@ -171,10 +171,10 @@ def test_the_first_admin_needs_a_password(mira, tmp_path, create):
     assert (name, admin) == ("admin", True) and _verify_password("first secret", stored)
 
 
-def test_servers_can_start_together(mira, tmp_path, python):
+def test_servers_can_start_together(mithrandiff, tmp_path, python):
     url = python("together")
     with ThreadPoolExecutor(4) as pool:
-        runs = [pool.submit(upgrade, mira, tmp_path, url) for _ in range(4)]
+        runs = [pool.submit(upgrade, mithrandiff, tmp_path, url) for _ in range(4)]
     assert all("listening on" in run.result() for run in runs)
     with psycopg.connect(url) as conn:
         assert conn.execute("SELECT version, success FROM _sqlx_migrations").fetchall() == [
@@ -186,13 +186,13 @@ def test_servers_can_start_together(mira, tmp_path, python):
         ]
 
 
-def test_a_failed_update_changes_nothing(mira, tmp_path, python):
+def test_a_failed_update_changes_nothing(mithrandiff, tmp_path, python):
     url = python("broken")
     with psycopg.connect(url) as conn:
         conn.execute("DROP TABLE vulnerabilities")
         conn.execute("ALTER TABLE package_manifests RENAME COLUMN owner TO moved")
         conn.execute("DROP INDEX idx_pg_pkg_manifest_name")
     before = schema(url)
-    messages = upgrade(mira, tmp_path, url)
+    messages = upgrade(mithrandiff, tmp_path, url)
     assert "could not create or update the database tables" in messages
     assert {row for row in schema(url) if row[0] != "_sqlx_migrations"} == before

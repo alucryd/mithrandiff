@@ -195,7 +195,7 @@ def test_sessions_passwords_and_keys_work_in_both(serve, clean, pages):  # noqa:
             first = sign_in(rust)
             # Without HTTPS a Secure cookie would never come back.
             assert "Secure" not in first.headers["set-cookie"]
-            python.cookies.set("mira_session", rust.cookies["mira_session"])
+            python.cookies.set("mira_session", rust.cookies["mithrandiff_session"])
             assert python.get("/api/auth/me").json()["username"] == "admin"
             # The old hash was replaced by one Python accepts.
             assert app._rows("SELECT password_hash FROM users WHERE id = 1")[0][0] != legacy
@@ -248,17 +248,21 @@ def test_pages_and_unknown_paths(serve, clean, pages):  # noqa: F811
         assert client.get("/api/setup/status").json()["setup_complete"]
 
 
-def test_dashboard_is_off_unless_asked(serve, database, mira, pages, tmp_path):  # noqa: F811
+def test_dashboard_is_off_unless_asked(serve, database, mithrandiff, pages, tmp_path):  # noqa: F811
     with serve(database=database[0]) as sim, rust_client(sim)() as client:
         assert client.get("/").status_code == client.get("/api/auth/me").status_code == 404
     config = tmp_path / "deployment.yaml"
     for env, reason in [
-        ({"MIRA_UI_DIST": str(pages)}, "DATABASE_URL"),
-        ({"MIRA_UI_DIST": str(tmp_path), "DATABASE_URL": database[0]}, "index.html"),
+        ({"MITHRANDIFF_UI_DIST": str(pages)}, "DATABASE_URL"),
+        ({"MITHRANDIFF_UI_DIST": str(tmp_path), "DATABASE_URL": database[0]}, "index.html"),
     ]:
-        env |= {"MIRA_WEBHOOK_SECRET": SECRET, "MIRA_GIT_TOKEN": "x", "TEST_MODEL_KEY": "x"}
+        env |= {
+            "MITHRANDIFF_WEBHOOK_SECRET": SECRET,
+            "MITHRANDIFF_GIT_TOKEN": "x",
+            "TEST_MODEL_KEY": "x",
+        }
         result = subprocess.run(
-            [mira, "serve", "--config", str(config), "--port", "0"],
+            [mithrandiff, "serve", "--config", str(config), "--port", "0"],
             env=env,
             capture_output=True,
             text=True,
@@ -761,7 +765,7 @@ def test_setting_limits_match_python():
         schema = model.model_json_schema()
         expected["limits"][name] = limits(schema, schema.get("$defs", {}))
         expected["defaults"][name] = model().model_dump(mode="json")
-    copy = Path(__file__).parents[1] / "mira-server/src/options.json"
+    copy = Path(__file__).parents[1] / "mithrandiff-server/src/options.json"
     assert json.loads(copy.read_text()) == expected
 
 
@@ -779,8 +783,8 @@ HIDDEN = {
 
 def test_the_settings_page_shows_every_setting():
     root = Path(__file__).parents[1]
-    options = json.loads((root / "mira-server/src/options.json").read_text())
-    page = (root / "ui/mira/src/components/review-settings.tsx").read_text()
+    options = json.loads((root / "mithrandiff-server/src/options.json").read_text())
+    page = (root / "ui/src/components/review-settings.tsx").read_text()
     for section, limits in options["limits"].items():
         shown = re.findall(rf'\b{section}\(\s*"(\w+)"', page)
         assert len(shown) == len(set(shown))
@@ -1055,7 +1059,7 @@ def test_settings_answer_like_python(serve, history, clean, pages, monkeypatch, 
 
 
 def test_models_without_a_list(serve, history, pages, monkeypatch, tmp_path):  # noqa: F811
-    """Both fall back to the models Mira knows."""
+    """Both fall back to the models they know."""
     url, connect = history
     llm = {"base_url": "http://127.0.0.1:9/v1"}
     with serve(database=url, pages=pages, llm=llm) as sim, rust_client(sim)() as rust:
@@ -1110,7 +1114,7 @@ async def agent(url, key, work, **options):
 
 
 async def local_agent(command, url, work, *args, **env):
-    """Run `work` with a `mira mcp` process."""
+    """Run `work` with a `mithrandiff mcp` or `mira mcp` process."""
     options = {"command": str(command), "args": ["mcp", "--url", url, *args], "env": env}
     async with (
         stdio_client(StdioServerParameters(**options)) as (read, write),
@@ -1179,7 +1183,7 @@ def tool_calls(rule):
     ]
 
 
-def test_mcp_answers_like_python(mira, serve, history, clean, pages, monkeypatch, tmp_path):  # noqa: F811
+def test_mcp_answers_like_python(mithrandiff, serve, history, clean, pages, monkeypatch, tmp_path):  # noqa: F811
     url, _ = history
     app = clean[1]
     index = PgIndexStore("demo", "repo", url)
@@ -1315,7 +1319,7 @@ def test_mcp_answers_like_python(mira, serve, history, clean, pages, monkeypatch
         assert asyncio.run(local())[1]["result"]
 
         # Both commands show the same, whoever signs in.
-        both = (mira, Path(sys.executable).with_name("mira"))
+        both = (mithrandiff, Path(sys.executable).with_name("mira"))
         for args in ((), ("--allow-writes",)):
             for session in (keys["session"], app.create_session(1)):
                 found = []
@@ -1349,7 +1353,7 @@ def test_mcp_needs_a_valid_key(serve, history, clean, pages):  # noqa: F811
         assert refused.status_code == 401 and refused.headers["www-authenticate"] == "Bearer"
         assert post(sim, key + "x").status_code == 401
         session = app.create_session(1)
-        assert post(sim, Cookie=f"mira_session={session}").status_code == 401
+        assert post(sim, Cookie=f"mithrandiff_session={session}").status_code == 401
         assert post(sim, session).status_code == 200
         assert post(sim, key, Origin="https://other.example").status_code == 403
         assert post(sim, key, Origin=f"http://{sim.host}").status_code == 200
@@ -1368,7 +1372,7 @@ def test_mcp_needs_a_valid_key(serve, history, clean, pages):  # noqa: F811
         assert post(sim, key).status_code == 401
     with serve(database=url, pages=pages, mcp="read-write") as sim:
         app._exec("UPDATE mcp_api_keys SET expires_at=NULL")
-        cookies = {"mira_session": key}
+        cookies = {"mithrandiff_session": key}
         for headers in ({}, {"Authorization": f"Bearer {key}"}):
             answer = httpx.get(f"http://{sim.host}/api/version", cookies=cookies, headers=headers)
             assert answer.status_code == 401
@@ -1382,14 +1386,14 @@ def test_mcp_needs_a_valid_key(serve, history, clean, pages):  # noqa: F811
         assert key.startswith("mithrandiff_mcp_") and post(sim, key).status_code == 200
 
 
-def test_local_mcp_signs_in_and_out(mira, serve, history, clean, pages):  # noqa: F811
+def test_local_mcp_signs_in_and_out(mithrandiff, serve, history, clean, pages):  # noqa: F811
     url, _ = history
     app = clean[1]
     listing = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
-    account = {"MIRA_USERNAME": "admin", "MIRA_PASSWORD": PASSWORD}
+    account = {"MITHRANDIFF_USERNAME": "admin", "MITHRANDIFF_PASSWORD": PASSWORD}
 
     def start(base, **env):
-        command = [mira, "mcp", "--url", base]
+        command = [mithrandiff, "mcp", "--url", base]
         pipes = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.PIPE)
         return subprocess.Popen(command, env=env, **pipes)
 
@@ -1415,14 +1419,14 @@ def test_local_mcp_signs_in_and_out(mira, serve, history, clean, pages):  # noqa
 
         for env, reason in [
             ({}, "set MITHRANDIFF_SESSION or both"),
-            ({"MIRA_USERNAME": "admin"}, "set MITHRANDIFF_SESSION or both"),
-            ({**account, "MIRA_PASSWORD": "wrong-canary"}, "HTTP 401"),
+            ({"MITHRANDIFF_USERNAME": "admin"}, "set MITHRANDIFF_SESSION or both"),
+            ({**account, "MITHRANDIFF_PASSWORD": "wrong-canary"}, "HTTP 401"),
         ]:
             out, err = start(base, **env).communicate(timeout=5)
             assert out == b"" and reason in err.decode() and "canary" not in err.decode()
 
         call = b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_models"}}\n'
-        out, _ = start(base, MIRA_SESSION="expired").communicate(call, timeout=5)
+        out, _ = start(base, MITHRANDIFF_SESSION="expired").communicate(call, timeout=5)
         assert "Check Mithrandiff credentials or renew MITHRANDIFF_SESSION" in out.decode()
     out, err = start(base, **account).communicate(timeout=5)
     assert out == b"" and "Could not reach" in err.decode()

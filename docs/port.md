@@ -21,7 +21,7 @@ MCP. Other Git platforms can follow once the GitHub server is in use.
 For the full replacement, an operator should be able to stop Python, change the executable or image,
 start Rust with the same arguments, credentials and data, and keep the same
 webhook URLs, dashboard and MCP clients. Keep the existing React application
-in [ui/mira](../ui/mira) as the first client and acceptance suite. The finished
+in [ui](../ui) as the first client and acceptance suite. The finished
 server should run without a Python interpreter.
 
 Use fork commit `8cb346cfa2b765ef105e6cb32c99ba70ae864d2e` as the reference.
@@ -41,10 +41,10 @@ shipping them.
 
 ## Design
 
-- Keep **mira-core** deterministic. Feed it typed diffs, findings, policy and
+- Keep **mithrandiff-core** deterministic. Feed it typed diffs, findings, policy and
   lifecycle events. Return review decisions and actions. Its tests need no
   clock, executor, network or filesystem.
-- Keep **mira-replay** as a developer tool. The **mira** binary uses
+- Keep **mithrandiff-replay** as a developer tool. The **mithrandiff** binary uses
   Clap at the entry point, Tokio for tasks
   and Axum for HTTP. Share one review engine across CLI, webhook and manual
   triggers. Add adapter modules as their first callers land.
@@ -67,10 +67,10 @@ takes normalized events. It has no provider, model, persistence or HTTP runtime.
 
 ### 1 · Shared first review pass — offline corpus passing
 
-The [Rust engine](../mira-core/src/review/mod.rs) turns a unified diff into
+The [Rust engine](../mithrandiff-core/src/review/mod.rs) turns a unified diff into
 bounded asynchronous requests and maps replies to findings and file coverage.
 The [offline driver](guide.md#replay-a-single-review) exercises that engine
-through `mira review --stdin --output json --recording FILE`. Call the same
+through `mithrandiff review --stdin --output json --recording FILE`. Call the same
 engine directly from the server. Keep per-comment filtering separate from
 the final PR confidence gate.
 
@@ -89,7 +89,7 @@ The [read-only preview](guide.md#run-a-read-only-server) connects
 the scheduler and first review pass to Chat Completions. The [server tests](../compat/test_server.py)
 exercise delayed calls, disconnects, retries, deadlines, malformed replies,
 token counts and 500-push bursts with limits of 1, 2 and unlimited.
-Done on 2026-12-26: dry runs of `mira review` with a real local model, on a local branch,
+Done on 2026-12-26: dry runs of `mithrandiff review` with a real local model, on a local branch,
 a diff and a pull request of 1,400 lines. No credential reached the output.
 
 **Done when** the corpus passes through a local mock HTTP server, both
@@ -101,7 +101,7 @@ a smoke review without leaking secrets to output or logs.
 The GitHub preview supports App and token auth, signed deliveries, automatic
 review triggers, queue management, `serve`, `/health`, `/webhook` and
 `/github/webhook`. [Opt-in publishing](guide.md#publish-github-reviews-and-checks)
-adds a comment-only review, inline suggestions and the `Mira` check. The
+adds a comment-only review, inline suggestions and the `Mithrandiff` check. The
 metadata walkthrough supplies its own comment and the initial merge score. Loopback
 tests cover check creation and cancellation, delivery failures, existing bot
 threads and threshold enforcement.
@@ -134,13 +134,13 @@ one at a time.
 - Done. [Comment commands](guide.md#use-pull-request-commands) cover `review`
   (also the manual retry), `pause`, `resume` and `help` with Python's
   authorization rules. Two intentional differences: a handle must match in
-  full, so `@mira-bot review` works when the bot is also named `mira`, and
+  full, so `@mithrandiff-bot review` works when the bot is also named `mithrandiff`, and
   `help` lists only the commands Rust supports.
 - Done for PostgreSQL. [Shared review history](guide.md#set-up-the-database)
   stores delivery outcomes, diagnostics, findings and file progress in Python's
   tables, and `review-rest` continues from either backend.
 - Not needed here, as this fork runs on PostgreSQL. Add SQLite as a second implementation inside
-  [the store](../mira-server/src/store.rs), selected at runtime from `DATABASE_URL`
+  [the store](../mithrandiff-server/src/store.rs), selected at runtime from `DATABASE_URL`
   so one binary replaces Python for both. Use sqlx's native SQLite driver. The
   `Any` driver has no `TIMESTAMPTZ`, and SQLite splits the tables across
   `_app.db` and one file per repository. Separate Cargo features would
@@ -155,13 +155,13 @@ one at a time.
 - Done. [Questions and `reject`](guide.md#reply-to-findings) use Python's
   prompts. Intentional differences: a rejection stores the finding's category,
   severity and title, because Python leaves them blank and then skips the event
-  when it learns rules. Only Mira's own open findings can be rejected, model
+  when it learns rules. Only our own open findings can be rejected, model
   calls for comments run one at a time, and long diffs are cut to the context.
 - Done. [Rules and custom instructions](guide.md#guide-reviews) from the YAML
   and the dashboard reach the same prompts as in Python. Later, rules and learnings
   became [one list](guide.md#guide-reviews) and one section of the prompt.
 - Done. [Learning](guide.md#learn-from-feedback) produces the same rules as
-  Python. Intentional differences: accepted findings lead to no rule, comments by bots and commands to Mira do not
+  Python. Intentional differences: accepted findings lead to no rule, comments by bots and commands to the bot do not
   count as human reviews, a rejected finding stays rejected if a push moves its
   line, old comments are cut to the context, and a merge whose threads cannot be
   read is not half recorded. It uses the review model, not `indexing_model`, and
@@ -202,11 +202,11 @@ one at a time.
 - Done. [The summary and the walkthrough comment](guide.md#summary-and-walkthrough)
   use Python's prompt and layout. Intentional differences: the summary covers
   only findings about to be posted, the comment appears when the review is done,
-  and only Mira's own comment is updated. Python goes by the marker alone.
+  and only our own comment is updated. Python goes by the marker alone.
 - Done. The walkthrough has the diagram, key files, and `pr_summary` for the
   description. Intentional differences: sequence diagrams are dropped, since the
   prompt forbids them, link labels are quoted because brackets break Mermaid, and
-  Mira's own block is not part of the description the model reads.
+  our own block is not part of the description the model reads.
   Dependent repositories came with milestone 6. Related pull requests are not listed yet.
 - Done. A push cancels every additional model call before it is answered, as
   [tested](../compat/test_server.py) for each kind.
@@ -245,14 +245,14 @@ answered within 10 ms, and a push stopped the old request in 11 ms. Repeat it wi
 - Done. Settings, models, rules and branch policies, compared with Python. Later,
   `/api/rules` replaced the routes for global and repository rules, and the learning
   routes only kept what MCP clients use. Rust checks settings against
-  [a copy](../mira-server/src/options.json) of Python's defaults and limits, and a test
+  [a copy](../mithrandiff-server/src/options.json) of Python's defaults and limits, and a test
   fails when they differ. Not ported, because no page asks for it:
   `/api/repos/{owner}/{repo}/learned-rules`. Outgoing webhooks followed in
   milestone 6.
 - Done. Skipped webhooks are recorded with Python's reasons.
 - Done. [`/mcp`](guide.md#connect-coding-agents-over-mcp) serves all 11 tools through
   the dashboard's routes. Python's own client checks each one against both servers.
-- Done. [`mira mcp`](guide.md#over-standard-input-and-output) serves the same tools over
+- Done. [`mithrandiff mcp`](guide.md#over-standard-input-and-output) serves the same tools over
   stdio. Python's own client compares both commands, read-only and with writes, as an
   admin and a member. Intentional differences: it answers one request at a time, and
   also signs out when it is terminated.
@@ -273,7 +273,7 @@ Decided on 2026-12-26: Bedrock and Codex CLI can wait, as this fork does not use
 
 Port indexing in these steps:
 
-1. **Done.** Decisions without I/O in `mira-core/src/index.rs`: which files to
+1. **Done.** Decisions without I/O in `mithrandiff-core/src/index.rs`: which files to
    index, how they are grouped, the prompts, reading replies, directory summaries
    and team conventions. `compat/test_index.py` compares them with Python. A
    malformed entry in a reply is dropped on its own, where Python loses the file.
@@ -295,7 +295,7 @@ Port indexing in these steps:
    followed on 2026-12-26. Intentional differences: an installation or page that cannot be
    read takes nothing off the list, a rename is one transaction, keeps the index's status
    if the new name was already listed, and waits for a running index.
-6. **Done.** Store the full package inventory (`mira-core/src/inventory.rs`) and the
+6. **Done.** Store the full package inventory (`mithrandiff-core/src/inventory.rs`) and the
    conventions. `compat/test_index.py` compares the parsers with Python, and
    `compat/test_push.py` covers storage and unreadable files. Intentional differences:
    a push that changes a conventions file updates them, removing the last such file
@@ -311,7 +311,7 @@ Port indexing in these steps:
 Python also gives reviews the commit history of each file and imported code for
 repositories without an index. Neither needs the index, and they are not ported yet.
 
-8. **Done.** Links between repositories (`mira-core/src/links.rs`): the Relationships
+8. **Done.** Links between repositories (`mithrandiff-core/src/links.rs`): the Relationships
    page and its edits, the blast radius, and dependent repositories in the prompt and the
    walkthrough. `compat/test_links.py` compares them with Python, including random
    organizations. Intentional differences: edits are stored in PostgreSQL and not shared
@@ -321,7 +321,7 @@ repositories without an index. Neither needs the index, and they are not ported 
    asks for them: `/api/relationships/{owner}/{repo}`, `changed_paths` and
    `blast-radius.svg`.
 
-9. **Done.** Vulnerability scans of the whole inventory (`mira-core/src/alerts.rs`), and
+9. **Done.** Vulnerability scans of the whole inventory (`mithrandiff-core/src/alerts.rs`), and
    the pages that show them. `compat/test_scans.py` compares them with Python.
    Intentional differences: every lockfile counts, versions that are not numbers and
    private crates are not sent, long answers are read to the end, alerts go away with a
@@ -352,18 +352,18 @@ repositories without an index. Neither needs the index, and they are not ported 
     file. Known limit: a push that turns a file into a symbolic link keeps it in the index
     until the next check of every file.
 
-14. **Done.** [`mira review --pr`](guide.md#review-one-pull-request-from-the-terminal) for
+14. **Done.** [`mithrandiff review --pr`](guide.md#review-one-pull-request-from-the-terminal) for
     GitHub, with dry runs, text and JSON output, and the safeguards on configuration files.
     `compat/test_cli.py` compares the output with Python. Intentional differences: an
     untrusted file cannot choose the model's address or key, `--model` always wins, closed
     pull requests are only reviewed with `--dry-run`, and dry runs leave no history.
 
-15. **Done.** [`mira review --base`](guide.md#review-a-branch-before-pushing-it) for the
+15. **Done.** [`mithrandiff review --base`](guide.md#review-a-branch-before-pushing-it) for the
     committed changes of a local branch, with the conventions of the same commit.
     `compat/test_cli.py` compares the prompts and output with Python. Not ported:
     `review.python_call_verification`.
 
-16. **Done.** [`mira review --stdin`](guide.md#review-any-diff) with a real model.
+16. **Done.** [`mithrandiff review --stdin`](guide.md#review-any-diff) with a real model.
     `compat/test_cli.py` compares it with Python. Intentional difference: an unreadable
     database is an error, where Python goes on without its settings.
 
@@ -407,7 +407,7 @@ Use this procedure for the eventual migration of the UI and existing data.
 The first GitHub deployment has its own rollback procedure in milestone 3.
 
 1. Build the binary and existing UI into a separate candidate image. Smoke-test
-   `mira serve`, port 8000, health checks including database failure, signals,
+   `mithrandiff serve`, port 8000, health checks including database failure, signals,
    mounts and permissions. Test the Arch package and systemd service from
    `feat/pkgbuild` separately with their working directory and config credentials.
 2. Compare sanitized recorded traffic offline using copied data and stubbed

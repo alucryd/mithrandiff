@@ -323,7 +323,7 @@ class Simulation:
         self.comments_status = 200
         self.history = {
             "data": {
-                "viewer": {"login": "mira[bot]"},
+                "viewer": {"login": "mithrandiff[bot]"},
                 "repository": {
                     "pullRequest": {
                         "reviewThreads": {"nodes": self.threads, "pageInfo": {"hasNextPage": False}}
@@ -461,7 +461,7 @@ class Simulation:
 
 
 @pytest.fixture
-def serve(mira, tmp_path):
+def serve(mithrandiff, tmp_path):
     @contextmanager
     def launch(
         *,
@@ -547,7 +547,16 @@ def serve(mira, tmp_path):
                 env["MITHRANDIFF_WEBHOOK_ALLOWED_HOSTS"] = hosts
             if mcp:
                 env["MITHRANDIFF_MCP"] = mcp
-            args = [mira, "serve", "--port", "0", "--github-api-url", api, "--osv-api-url", api]
+            args = [
+                mithrandiff,
+                "serve",
+                "--port",
+                "0",
+                "--github-api-url",
+                api,
+                "--osv-api-url",
+                api,
+            ]
             if publish:
                 args.append("--publish")
             if show:
@@ -813,7 +822,7 @@ def test_read_only_confidence_with_open_threads(serve):
                 "comments": {
                     "nodes": [
                         {
-                            "author": {"login": "mira[bot]"},
+                            "author": {"login": "mithrandiff[bot]"},
                             "body": "**Bug**  \n🛑 Blocker — must fix before merge",
                             "line": 2,
                             "path": "x",
@@ -848,7 +857,7 @@ def test_repeat_finding_and_resolved_blocker(serve):
                     "comments": {
                         "nodes": [
                             {
-                                "author": {"login": "mira[bot]"},
+                                "author": {"login": "mithrandiff[bot]"},
                                 "body": body,
                                 "line": 9,
                                 "path": "src/cart.rs",
@@ -1177,6 +1186,7 @@ def test_ignored_comments(serve):
             {"text": "@miracodeai2 review"},
             {"text": "@miracodeai"},
             {"text": "Ask `@miracodeai why`.\n\n<!-- mira:reply -->"},
+            {"text": f"Ask `@miracodeai why`.\n\n{MARKER}"},
             {"text": "@miracodeai review", "kind": "Bot"},
             {"text": "@miracodeai review", "user": "miracodeai[bot]"},
             {"text": "@miracodeai review", "is_pr": False},
@@ -1260,7 +1270,7 @@ def test_read_only_server_only_accepts_review_commands(serve):
         assert sim.gets == [] and sim.writes == []
 
 
-MARKER = "<!-- mira:reply -->"
+MARKER = "<!-- mithrandiff:reply -->"
 WARNING = "**Bug**  \n⚠️ Warning\n\n**{title}**\n\nThe total is **wrong**.\n\n```suggestion\nx\n```"
 
 
@@ -1276,7 +1286,7 @@ def add_thread(
                 "nodes": [
                     {
                         "id": f"root-{name}",
-                        "author": {"login": author.get("login", "mira[bot]")},
+                        "author": {"login": author.get("login", "mithrandiff[bot]")},
                         "body": body or WARNING.format(title=name),
                         "path": path,
                         "line": None if outdated else line,
@@ -1452,7 +1462,7 @@ def test_shutdown_interrupts_a_question(serve):
     assert sim.writes == []
 
 
-def test_reject_resolves_only_miras_open_findings(serve):
+def test_reject_resolves_only_our_open_findings(serve):
     with serve(publish=True) as sim:
         sim.expected_error = "thread is resolved or not Mithrandiff's"
         add_thread(sim, "finding", outdated=True)
@@ -2060,7 +2070,12 @@ def test_diagram_and_key_files_like_python(serve, shown):
     thread = "**Bug**  \n⚠️ Warning\n\n**Old problem**\n\nText"
     with serve(publish=True, review={"walkthrough_sequence_diagram": shown}) as sim:
         for line, outdated in [(3, False), (4, True)]:
-            node = {"author": {"login": "mira[bot]"}, "body": thread, "line": line, "path": "b.rs"}
+            node = {
+                "author": {"login": "mithrandiff[bot]"},
+                "body": thread,
+                "line": line,
+                "path": "b.rs",
+            }
             sim.threads.append(
                 {"isResolved": False, "isOutdated": outdated, "comments": {"nodes": [node]}}
             )
@@ -2121,7 +2136,7 @@ def test_release_notes_in_the_description_like_python(serve, mode):
         sim.description = old
         sim.webhook(1)
         first = sim.call()
-        # Mira's own notes must not shape the next review.
+        # Our own notes must not shape the next review.
         assert "Mine." in str(first.body) and "Old notes" not in str(first.body)
         first.reply('{"comments":[]}')
         score = {"score": 5}
@@ -2150,7 +2165,9 @@ def test_release_notes_in_the_description_like_python(serve, mode):
         sim.description = old = old.replace("Mine.", "Edited.")
         call.reply("**New Features**\n- Totals")
         assert sim.result()["result"]["status"] == "completed"
+        # Python's block above is found, and replaced by one with our name.
         expected = compose_pr_description(old, block("**New Features**\n- Totals"), mode)
+        expected = renamed(expected)
         assert sim.description == expected
         assert ("Edited." in expected) == (mode == "append")
 
@@ -2190,8 +2207,9 @@ def test_partial_review_is_explained_like_python(serve):
         ]
 
 
-def test_walkthrough_updates_only_our_own_comment(serve):
-    marked = "<!-- mira-walkthrough -->\nOld."
+@pytest.mark.parametrize("name", ["mithrandiff", "mira"])
+def test_walkthrough_updates_only_our_own_comment(serve, name):
+    marked = f"<!-- {name}-walkthrough -->\nOld."
     with serve(publish=True) as sim:
         # Anyone can write the marker.
         sim.comments = [{"databaseId": 1, "viewerDidAuthor": False, "body": marked}]
@@ -2204,6 +2222,7 @@ def test_walkthrough_updates_only_our_own_comment(serve):
         path, body, _ = sim.writes[-2]
         assert path == "/repos/demo/repo/issues/comments/3"
         assert "No issues to flag" in body["body"]
+        assert body["body"].startswith("<!-- mithrandiff-walkthrough -->")
         # With a personal token this arrives as a user's comment.
         assert sim.comment(1, body["body"]) == "ignored"
 

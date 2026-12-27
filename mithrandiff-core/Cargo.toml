@@ -1,0 +1,18 @@
+[package]
+name = "mithrandiff-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+globset = "0.4"
+regex = "1"
+minijinja = "2"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }

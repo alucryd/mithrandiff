@@ -192,12 +192,12 @@ def test_delivery_counts(serve, database):  # noqa: F811
         assert app.get_last_reviewed_sha("demo", "repo", number) == ""
 
 
-def start(mira, tmp_path, url):
-    config = tmp_path / "mira.yaml"
+def start(mithrandiff, tmp_path, url):
+    config = tmp_path / "mithrandiff.yaml"
     config.write_text("llm: {base_url: 'http://127.0.0.1:9/v1', model: test}")
-    env = {"MIRA_GIT_TOKEN": "x", "MIRA_WEBHOOK_SECRET": "x", "DATABASE_URL": url}
+    env = {"MITHRANDIFF_GIT_TOKEN": "x", "MITHRANDIFF_WEBHOOK_SECRET": "x", "DATABASE_URL": url}
     done = subprocess.run(
-        [mira, "serve", "--port", "0", "--config", str(config)],
+        [mithrandiff, "serve", "--port", "0", "--config", str(config)],
         env=env,
         capture_output=True,
         text=True,
@@ -207,14 +207,14 @@ def start(mira, tmp_path, url):
     return done.stderr
 
 
-def test_refuses_an_unusable_database(mira, tmp_path, database):
+def test_refuses_an_unusable_database(mithrandiff, tmp_path, database):
     url, app, _ = database
     app._exec("UPDATE _sqlx_migrations SET version = version + 1000")
     try:
-        assert "updated by another version of Mithrandiff" in start(mira, tmp_path, url)
+        assert "updated by another version of Mithrandiff" in start(mithrandiff, tmp_path, url)
     finally:
         app._exec("UPDATE _sqlx_migrations SET version = version - 1000")
-    error = start(mira, tmp_path, "sqlite:///secret-path/app.db")
+    error = start(mithrandiff, tmp_path, "sqlite:///secret-path/app.db")
     assert "SQLite is not supported yet" in error and "secret-path" not in error
 
 
@@ -624,8 +624,8 @@ def test_learns_from_a_merge_like_python(serve, database):  # noqa: F811
             said("Use the helper\x00 here", line=8),
             said("  Needs a test\n", "ann"),
             said("@miracodeai reject"),
-            said(f"Mira's answer\n\n{MARKER}"),
-            said(WARNING.format(title="Mira's finding")),
+            said(f"Mithrandiff's answer\n\n{MARKER}"),
+            said(WARNING.format(title="Mithrandiff's finding")),
             said("x" * 3000, None),
         ]
         sim.review_comments[-1]["user"] = None
@@ -1144,11 +1144,11 @@ def test_python_reads_a_rust_index(database):
         "external_refs": [{"kind": "http", "target": "api.example.com", "description": "API"}],
     }
     reply = json.dumps({"files": [app, {"path": "root.py", "summary": "Root"}]})
-    test = ["cargo", "test", "-q", "--locked", "-p", "mira-server", "index_storage"]
+    test = ["cargo", "test", "-q", "--locked", "-p", "mithrandiff-server", "index_storage"]
     result = subprocess.run(
         [*test, "--", "--ignored"],
         cwd=HERE.parent,
-        env=os.environ | {"MIRA_TEST_DATABASE": url, "MIRA_TEST_REPLY": reply},
+        env=os.environ | {"MITHRANDIFF_TEST_DATABASE": url, "MITHRANDIFF_TEST_REPLY": reply},
         capture_output=True,
         text=True,
     )

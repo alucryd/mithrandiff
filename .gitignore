@@ -46,9 +46,9 @@ data/
 *.tmp
 
 # Frontend
-ui/mira/node_modules/
-ui/mira/dist/
-ui/mira/.vite/
+ui/node_modules/
+ui/dist/
+ui/.vite/
 
 # Claude Code workspace artifacts
 .claude/

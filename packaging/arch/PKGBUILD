@@ -41,19 +41,19 @@ prepare() {
 
 build() {
   (
-    cd mithrandiff/ui/mira
+    cd mithrandiff/ui
     npm ci --include=dev --no-audit --no-fund
     npm run build
   )
   CARGO_TARGET_DIR="$srcdir/target" cargo build --release --frozen \
-    --manifest-path mithrandiff/Cargo.toml -p mira-cli --features ui
+    --manifest-path mithrandiff/Cargo.toml -p mithrandiff-cli --features ui
 }
 
 check() {
   target/release/mithrandiff review --stdin --recording mithrandiff/compat/example.json \
     < mithrandiff/compat/example.diff | grep -q src/cart.rs
   # The binary contains the pages.
-  grep -qaF "$(grep -o 'assets/index-[^"]*\.js' mithrandiff/ui/mira/dist/index.html)" target/release/mithrandiff
+  grep -qaF "$(grep -o 'assets/index-[^"]*\.js' mithrandiff/ui/dist/index.html)" target/release/mithrandiff
 }
 
 package() {

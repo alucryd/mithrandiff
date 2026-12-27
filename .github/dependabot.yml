@@ -12,7 +12,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 10
   - package-ecosystem: npm
-    directory: "/ui/mira"
+    directory: "/ui"
     schedule:
       interval: weekly
     open-pull-requests-limit: 10

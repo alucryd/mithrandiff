@@ -17,7 +17,8 @@ PAUSED = "mithrandiff-paused"
 def renamed(answer):
     """What Python says, with our name in it."""
     if isinstance(answer, str):
-        return re.sub(r"\bMira\b", "Mithrandiff", answer).replace("mira-paused", PAUSED)
+        answer = answer.replace("<!-- mira", "<!-- mithrandiff").replace("mira-paused", PAUSED)
+        return re.sub(r"\bMira\b", "Mithrandiff", answer)
     if isinstance(answer, dict):
         return {key: renamed(value) for key, value in answer.items()}
     if isinstance(answer, (list, tuple)):
@@ -26,9 +27,9 @@ def renamed(answer):
 
 
 @pytest.fixture(scope="session")
-def mira():
+def mithrandiff():
     result = subprocess.run(
-        ["cargo", "build", "--locked", "--message-format=json", "-p", "mira-cli"],
+        ["cargo", "build", "--locked", "--message-format=json", "-p", "mithrandiff-cli"],
         cwd=HERE.parent,
         capture_output=True,
         check=True,
@@ -41,14 +42,18 @@ def mira():
     )
 
 
-def upgrade(mira, root, url, **env):
+def upgrade(mithrandiff, root, url, **env):
     """Start the server once, which creates or updates the tables. Returns its messages."""
     config = root / "upgrade.yaml"
     config.write_text("llm: {base_url: 'http://127.0.0.1:9/v1', model: test}")
-    secrets = {"MIRA_GIT_TOKEN": "x", "MIRA_WEBHOOK_SECRET": "x", "DATABASE_URL": url}
+    secrets = {
+        "MITHRANDIFF_GIT_TOKEN": "x",
+        "MITHRANDIFF_WEBHOOK_SECRET": "x",
+        "DATABASE_URL": url,
+    }
     lines = []
     with subprocess.Popen(
-        [mira, "serve", "--port", "0", "--config", str(config)],
+        [mithrandiff, "serve", "--port", "0", "--config", str(config)],
         env=secrets | env,
         stderr=subprocess.PIPE,
         text=True,
@@ -61,7 +66,7 @@ def upgrade(mira, root, url, **env):
 
 
 @pytest.fixture(scope="module")
-def database(mira):
+def database(mithrandiff):
     """A throwaway PostgreSQL cluster holding Python's tables, taken over by Rust.
 
     Each file has its own, because the files use the same pull request numbers.
@@ -74,20 +79,22 @@ def database(mira):
         pytest.skip("PostgreSQL server binaries are not installed")
     pg_ctl = str(Path(initdb).with_name("pg_ctl"))
     # A short path keeps the socket below the 107 byte limit.
-    root = Path(tempfile.mkdtemp(prefix="mira-pg-", dir="/tmp"))
+    root = Path(tempfile.mkdtemp(prefix="mithrandiff-pg-", dir="/tmp"))
     data = str(root / "data")
-    subprocess.run([initdb, "-D", data, "-U", "mira", "-A", "trust", "-N"], check=True, stdout=-3)
+    subprocess.run(
+        [initdb, "-D", data, "-U", "mithrandiff", "-A", "trust", "-N"], check=True, stdout=-3
+    )
     options = f"-c listen_addresses='' -c unix_socket_directories='{root}' -c fsync=off"
     log = str(root / "log")
     subprocess.run([pg_ctl, "-D", data, "-l", log, "-o", options, "-w", "start"], check=True)
     try:
-        url = f"postgresql://mira@localhost/postgres?host={root}"
+        url = f"postgresql://mithrandiff@localhost/postgres?host={root}"
         from mira.dashboard.db import AppDatabase
         from mira.index.pg_store import PgIndexStore
 
         app = AppDatabase(url, admin_password="synthetic")
         index = PgIndexStore("demo", "repo", url)
-        assert "listening on" in upgrade(mira, root, url)
+        assert "listening on" in upgrade(mithrandiff, root, url)
         yield url, app, index
     finally:
         subprocess.run([pg_ctl, "-D", data, "-m", "immediate", "stop"], check=True)

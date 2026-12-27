@@ -29,7 +29,7 @@ file as trusted.
 3. From the repository root, start the server.
 
 ```sh
-cargo build --release --locked -p mira-cli
+cargo build --release --locked -p mithrandiff-cli
 target/release/mithrandiff serve --config /path/to/mithrandiff.yaml --port 8800
 ```
 
@@ -250,7 +250,7 @@ Questions and replies need `--publish` and the `ask` permission. They use the
 review model one at a time, so allow for one request on top of the
 [review limits](#controlling-load). A diff that exceeds `max_context_tokens` is
 cut at the end. Everything Mithrandiff posts in answer to a comment carries a hidden
-`<!-- mira:reply -->` marker, which keeps it from answering itself when it runs
+`<!-- mithrandiff:reply -->` marker, which keeps it from answering itself when it runs
 with a personal token.
 
 ## Learn from feedback
@@ -470,13 +470,13 @@ edit relationships. Build the pages first, then put them into the binary with th
 feature. It serves them whenever `DATABASE_URL` is set.
 
 ```bash
-(cd ui/mira && npm ci && npm run build)
-cargo build --release --locked -p mira-cli --features ui
+(cd ui && npm ci && npm run build)
+cargo build --release --locked -p mithrandiff-cli --features ui
 DATABASE_URL=... target/release/mithrandiff serve --config /path/to/mithrandiff.yaml
 ```
 
 - The binary holds the pages as they were when it was compiled. After a change in
-  `ui/mira`, run both commands again.
+  `ui`, run both commands again.
 - `MITHRANDIFF_UI_DIST` serves the pages from a directory instead, with or without the feature.
 
 - Signing in, sessions, themes, password changes, user management and MCP keys work
@@ -544,7 +544,7 @@ args = ["mcp", "--url", "http://127.0.0.1:8000"]
 env_vars = ["MITHRANDIFF_SESSION"]
 ```
 
-- Set `MITHRANDIFF_SESSION` to the value of the dashboard's `mira_session` cookie, or set
+- Set `MITHRANDIFF_SESSION` to the value of the dashboard's `mithrandiff_session` cookie, or set
   `MITHRANDIFF_USERNAME` and `MITHRANDIFF_PASSWORD` to sign in at the start and out at the end. MCP
   API keys only work with `/mcp`.
 - `--allow-writes` adds the tools that change learnings, settings and models.
@@ -697,7 +697,7 @@ Four steps can have their own mode, also in the dashboard:
 
 ### Hosted and fallback models
 
-Mithrandiff uses Python's [provider table](../mira-server/src/providers.json), matched by
+Mithrandiff uses Python's [provider table](../mithrandiff-server/src/providers.json), matched by
 `llm.base_url`, for the model name, headers, output budget field, thinking mode
 and Anthropic prompt caching through OpenRouter. The code under review goes to
 whatever endpoint you set. Unlike Python, the server has no default endpoint, and its
@@ -712,7 +712,7 @@ key only comes from the variable named in `llm.api_key_env`.
 - If the endpoint refuses `llm.max_tokens`, Mithrandiff uses the limit it names, or 4,096
   tokens, for that model until it restarts.
 - Set `llm.prompt_caching: false` to turn caching off.
-- The Responses API, Bedrock, Codex CLI and `MIRA_PROVIDERS_JSON_PATH` are not
+- The Responses API, Bedrock, Codex CLI and a provider table of your own are not
   supported yet.
 
 ### Slow local models
@@ -860,7 +860,7 @@ Run this from the repository root with stable Rust and Cargo. The example uses
 a [synthetic cart diff](../compat/example.diff) and a [recorded model response](../compat/example.json).
 
 ```sh
-cargo run --locked -p mira-cli -- \
+cargo run --locked -p mithrandiff-cli -- \
   review --stdin --output json --recording compat/example.json \
   < compat/example.diff
 ```
@@ -883,7 +883,7 @@ another diff.
   a nonzero code and a diagnostic on stderr. Inspect the summary for partial
   failures even on exit code 0, as in Python.
 
-The [review engine](../mira-core/src/review/mod.rs) is independent of the CLI.
+The [review engine](../mithrandiff-core/src/review/mod.rs) is independent of the CLI.
 `Plan::prepare` takes the diff, policy and the adapter's token counter. The
 offline driver estimates one token per four characters. `Plan::execute` accepts
 an async callback and bounds concurrent requests by `review.max_concurrent_chunks`.
@@ -899,7 +899,7 @@ Run from the repository root with stable Rust and Cargo. The first build may
 download dependencies. Replay itself uses no credentials, model, database or network.
 
 ```sh
-cargo run --locked -p mira-replay -- \
+cargo run --locked -p mithrandiff-replay -- \
   --config compat/deployment.yaml < compat/burst.json
 ```
 
@@ -915,7 +915,7 @@ Coverage, delivery and provider status still need separate handling.
 
 ## Experiment with policy
 
-`mira-replay` reads a JSON object on stdin. Both arrays are optional. Use
+`mithrandiff-replay` reads a JSON object on stdin. Both arrays are optional. Use
 `{}` to inspect the effective settings. File arguments apply in this order.
 
 1. `--config` loads deployment YAML.
@@ -932,13 +932,13 @@ Coverage, delivery and provider status still need separate handling.
 Other keys are ignored. This tool cannot validate a full Mithrandiff deployment.
 Use synthetic inputs. Repository settings are untrusted.
 
-- [Scheduler](../mira-core/src/scheduler.rs) events use the platform, full repository
+- [Scheduler](../mithrandiff-core/src/scheduler.rs) events use the platform, full repository
   path and positive PR number as identity. Send `request` only for an eligible review.
   A worker reports `head` after fetching the current SHA. A `push` invalidates an
   older run independently of whether a new `request` follows. A `closed` event
   removes a waiter and stops a running review. Send `finished` once the worker and its children have stopped.
   A `resize` changes the limit without preempting existing work.
-- [Findings](../mira-core/src/confidence.rs) take an optional initial score,
+- [Findings](../mithrandiff-core/src/confidence.rs) take an optional initial score,
   retained comment severities, open thread severities and coverage flags.
   Exclude resolved and outdated threads before replay.
 
@@ -952,6 +952,8 @@ Mithrandiff was called Mira. These old names still work:
 | `.mithrandiff.yaml` | `.mira.yaml`, used if the same directory has no new one |
 | `mithrandiff-paused` label | `mira-paused`. `resume` removes both. |
 | MCP keys starting with `mithrandiff_mcp_` | `mira_mcp_` |
+| `mithrandiff_session` cookie | `mira_session` |
+| Hidden `<!-- mithrandiff… -->` markers in comments and descriptions | `<!-- mira… -->` |
 
 These do not:
 
@@ -959,8 +961,6 @@ These do not:
 - Without `MITHRANDIFF_BOT_NAME`, comments have to mention `@mithrandiff` instead of
   `@miracodeai`. The name of your GitHub App always works. To keep the old name, set
   `MITHRANDIFF_BOT_NAME=miracodeai`.
-
-The session cookie, the hidden markers in comments and the Rust crates still say `mira`.
 
 ## Verify the workspace
 

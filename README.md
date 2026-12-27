@@ -34,8 +34,8 @@ You need a PostgreSQL database, an OpenAI-compatible model endpoint, and a GitHu
 To build it, you need Rust and Node.js.
 
 ```sh
-(cd ui/mira && npm ci && npm run build)
-cargo build --release --locked -p mira-cli --features ui
+(cd ui && npm ci && npm run build)
+cargo build --release --locked -p mithrandiff-cli --features ui
 cp serve.example.yaml mithrandiff.yaml   # Set llm.base_url and llm.model.
 
 export DATABASE_URL=postgresql://user:password@localhost/mithrandiff

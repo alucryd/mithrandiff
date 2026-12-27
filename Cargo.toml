@@ -1,5 +1,5 @@
 [workspace]
-members = ["mira-core", "mira-replay", "mira-cli", "mira-server"]
+members = ["mithrandiff-core", "mithrandiff-replay", "mithrandiff-cli", "mithrandiff-server"]
 resolver = "3"
 
 [workspace.package]

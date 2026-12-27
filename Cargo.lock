@@ -1324,20 +1324,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "mira-cli"
+name = "mithrandiff-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
  "futures-executor",
- "mira-core",
- "mira-server",
+ "mithrandiff-core",
+ "mithrandiff-server",
  "serde",
  "serde_json",
  "yaml_serde",
 ]
 
 [[package]]
-name = "mira-core"
+name = "mithrandiff-core"
 version = "0.1.0"
 dependencies = [
  "futures-util",
@@ -1350,18 +1350,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "mira-replay"
+name = "mithrandiff-replay"
 version = "0.1.0"
 dependencies = [
  "clap",
- "mira-core",
+ "mithrandiff-core",
  "serde",
  "serde_json",
  "yaml_serde",
 ]
 
 [[package]]
-name = "mira-server"
+name = "mithrandiff-server"
 version = "0.1.0"
 dependencies = [
  "axum",
@@ -1373,7 +1373,7 @@ dependencies = [
  "hmac 0.12.1",
  "html-escape",
  "jsonwebtoken",
- "mira-core",
+ "mithrandiff-core",
  "pbkdf2",
  "regex",
  "reqwest",

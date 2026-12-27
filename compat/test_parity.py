@@ -30,7 +30,7 @@ DEPLOYMENT = HERE / "deployment.yaml"
 @pytest.fixture(scope="session")
 def binary() -> Path:
     build = subprocess.run(
-        ["cargo", "build", "--locked", "--message-format=json", "-p", "mira-replay"],
+        ["cargo", "build", "--locked", "--message-format=json", "-p", "mithrandiff-replay"],
         cwd=HERE.parent,
         capture_output=True,
         check=True,
@@ -39,7 +39,7 @@ def binary() -> Path:
     return next(
         Path(item["executable"])
         for item in map(json.loads, build.stdout.splitlines())
-        if item.get("executable") and item["target"]["name"] == "mira-replay"
+        if item.get("executable") and item["target"]["name"] == "mithrandiff-replay"
     )
 
 

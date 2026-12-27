@@ -128,11 +128,11 @@ async def reference(api):
 
 def test_repository_reads_match_python(github):
     api = f"http://127.0.0.1:{github.server_port}"
-    test = ["cargo", "test", "-q", "--locked", "-p", "mira-server", "repository_reads"]
+    test = ["cargo", "test", "-q", "--locked", "-p", "mithrandiff-server", "repository_reads"]
     result = subprocess.run(
         [*test, "--", "--ignored", "--nocapture"],
         cwd=Path(__file__).parent.parent,
-        env=os.environ | {"MIRA_TEST_GITHUB": api},
+        env=os.environ | {"MITHRANDIFF_TEST_GITHUB": api},
         capture_output=True,
         text=True,
     )

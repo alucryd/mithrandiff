@@ -69,7 +69,7 @@ def github():
 
 
 @pytest.fixture
-def review(mira, github, tmp_path):
+def review(mithrandiff, github, tmp_path):
     """Starts a dry run, unless the arguments include `--post`."""
 
     @contextmanager
@@ -99,7 +99,7 @@ def review(mira, github, tmp_path):
         if diff is not None:
             source = ["--stdin"]
             (tmp_path / "input.diff").write_bytes(diff)
-        args = [*(command or [mira]), "review", *source, "--config", str(path), *args]
+        args = [*(command or [mithrandiff]), "review", *source, "--config", str(path), *args]
         if not command:
             args += ["--osv-api-url", github.api]
         if "--post" in args:
@@ -223,13 +223,13 @@ def test_closed_pull_requests_are_only_reviewed_dry(review, github):
 
 
 @pytest.mark.parametrize("name", [".mithrandiff.yaml", ".mira.yaml"])
-def test_a_repository_cannot_choose_who_gets_the_key(mira, review, github, tmp_path, name):
+def test_a_repository_cannot_choose_who_gets_the_key(mithrandiff, review, github, tmp_path, name):
     with review(trust=False) as run:
         assert "--trust-execution-settings" in run.finish(1)[1]
     # The same for a file that is found instead of named.
     (tmp_path / name).write_text(json.dumps({"llm": {"base_url": github.api}}))
     (tmp_path / "src").mkdir()
-    command = [mira, "review", "--dry-run", "--pr", URL, "--github-api-url", github.api]
+    command = [mithrandiff, "review", "--dry-run", "--pr", URL, "--github-api-url", github.api]
     env = {"MIRA_GIT_TOKEN": "forge-key", "OPENROUTER_API_KEY": "model-key"}
     result = subprocess.run(
         command, env=env, cwd=tmp_path / "src", capture_output=True, text=True, timeout=10
@@ -384,8 +384,8 @@ def test_base_outside_a_repository(review, github):
 
 
 @pytest.mark.parametrize("other", [["--stdin"], ["--pr", URL], ["--recording", "x"]])
-def test_base_excludes_other_sources(mira, other):
-    command = [mira, "review", "--base", "main", *other]
+def test_base_excludes_other_sources(mithrandiff, other):
+    command = [mithrandiff, "review", "--base", "main", *other]
     result = subprocess.run(command, capture_output=True, text=True, timeout=10)
     assert result.returncode == 2 and "cannot be used with" in result.stderr
 
@@ -433,7 +433,7 @@ def test_diff_uses_the_settings_of_the_server(review, github, database):
         app.set_global_review_overrides({})
 
 
-def test_compares_models_on_past_reviews(mira, github, tmp_path):
+def test_compares_models_on_past_reviews(mithrandiff, github, tmp_path):
     merged = {"merged_at": "2026-12-01T00:00:00Z", "base": {"sha": "c" * 40}, "body": None}
     github.records["/repos/demo/repo/pulls"] = [
         {"number": 7, "title": "Totals", **merged},
@@ -463,7 +463,7 @@ def test_compares_models_on_past_reviews(mira, github, tmp_path):
 
     def run(*args):
         return subprocess.Popen(
-            [mira, "bench", *args],
+            [mithrandiff, "bench", *args],
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

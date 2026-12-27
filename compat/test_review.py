@@ -162,7 +162,7 @@ def cases():
 
 
 @pytest.mark.parametrize("name,diff,replies,settings", list(cases()), ids=[c[0] for c in cases()])
-def test_first_pass(mira, monkeypatch, tmp_path, name, diff, replies, settings):
+def test_first_pass(mithrandiff, monkeypatch, tmp_path, name, diff, replies, settings):
     # Keep optional passes out of this comparison. Both sides run the same
     # single-pass policy without services, authentication or persistent state.
     config = MiraConfig.model_validate(settings)
@@ -195,7 +195,7 @@ def test_first_pass(mira, monkeypatch, tmp_path, name, diff, replies, settings):
     cfg = tmp_path / "settings.yaml"
     cfg.write_text(json.dumps(settings))
     result = subprocess.run(
-        [mira, *ARGS, "--recording", recording, "--config", cfg],
+        [mithrandiff, *ARGS, "--recording", recording, "--config", cfg],
         input=diff,
         capture_output=True,
         text=True,
@@ -206,10 +206,10 @@ def test_first_pass(mira, monkeypatch, tmp_path, name, diff, replies, settings):
     assert json.loads(result.stdout) == json.loads(reference)
 
 
-def test_refuse_missing_replies(mira, tmp_path):
+def test_refuse_missing_replies(mithrandiff, tmp_path):
     recording = tmp_path / "empty.json"
     recording.write_text('{"replies":[]}')
-    command = [mira, *ARGS, "--recording", recording]
+    command = [mithrandiff, *ARGS, "--recording", recording]
     result = subprocess.run(command, input=EXAMPLE, capture_output=True, text=True)
     assert result.returncode and not result.stdout
     assert "price" not in result.stderr

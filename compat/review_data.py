@@ -1,4 +1,4 @@
-"""Refresh the static review vocabulary embedded in mira-core."""
+"""Refresh the static review vocabulary embedded in mithrandiff-core."""
 
 import json
 import re
@@ -13,7 +13,7 @@ from mira.llm.prompts import footguns
 from mira.llm.tool_schemas import SUBMIT_REVIEW_TOOL
 from mira.security import secrets_scan
 
-DATA = Path(__file__).parents[1] / "mira-core/src/review/data.json"
+DATA = Path(__file__).parents[1] / "mithrandiff-core/src/review/data.json"
 
 
 def vocabulary():
