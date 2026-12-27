@@ -516,9 +516,9 @@ function LinesChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) {
 // ── Severity stacked bar ──
 
 const severityBarConfig = {
-  blockers: { label: "Blockers", color: "oklch(0.95 0 0)" },
-  warnings: { label: "Warnings", color: "oklch(0.65 0 0)" },
-  suggestions: { label: "Suggestions", color: "oklch(0.40 0 0)" },
+  blockers: { label: "Blockers", color: "var(--chart-5)" },
+  warnings: { label: "Warnings", color: "var(--chart-2)" },
+  suggestions: { label: "Suggestions", color: "var(--chart-3)" },
 } satisfies ChartConfig
 
 function SeverityStackedBar({ data }: { data: TSPoint[] }) {

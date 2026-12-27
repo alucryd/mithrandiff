@@ -55,11 +55,10 @@ export function SetupPage() {
   }
 
   return (
-    <div className="mx-auto max-w-lg space-y-6 px-4 py-16">
+    <div className="valley min-h-svh space-y-6 px-4 py-12 *:mx-auto *:max-w-[30rem]">
       <div className="text-center">
-        <img src="/logo.png" alt="Mithrandiff" className="mx-auto mb-4 hidden h-12 w-12 dark:block" />
-        <img src="/logo-light.png" alt="Mithrandiff" className="mx-auto mb-4 h-12 w-12 dark:hidden" />
-        <h1 className="text-2xl font-semibold tracking-tight">
+        <img src="/mithrandiff.svg" alt="" className="brand-mark mx-auto mb-4 w-16" />
+        <h1 className="text-3xl font-bold text-primary">
           Welcome to Mithrandiff
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -103,11 +102,11 @@ export function SetupPage() {
         </CardContent>
       </Card>
 
-      <p className="text-center text-xs text-muted-foreground">
+      <p className="w-fit rounded-md bg-card/95 px-3 py-1 text-center text-xs text-muted-foreground">
         You can change these later in Settings
       </p>
 
-      <Button className="w-full" size="lg" onClick={handleSave} disabled={saving}>
+      <Button className="flex w-full" size="lg" onClick={handleSave} disabled={saving}>
         {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
         Save and Continue
       </Button>

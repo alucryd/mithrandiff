@@ -94,8 +94,7 @@ function AddedBy({
   return (
     <span className="flex items-center gap-1.5" title="Synthesized by Mithrandiff">
       <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 ring-1 ring-primary/20">
-        <img src="/logo.png" alt="Mithrandiff" className="hidden h-3 w-3 dark:block" />
-        <img src="/logo-light.png" alt="Mithrandiff" className="h-3 w-3 dark:hidden" />
+        <img src="/mithrandiff.svg" alt="Mithrandiff" className="brand-mark size-3.5" />
       </span>
       {withName && <span className="truncate text-xs text-muted-foreground">Mithrandiff</span>}
     </span>

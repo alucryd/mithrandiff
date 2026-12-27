@@ -1,25 +1,32 @@
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/mithrandiff-dark.webp" />
+    <img src=".github/assets/mithrandiff-light.webp" width="100%" alt="Mithrandiff — Bugs shall not pass." />
+  </picture>
+</h1>
+
 <p align="center">
-  <img src=".github/assets/logo.png" alt="" width="120" />
+  <a href="#start">Quick start</a> ·
+  <a href="docs/guide.md">Guide</a> ·
+  <a href="#how-it-fits-together">Architecture</a> ·
+  <a href="#compared-with-mira">Compared with Mira</a> ·
+  <a href="docs/plan.md">Roadmap</a>
 </p>
 
-<h1 align="center">Mithrandiff</h1>
+**Mithrandiff reviews GitHub pull requests with a model you choose.** Run it on your own
+hardware or connect to an OpenAI-compatible endpoint. One Rust binary serves the dashboard
+and runs the reviews.
 
-<p align="center"><strong>Bugs shall not pass.</strong></p>
-
-Mithrandiff reviews your GitHub pull requests with a model you choose, such as one running on
-your own machine. It is a single program written in Rust, with its dashboard built in.
-
-- **Reviews with context.** It reads the diff, looks around in the repository, knows your code
-  from an index and follows your team's conventions. A security pass, a secrets scan and a
-  check for vulnerable dependencies come with it.
-- **Few, useful comments.** Findings are checked again before they are posted, and those
-  without enough confidence are left out.
-- **A merge check.** Set a minimum confidence, and pull requests below it do not pass.
-- **Gentle on a local model.** Reviews wait in a queue with the limits you set. A new push
-  cancels the review of the old commit.
-- **Learns.** It suggests rules from the feedback on its comments, and you decide which apply.
-- **For coding agents too.** The same data is available over MCP, and `mira review` checks a
-  branch before you push it.
+- **Repository context.** Mithrandiff checks the diff against the code index and your team's
+  conventions. It also scans for secrets, security issues and vulnerable dependencies.
+- **Verified findings.** A second pass checks each finding before posting it. Findings below
+  the confidence threshold stay in the dashboard.
+- **Merge checks.** Set a minimum confidence score for a pull request to pass.
+- **Local model support.** Limit how many reviews run at once. A new push cancels the review
+  of the previous commit.
+- **Team rules.** Mithrandiff suggests rules based on your feedback. You decide which to adopt.
+- **CLI and MCP.** Run `mira review` before pushing a branch or give coding agents access to
+  review data through MCP.
 
 ## Start
 
@@ -41,10 +48,7 @@ target/release/mira serve --config mira.yaml --port 8800
 Open `http://localhost:8800` and send the App's webhooks to `/github/webhook`. Nothing is
 posted to GitHub until you add `--publish`.
 
-- [Guide](docs/guide.md): every feature and setting
-- [Arch Linux package](packaging/arch/README.md), with a systemd service
-- [Plan](docs/plan.md): what comes next
-
+For a systemd service, see the [Arch Linux package](packaging/arch/README.md).
 Commands, settings and the service still use the project's earlier name, `mira`.
 
 ## How it fits together
@@ -80,8 +84,10 @@ and a model on your own hardware.
 
 ## Origin
 
-Mithrandiff was rewritten in Rust. Its dashboard, prompts and logo come from the Mira
-contributors. [How the port went](docs/port.md) lists what differs in detail. The last version
+Mithrandiff is a Rust rewrite of Mira. Its dashboard and prompts build on the work of the
+Mira contributors. The name combines *Mithrandir*, one of Gandalf’s names, with *diff*.
+
+[How the port went](docs/port.md) lists what differs in detail. The last version
 in Python, which already had the queue, the minimum confidence and MCP, is commit
 [`98a1749`](https://github.com/alucryd/mira/tree/98a1749d52a60b251a64c92b5cc783a117293a30).
 

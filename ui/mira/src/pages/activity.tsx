@@ -283,7 +283,7 @@ function AuthorAvatar({
 
 // Mira's identity mark — mirrors AuthorAvatar so a review pass is visually
 // distinct from a human reply in the timeline.
-function MiraMark({ className }: { className?: string }) {
+function ReviewerMark({ className }: { className?: string }) {
   return (
     <span
       title="Mithrandiff"
@@ -292,8 +292,7 @@ function MiraMark({ className }: { className?: string }) {
         className,
       )}
     >
-      <img src="/logo.png" alt="Mithrandiff" className="hidden h-3.5 w-3.5 dark:block" />
-      <img src="/logo-light.png" alt="Mithrandiff" className="h-3.5 w-3.5 dark:hidden" />
+      <img src="/mithrandiff.svg" alt="Mithrandiff" className="brand-mark size-3.5" />
     </span>
   )
 }
@@ -1137,7 +1136,7 @@ function ReviewEntry({
     <>
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <MiraMark />
+          <ReviewerMark />
           <span className="truncate text-sm font-medium">
             Mithrandiff reviewed {plural(review.files_reviewed, "file")}
           </span>

@@ -201,9 +201,9 @@ export function DashboardLayout() {
   // Active styling keys off aria-current, which NavLink sets on the active
   // link — single source of truth, no parallel route-matching here.
   const navActive =
-    "aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-semibold aria-[current=page]:text-sidebar-accent-foreground"
+    "aria-[current=page]:bg-sidebar-primary aria-[current=page]:font-semibold aria-[current=page]:text-sidebar-primary-foreground"
 
-  // Fetch the running Mira version once on mount and render it next to the
+  // Fetch the running version once on mount and render it next to the
   // logo. Falls back silently if the call fails (e.g. older backend without
   // the endpoint) — the chrome stays clean instead of showing "unknown".
   const [version, setVersion] = useState<string | null>(null)
@@ -219,25 +219,14 @@ export function DashboardLayout() {
   return (
     <SidebarProvider>
       <Sidebar collapsible="icon">
-        <SidebarHeader>
+        <SidebarHeader className="border-b border-sidebar-border">
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton size="lg" asChild>
-                <a href="/">
-                  <div className="flex aspect-square size-8 items-center justify-center">
-                    <img
-                      src="/logo.png"
-                      alt="Mithrandiff"
-                      className="hidden size-7 dark:block"
-                    />
-                    <img
-                      src="/logo-light.png"
-                      alt="Mithrandiff"
-                      className="size-7 dark:hidden"
-                    />
-                  </div>
+                <a href="/" aria-label="Mithrandiff home">
+                  <img src="/mithrandiff.svg" alt="" className="brand-mark w-8 shrink-0" />
                   <div className="flex flex-col leading-tight">
-                    <span className="text-sm font-semibold">Mithrandiff</span>
+                    <span className="font-display text-xl font-bold text-primary">Mithrandiff</span>
                     {version && (
                       <span className="text-[10px] text-muted-foreground tabular-nums">
                         v{version}
@@ -252,7 +241,7 @@ export function DashboardLayout() {
 
         <SidebarContent>
           <SidebarGroup>
-            <SidebarGroupLabel>Navigation</SidebarGroupLabel>
+            <SidebarGroupLabel className="text-[10px] font-semibold uppercase tracking-widest">Navigation</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 {visibleNav.map((item) => (
@@ -265,7 +254,7 @@ export function DashboardLayout() {
                     <SidebarMenuButton
                       asChild
                       tooltip={item.label}
-                      className={navActive}
+                      className={`h-9 text-[13px] ${navActive}`}
                     >
                       <NavLink to={item.to} end={item.to === "/"}>
                         <item.icon />
@@ -283,7 +272,7 @@ export function DashboardLayout() {
                   >
                     <SidebarMenuItem>
                       <CollapsibleTrigger asChild>
-                        <SidebarMenuButton>
+                        <SidebarMenuButton className="h-9 text-[13px]">
                           <Settings />
                           <span>Settings</span>
                           <ChevronRight className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90" />
@@ -313,7 +302,7 @@ export function DashboardLayout() {
           </SidebarGroup>
         </SidebarContent>
 
-        <SidebarFooter>
+        <SidebarFooter className="border-t border-sidebar-border">
           <SidebarMenu>
             <UserMenu />
           </SidebarMenu>
