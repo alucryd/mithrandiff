@@ -209,6 +209,36 @@ export interface ReviewCommentModel {
   created_at: number
 }
 
+/** One step of a review. Only admins get the error and the notes. */
+export interface StepModel {
+  name: string
+  part: number
+  parts: number
+  active: boolean
+  duration_ms: number
+  model: string
+  effort: string
+  requests: number
+  tokens: number
+  files_read: number
+  failed: boolean
+  error?: string | null
+  notes?: string[]
+}
+
+/** A review, an index run or an answer that is waiting or running. */
+export interface WorkModel {
+  kind: "review" | "index" | "answer" | "learning"
+  owner: string
+  repo: string
+  pr_number: number | null
+  pr_title: string | null
+  duration_ms: number
+  steps: StepModel[]
+  done: number
+  total: number
+}
+
 export interface PRReplyModel {
   id: number
   author: string

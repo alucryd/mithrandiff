@@ -20,6 +20,7 @@ mod mcp;
 mod model;
 mod notices;
 mod pages;
+mod progress;
 mod push;
 mod resolve;
 mod rules;
@@ -105,6 +106,7 @@ struct Shared {
     /// Index runs take turns.
     indexing: Semaphore,
     jobs: indexing::Jobs,
+    board: progress::Board,
     history: history::Queue,
     /// Work for the dispatcher.
     tx: mpsc::Sender<dispatch::Command>,
@@ -255,6 +257,7 @@ async fn prepare(
         answering: Semaphore::new(1),
         indexing: Semaphore::new(1),
         jobs: indexing::Jobs::default(),
+        board: progress::Board::default(),
         history: history::Queue::default(),
         tx,
         events: broadcast::channel(100).0,

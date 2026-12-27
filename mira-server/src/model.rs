@@ -3,6 +3,7 @@ use crate::{
     Result,
     admin::{MODELS, temperature},
     base_url, limited_body,
+    progress::Usage,
     tools::Tools,
 };
 use mira_core::confidence::Score;
@@ -10,10 +11,9 @@ use mira_core::review::{
     ChangedFile, Message, Outcome, Pass, Plan, diagram, review_object, tools as texts,
 };
 use reqwest::{Client, RequestBuilder, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -150,13 +150,6 @@ fn named_budget(error: &str, prompt: usize, current: u32) -> Option<u32> {
     (limit >= FLOOR_TOKENS).then_some(limit)
 }
 
-#[derive(Default, Serialize)]
-pub(crate) struct Usage {
-    prompt_tokens: AtomicU64,
-    completion_tokens: AtomicU64,
-    attempts: AtomicU64,
-}
-
 /// A model request of the review without a usable reply.
 pub(crate) struct Failure {
     pub stage: &'static str,
@@ -277,6 +270,14 @@ fn extend(body: &mut Value, extra: &Value) {
     }
 }
 
+fn stage(pass: Pass) -> &'static str {
+    match pass {
+        Pass::Review => "review",
+        Pass::Security => "security",
+        Pass::Dependency => "dependency",
+    }
+}
+
 /// The JSON of a review, if this is one.
 fn submission(raw: &str) -> Option<String> {
     review_object(raw)?["comments"]
@@ -305,12 +306,6 @@ fn submitted(message: &Value) -> Option<String> {
         .filter(|call| call["function"]["name"] == "submit_review")
         .find_map(|call| submission(&arguments(call)))
         .or_else(|| submission(message["content"].as_str().unwrap_or_default()))
-}
-
-impl Usage {
-    pub fn tokens(&self) -> u64 {
-        self.prompt_tokens.load(Relaxed) + self.completion_tokens.load(Relaxed)
-    }
 }
 
 impl Model {
@@ -666,8 +661,11 @@ impl Model {
                 |index, messages| {
                     let (failure, usage) = (&reasons[index], &usage);
                     let pass = passes[index].0;
+                    let same = |passes: &[(Pass, _)]| passes.iter().filter(|p| p.0 == pass).count();
+                    let (part, parts) = (same(&passes[..=index]), same(&passes));
                     let (security, fallback) = (&security, &fallback);
                     async move {
+                        let usage = &usage.part(stage(pass), part, parts);
                         let reply = match (pass, fallback) {
                             (Pass::Review, _) => {
                                 let again = tools.is_some_and(|t| t.second_look);
@@ -682,7 +680,11 @@ impl Model {
                                     .examine(messages.clone(), guarded, false, usage)
                                     .await
                                 {
-                                    Err(_) => fallback.chunk(messages, usage, None).await,
+                                    Err(reason) => {
+                                        usage
+                                            .note(format!("Used the review model after: {reason}"));
+                                        fallback.chunk(messages, usage, None).await
+                                    }
                                     reply => reply,
                                 }
                             }
@@ -690,6 +692,7 @@ impl Model {
                         match reply {
                             Ok(content) => Ok(Some(content)),
                             Err(reason) => {
+                                usage.fail(&reason);
                                 failure.get_or_init(|| reason);
                                 Ok(None)
                             }
@@ -707,11 +710,7 @@ impl Model {
             previous = Some(pass);
             if let Some(reason) = reason.into_inner() {
                 failures.push(Failure {
-                    stage: match pass {
-                        Pass::Review => "review",
-                        Pass::Security => "security",
-                        Pass::Dependency => "dependency",
-                    },
+                    stage: stage(pass),
                     chunk,
                     paths,
                     reason,
@@ -729,6 +728,7 @@ impl Model {
         if let Some(critic) = critic
             && let Some(messages) = critic.messages(&outcome.comments)
         {
+            let usage = usage.open("self_critique");
             let effort = self.settings.steps.critique.as_ref();
             let mut model = self.step(effort);
             model.settings.temperature = 0.0;
@@ -739,6 +739,7 @@ impl Model {
             if let Err(reason) =
                 reply.and_then(|s| critic.apply(&s, &mut outcome).map_err(Into::into))
             {
+                usage.fail(&reason);
                 errors.push(json!({"stage":"self_critique","reason":reason}));
             }
         }
@@ -747,10 +748,12 @@ impl Model {
         if let Some(messages) = prompt
             && outcome.failed_chunks < outcome.total_chunks
         {
+            let usage = usage.open("walkthrough");
             let model = self.step(self.settings.steps.walkthrough.as_ref());
             let (found, error) = model.describe(messages, &usage, gated).await;
             described = found;
             if let Some(reason) = error {
+                usage.fail(&reason);
                 errors.push(json!({"stage":"walkthrough","reason":reason}));
             }
         }
@@ -832,10 +835,13 @@ impl Model {
                 }
                 Ok(review) => return Ok(review),
                 Err(refusal) if !refusal.definitive => return Err(refusal.reason),
-                Err(refusal) => eprintln!(
-                    "Mira reviews without tools, as the model failed with them: {}",
-                    refusal.reason
-                ),
+                Err(refusal) => {
+                    eprintln!(
+                        "Mira reviews without tools, as the model failed with them: {}",
+                        refusal.reason
+                    );
+                    usage.note(format!("Went on without tools after: {}", refusal.reason));
+                }
             }
         }
         self.chunk(messages, usage, None).await
@@ -915,6 +921,9 @@ impl Model {
                 } else {
                     let args = serde_json::from_str(&raw).unwrap_or_default();
                     let answer = tools.run(name, &args).await;
+                    if name == "read_file" {
+                        usage.read();
+                    }
                     let fits = answer.chars().take(left.min(room)).collect::<String>();
                     left = left.saturating_sub(fits.chars().count());
                     room = room.saturating_sub(fits.chars().count());
@@ -961,6 +970,7 @@ impl Model {
             Ok(message) => submitted(&message).and_then(|raw| review_object(&raw)),
             Err(refusal) => {
                 eprintln!("Mira second look failed: {}", refusal.reason);
+                usage.note(format!("The second look failed: {}", refusal.reason));
                 None
             }
         };
@@ -993,6 +1003,7 @@ impl Model {
             return Err(first);
         };
         eprintln!("Mira model failed ({}), trying the fallback", first.reason);
+        usage.note(format!("Used the fallback model after: {}", first.reason));
         let mut other = self.clone();
         other.settings.model = name.to_owned();
         let reply = other.turn_once(messages, turns, submit, usage).await;
@@ -1083,6 +1094,7 @@ impl Model {
             reply => return reply.map_err(|e| e.reason),
         };
         eprintln!("Mira model failed ({first}), trying the fallback");
+        usage.note(format!("Used the fallback model after: {first}"));
         let mut other = self.clone();
         other.settings.model = name.to_owned();
         let reply = ask(&other, messages).await;
@@ -1132,12 +1144,13 @@ impl Model {
             Some(effort) => self.thinking(&base, effort),
             None => self.plain(&base),
         };
+        usage.using(self.name(), effort);
         let mut cut_off = false;
         let mut lowered = 0;
         let mut attempt = 0;
         let mut wait = settings.retry_min_wait.min(settings.retry_max_wait);
         loop {
-            usage.attempts.fetch_add(1, Relaxed);
+            usage.attempt();
             let mut delay = wait;
             let failure;
             match self.request(&body).send().await {
@@ -1146,14 +1159,8 @@ impl Model {
                     let Ok(data) = serde_json::from_slice::<Value>(&bytes) else {
                         return Err("invalid model response".into());
                     };
-                    usage.prompt_tokens.fetch_add(
-                        data["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
-                        Relaxed,
-                    );
-                    usage.completion_tokens.fetch_add(
-                        data["usage"]["completion_tokens"].as_u64().unwrap_or(0),
-                        Relaxed,
-                    );
+                    let count = |name: &str| data["usage"][name].as_u64().unwrap_or(0);
+                    usage.add(count("prompt_tokens"), count("completion_tokens"));
                     let choice = &data["choices"][0];
                     let reason = choice["finish_reason"].as_str();
                     if reason == Some("length") && !cut_off {
@@ -1186,6 +1193,10 @@ impl Model {
                             body[field] = json!(larger);
                         }
                         if less || raise {
+                            let how = if less { "less thinking" } else { "more room" };
+                            usage.note(format!(
+                                "The output limit cut the reply off, asked again with {how}"
+                            ));
                             continue;
                         }
                     }
@@ -1234,6 +1245,8 @@ impl Model {
                             eprintln!("Mira model refused thinking mode, continuing without it");
                             self.refused.lock().unwrap().insert(key(refused));
                             effort = None;
+                            usage.using(self.name(), None);
+                            usage.note("The model refused this thinking level".into());
                             body = self.plain(&base);
                             continue;
                         }
@@ -1284,6 +1297,7 @@ impl Model {
             if attempt == settings.max_retries {
                 return Err(failure.into());
             }
+            usage.note(format!("Asked again after: {failure}"));
             tokio::time::sleep(Duration::from_secs(delay)).await;
             wait = wait.saturating_mul(2).min(settings.retry_max_wait);
         }

@@ -13,6 +13,7 @@ import {
 import { useEffect, useMemo, useState } from "react"
 import { Area, AreaChart, CartesianGrid, XAxis } from "recharts"
 
+import { RunningWork } from "@/components/dashboard/running-work"
 import { SkippedWebhooks } from "@/components/dashboard/skipped-webhooks"
 import { Badge } from "@/components/ui/badge"
 import { ReviewDeliveryBadge, ReviewOutcomeSummary } from "@/components/dashboard/review-outcome"
@@ -551,6 +552,8 @@ export function ActivityPage() {
           ))}
         </div>
       </div>
+
+      {!skipped && <RunningWork />}
 
       {/* Top graph: reviews + issues found over time */}
       <Card className="shrink-0" hidden={skipped}>

@@ -572,6 +572,11 @@ async fn skipped(State(app): State<App>) -> Reply {
     Ok(Json(read(query.fetch_all(&store(&app)?.pool)).await?).into_response())
 }
 
+/// Reviews, index runs and answers that are waiting or running.
+async fn running(State(app): State<App>, Extension(user): Extension<User>) -> Json<Vec<Value>> {
+    Json(app.board.list(user.admin))
+}
+
 #[derive(Deserialize)]
 pub(crate) struct Period {
     #[serde(default)]
@@ -644,6 +649,7 @@ pub(crate) fn routes() -> Router<App> {
         )
         .route("/api/activity", get(activity))
         .route("/api/activity/skipped-webhooks", get(skipped))
+        .route("/api/activity/running", get(running))
         .route("/api/activity/{owner}/{repo}/{number}", get(pull_request))
         .route("/api/stats", get(stats))
         .route("/api/stats/timeseries", get(timeseries))

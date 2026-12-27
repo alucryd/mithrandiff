@@ -418,6 +418,19 @@ does not offer it.
   in Python, deleting takes the repositories off the list and clears their skipped
   webhooks. **Their reviews and index stay in the database.**
 
+### See what is running
+
+The Activity page starts with everything that waits or runs: reviews, index runs, answers to
+comments and lessons from merges. Each has a line with its current step, for example
+"Reviewing, part 1 of 2", and the model requests, tokens, files read and time so far. It
+refreshes every three seconds.
+
+- Several steps can be active, as the security pass runs alongside the review.
+- A review that waits for `max_concurrent_reviews` is listed as waiting.
+- A restart clears the list. Reviews from the command line are not on it.
+- `GET /api/activity/running` returns the same list. Why a step failed is only in there for
+  admins.
+
 ## Send webhooks
 
 With `--publish` and the shared database, Mithrandiff tells other services when a review

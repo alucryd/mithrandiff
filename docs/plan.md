@@ -43,6 +43,12 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
    continue flagging a category are gone, except those somebody approved. Conventions stay
    separate, since they are read from the repository's own files.
 
+## Seeing what it does
+
+12. **Done.** **[What is running](guide.md#see-what-is-running).** The Activity page starts with the reviews,
+    index runs, answers and lessons from merges that wait or run, with the current step,
+    model requests and duration. Kept in memory only.
+
 ## Better reviews
 
 7. **Keep dropped findings and why.** The last 12 reviews by Python drafted 44 findings

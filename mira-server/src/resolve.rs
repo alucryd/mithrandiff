@@ -4,7 +4,7 @@ use crate::{
     Result, Shared,
     delivery::{severity, title},
     github::Target,
-    model::Usage,
+    progress::Usage,
     settings::Settings,
 };
 use mira_core::review::{
@@ -62,7 +62,10 @@ pub(crate) async fn run(
         .llm
         .max_context_tokens
         .saturating_sub(count(instructions));
-    for mut request in requests(&readable, room, count) {
+    let requests = requests(&readable, room, count);
+    let parts = requests.len();
+    for (index, mut request) in requests.into_iter().enumerate() {
+        let usage = &usage.part("earlier", index + 1, parts);
         instruct(&mut request.messages, instructions);
         let reply = settings
             .model
@@ -70,7 +73,10 @@ pub(crate) async fn run(
             .await;
         match reply.ok().and_then(|text| request.fixed(&text)) {
             Some(ids) => fixed.extend(ids),
-            None => failed += 1,
+            None => {
+                usage.fail("no usable answer");
+                failed += 1;
+            }
         }
     }
     let threads: Vec<_> = readable

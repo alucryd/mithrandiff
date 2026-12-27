@@ -28,7 +28,7 @@ from mira.index.store import ExternalRef, FileSummary, SymbolInfo
 from mira.mcp_server import create_server
 from mira.platforms.mcp import MCPHttp
 from mira.review_outcome import ReviewOutcome
-from test_server import SECRET, serve  # noqa: F401
+from test_server import CLEAN, SECRET, serve  # noqa: F401
 
 PASSWORD = "synthetic"
 
@@ -570,6 +570,58 @@ def test_insights_answer_like_python(serve, history, people, pages):  # noqa: F8
             assert rust.request(method, f"/api/contributors{path}").status_code == 501
         clear()
         compare()
+
+
+def running(client, *states, seconds=5):
+    """Wait until the work on the board is in these states."""
+    deadline = time.monotonic() + seconds
+    while True:
+        works = client.get("/api/activity/running").json()
+        active = [
+            (work["kind"], work["pr_number"], [s["name"] for s in work["steps"] if s["active"]])
+            for work in works
+        ]
+        if active == list(states):
+            return works
+        assert time.monotonic() < deadline, works
+        time.sleep(0.02)
+
+
+def test_shows_what_is_running(serve, clean, pages):  # noqa: F811
+    url, app = clean
+    llm = {"max_retries": 2, "retry_min_wait": 0}
+    review = {"walkthrough": False}
+    with (
+        serve(database=url, pages=pages, review=review, llm=llm) as sim,
+        rust_client(sim)() as admin,
+    ):
+        assert admin.get("/api/activity/running").status_code == 401
+        sign_in(admin)
+        assert admin.get("/api/activity/running").json() == []
+        sim.webhook(1)
+        first = sim.call()
+        sim.webhook(2)
+        works = running(admin, ("review", 1, ["review"]), ("review", 2, ["waiting"]))
+        assert works[0]["owner"] == "demo" and works[0]["pr_title"]
+        assert works[1]["pr_title"] is None
+        first.reply(status=500)
+        again = sim.call()
+        step = running(admin, ("review", 1, ["review"]), ("review", 2, ["waiting"]))[0]["steps"][-1]
+        assert step["model"] == "reviewer" and step["requests"] == 2 and not step["failed"]
+        assert step["notes"] == ["Asked again after: model HTTP 500"]
+        app.create_user("member", PASSWORD, is_admin=False)
+        with rust_client(sim)() as member:
+            sign_in(member, "member")
+            for work in member.get("/api/activity/running").json():
+                assert not any({"notes", "error"} & step.keys() for step in work["steps"])
+        again.reply(CLEAN)
+        sim.result()
+        second = sim.call()
+        running(admin, ("review", 2, ["review"]))
+        sim.webhook(2, "closed")  # Merged reviews go on.
+        second.reply(CLEAN)
+        sim.result()
+        running(admin)
 
 
 def limits(schema, shared):

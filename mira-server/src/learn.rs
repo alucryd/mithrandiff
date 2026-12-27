@@ -99,7 +99,16 @@ async fn execute(
     let Some((messages, count)) = request(&comments, &decided, room(&settings)) else {
         return Ok(());
     };
-    let reply = complete(shared, &settings, messages, Some(0.0), true, closing).await?;
+    let reply = complete(
+        shared,
+        &settings,
+        (pr, "learning"),
+        messages,
+        Some(0.0),
+        true,
+        closing,
+    )
+    .await?;
     let rules = suggestions(&reply)
         .ok_or("invalid model answer")?
         .into_iter()

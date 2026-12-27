@@ -4,8 +4,9 @@ use crate::{
     fetch::{MIB, Snapshot},
     index::{hash, incomplete},
     indexing::Job,
-    model::{Model, Usage},
+    model::Model,
     notices,
+    progress::{Usage, Work},
     settings::Settings,
     skips::{self, From},
     store::Store,
@@ -205,14 +206,18 @@ async fn turn(
     update: &Update,
     job: Option<Arc<Job>>,
 ) -> Result<(usize, usize)> {
+    let work = shared.board.add("index", &update.repo, None);
+    let waiting = work.usage.open("waiting");
     // shortcut: one repository at a time, so a long run delays the others.
     // Lock per repository when that hurts.
     let turn = shared.indexing.acquire().await;
     let _turn = turn.map_err(|_| "indexing stopped")?;
+    drop(waiting);
     let run = Arc::new(Run {
         shared: shared.clone(),
         model: settings.model.indexing(),
-        usage: Usage::default(),
+        usage: work.usage.open("index"),
+        work,
         repo: update.repo.clone(),
         job,
     });
@@ -229,6 +234,7 @@ struct Run {
     shared: Arc<Shared>,
     model: Model,
     usage: Usage,
+    work: Arc<Work>,
     repo: String,
     /// Follows the progress if an admin started this.
     job: Option<Arc<Job>>,
@@ -358,6 +364,8 @@ impl Run {
             .into_iter()
             .map(|file| (file.clone(), file.without_summary()))
             .collect();
+        let total = small.len() + files.len();
+        self.work.total.store(total, Relaxed);
         store.save_files(repo, &small).await?;
         self.progress(small.len());
         let summarized = files.len();
@@ -392,6 +400,7 @@ impl Run {
     }
 
     fn progress(&self, files: usize) {
+        self.work.done.fetch_add(files, Relaxed);
         if let Some(job) = &self.job {
             job.done.fetch_add(files, Relaxed);
         }

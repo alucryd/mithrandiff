@@ -1,5 +1,5 @@
 import { fetchJson } from "./http"
-import type { ActivityDetailModel, ActivityResponse, WebhookSkip } from "./types"
+import type { ActivityDetailModel, ActivityResponse, WebhookSkip, WorkModel } from "./types"
 
 // Org-wide feed of review events across all repos.
 export const activityApi = {
@@ -13,6 +13,8 @@ export const activityApi = {
       query ? `/api/activity?${query}` : "/api/activity"
     )
   },
+
+  listRunning: () => fetchJson<WorkModel[]>("/api/activity/running"),
 
   listSkippedWebhooks: () =>
     fetchJson<WebhookSkip[]>("/api/activity/skipped-webhooks"),

@@ -4,7 +4,6 @@ use crate::{
     delivery::severity,
     dispatch::Command,
     github::{ReviewComment, Target, Thread, valid_name},
-    model::Usage,
     settings::Settings,
     skips,
 };
@@ -361,7 +360,16 @@ async fn execute(
                 settings.config.instructions(),
                 room(&settings),
             )?;
-            let answer = complete(shared, &settings, messages, None, false, closing).await?;
+            let answer = complete(
+                shared,
+                &settings,
+                (pr, "answer"),
+                messages,
+                None,
+                false,
+                closing,
+            )
+            .await?;
             let answer = without_thoughts(&answer)
                 .filter(|s| !s.is_empty())
                 .ok_or("empty model answer")?;
@@ -406,17 +414,21 @@ pub(crate) fn room(settings: &Settings) -> usize {
 pub(crate) async fn complete(
     shared: &Shared,
     settings: &Settings,
+    (pr, kind): (&PullRequest, &'static str),
     messages: Vec<Message>,
     temperature: Option<f64>,
     json_mode: bool,
     mut closing: watch::Receiver<()>,
 ) -> Result<String> {
-    let usage = Usage::default();
+    let work = shared.board.pull_request(kind, pr);
+    let waiting = work.usage.open("waiting");
     tokio::select! {
         biased;
         _ = closing.changed() => Err("server is stopping"),
         reply = async {
             let _turn = shared.answering.acquire().await;
+            drop(waiting);
+            let usage = work.usage.open(kind);
             settings.model.complete(messages, &usage, temperature, json_mode).await
         } => reply.map_err(|_| "model request failed"),
     }
@@ -488,7 +500,16 @@ async fn discuss(
         return Err("comment does not fit the model context");
     }
     let messages = talk::thread_reply(text, &finding, instructions)?;
-    let raw = complete(shared, &settings, messages, Some(0.0), true, closing).await?;
+    let raw = complete(
+        shared,
+        &settings,
+        (target.pr, "answer"),
+        messages,
+        Some(0.0),
+        true,
+        closing,
+    )
+    .await?;
     let data = review_object(&raw).ok_or("invalid model answer")?;
     let reply = data["reply"]
         .as_str()

@@ -7,8 +7,9 @@ use crate::{
     indexing::Job as Indexing,
     installs::{self, Change},
     learn, links, local,
-    model::{Report, Usage},
+    model::Report,
     notices,
+    progress::{Usage, Work},
     push::{self, Push, Update},
     resolve,
     settings::Settings,
@@ -55,6 +56,9 @@ struct Job {
     /// Review only the files earlier reviews left out.
     rest: bool,
     origin: skips::From,
+    /// What the dashboard shows of it, from the moment it waits.
+    work: Option<Arc<Work>>,
+    waiting: Option<Usage>,
 }
 
 /// The check of a waiting review and its commit, once GitHub confirmed it.
@@ -225,6 +229,7 @@ impl Dispatcher {
             manual: false,
             rest: false,
             origin: trigger.origin,
+            ..Job::default()
         };
         self.apply(Event::Request { pr }, job);
         "processing"
@@ -256,7 +261,11 @@ impl Dispatcher {
                     );
                 }
                 Action::Queue { pr } => {
-                    self.pending.insert(pr.clone(), job.clone());
+                    let mut job = job.clone();
+                    let work = self.shared.board.pull_request("review", &pr);
+                    job.waiting = Some(work.usage.open("waiting"));
+                    job.work = Some(work);
+                    self.pending.insert(pr.clone(), job);
                     self.announce(&pr, None);
                 }
                 Action::DropMerged { pr } => {
@@ -331,7 +340,7 @@ pub(crate) async fn serve(
             Some(command)=rx.recv()=>match command{
                 Command::Delivery(trigger,respond)=>{let _=respond.send(dispatcher.delivery(*trigger));}
                 Command::Head(run,sha)=>dispatcher.apply(Event::Head{run,sha},Job::default()),
-                Command::Review(pr,installation,rest,origin)=>dispatcher.apply(Event::Request{pr},Job{installation,manual:true,rest,origin}),
+                Command::Review(pr,installation,rest,origin)=>dispatcher.apply(Event::Request{pr},Job{installation,manual:true,rest,origin,..Job::default()}),
                 Command::Index(push,origin)=>dispatcher.background(|shared,alive|push::run(shared,*push,origin,alive)),
                 Command::Update(update,job)=>dispatcher.background(|shared,alive|push::index(shared,*update,job,alive)),
                 Command::Installed(change)=>dispatcher.background(|shared,alive|installs::run(shared,change,alive)),
@@ -473,11 +482,14 @@ async fn review(
     tx: mpsc::Sender<Command>,
     pr: PullRequest,
     run: RunId,
-    job: Job,
+    mut job: Job,
     queued: Option<JoinHandle<Queued>>,
     cancelled: oneshot::Receiver<()>,
 ) -> Result<Value> {
     let installation = job.installation;
+    drop(job.waiting.take());
+    let work = job.work.take();
+    let work = work.unwrap_or_else(|| shared.board.pull_request("review", &pr));
     // Like starting a check, this must not be interrupted.
     let mut queued = settle(queued).await;
     let result = perform(
@@ -485,7 +497,7 @@ async fn review(
         tx,
         pr.clone(),
         run,
-        job,
+        (job, &work),
         &mut queued,
         cancelled,
     )
@@ -504,11 +516,12 @@ async fn perform(
     tx: mpsc::Sender<Command>,
     pr: PullRequest,
     run: RunId,
-    job: Job,
+    (job, work): (Job, &Work),
     queued: &mut Queued,
     mut cancelled: oneshot::Receiver<()>,
 ) -> Result<Value> {
     let github = &shared.github;
+    let reading = work.usage.open("reading");
     let (token, state, settings) = tokio::select! {
         biased;
         _=&mut cancelled=>return Ok(json!({"status":"cancelled"})),
@@ -519,6 +532,7 @@ async fn perform(
             Result::Ok((token,state,shared.settings(&pr.repo).await))
         }=>result?,
     };
+    let _ = work.title.set(state.title.clone());
     if !eligible(&shared, &settings, &pr, &state, job.manual).await {
         return Ok(json!({"status":"skipped"}));
     }
@@ -550,7 +564,7 @@ async fn perform(
     let processed = tokio::select! {
         biased;
         _=&mut cancelled=>Ok((json!({"status":"cancelled"}),Check::cancelled(),None)),
-        result=analyze(&shared,&settings,&target,&state,job.manual,only)=>result,
+        result=analyze(&shared,&settings,&target,&state,job.manual,only,(&work.usage,reading))=>result,
     };
     let (mut output, check, record) = processed.unwrap_or_else(|reason| {
         (
@@ -609,6 +623,7 @@ async fn analyze(
     state: &State,
     manual: bool,
     only: Option<BTreeSet<String>>,
+    (usage, reading): (&Usage, Usage),
 ) -> Result<(Value, Check, Option<Record>)> {
     let started = Instant::now();
     let rest = only.is_some();
@@ -661,11 +676,11 @@ async fn analyze(
             }
         }
     }
-    let usage = Usage::default();
+    drop(reading);
     // A failure here leaves threads open and must not stop the review.
     let resolution = if settings.auto_resolve {
         Some(
-            resolve::run(shared, settings, target, &usage)
+            resolve::run(shared, settings, target, usage)
                 .await
                 .unwrap_or_else(|reason| json!({"error":reason})),
         )
@@ -680,7 +695,7 @@ async fn analyze(
             tools.as_ref(),
             settings.walkthrough,
             settings.minimum.is_some(),
-            usage,
+            usage.clone(),
         )
         .await?;
     let outcome = &report.outcome;
@@ -714,19 +729,24 @@ async fn analyze(
             &description,
             settings.config.instructions(),
         );
+        let usage = usage.open("pr_summary");
         match settings
             .model
-            .complete(messages, &report.usage, Some(0.0), false)
+            .complete(messages, &usage, Some(0.0), false)
             .await
         {
             Ok(reply) => notes = cap(without_thoughts(&reply).unwrap_or_default()),
-            Err(reason) => errors.push(json!({"stage":"pr_summary","reason":reason})),
+            Err(reason) => {
+                usage.fail(&reason);
+                errors.push(json!({"stage":"pr_summary","reason":reason}));
+            }
         }
     }
     let latest = github.state(pr, target.token).await?;
     if latest.head.sha != target.sha || !eligible(shared, settings, pr, &latest, manual).await {
         return Ok((json!({"status":"stale"}), Check::cancelled(), None));
     }
+    let _posting = shared.publish.then(|| usage.open("posting"));
     let receipt = if !shared.publish {
         Receipt::new(Delivery::Preview, 0, 0)
     } else if review.comments.is_empty() {
@@ -850,9 +870,10 @@ pub(crate) async fn resummarize(
         description,
         settings.config.instructions(),
     );
+    let usage = report.usage.open("summary");
     match settings
         .model
-        .complete(messages, &report.usage, Some(0.0), false)
+        .complete(messages, &usage, Some(0.0), false)
         .await
     {
         Ok(reply) => {
@@ -862,7 +883,10 @@ pub(crate) async fn resummarize(
             }
             None
         }
-        Err(reason) => Some(json!({"stage":"summary","reason":reason})),
+        Err(reason) => {
+            usage.fail(&reason);
+            Some(json!({"stage":"summary","reason":reason}))
+        }
     }
 }
 
