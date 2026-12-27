@@ -229,13 +229,8 @@ pub fn repeat(cases: &[Case], options: &Review, token: &str) -> Result<Value> {
         let http = client()?;
         let github = github(&options.github_api_url, token, http.clone())?;
         let model = Model::new(deployment.llm, http)?.with(&local.model, "", "");
-        let settings = match options.database_url.as_deref().map(str::trim) {
-            None | Some("") => Settings::new(&document, model, true)?,
-            Some(url) => {
-                let dashboard = Store::open(url).await?.dashboard("").await?;
-                Settings::layered(document, &dashboard, model, true, Some(&local))?
-            }
-        };
+        let database = options.database_url.as_deref();
+        let settings = local::settings(document, &local, model, database).await?;
         let mut results = vec![];
         for (index, case) in cases.iter().enumerate() {
             eprintln!(

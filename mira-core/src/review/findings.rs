@@ -181,7 +181,24 @@ fn cited(file: &File, quote: &str) -> bool {
     anchors.peek().is_some() && anchors.all(|s| views[0].iter().any(|l| l.trim() == s))
 }
 
+/// Earlier findings are recognised by their title, which must be one line for that.
+fn heading(title: &str) -> String {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    title.chars().take(80).collect()
+}
+
 impl Draft {
+    /// One finding of a reply, or None if it is unusable. Some models write null
+    /// for what they leave out, or the confidence in percent.
+    fn read(mut value: serde_json::Value) -> Option<Self> {
+        value.as_object_mut()?.retain(|_, field| !field.is_null());
+        let mut draft: Self = serde_json::from_value(value).ok()?;
+        if draft.confidence > 1.0 {
+            draft.confidence /= 100.0;
+        }
+        (0.0..=1.0).contains(&draft.confidence).then_some(draft)
+    }
+
     /// As the model wrote it, for a place the diff does not have.
     fn misplaced(self, reason: &str) -> Box<Dropped> {
         let comment = Comment {
@@ -190,7 +207,7 @@ impl Draft {
             end_line: None,
             severity: severity(&self.severity),
             category: self.category,
-            title: self.title.chars().take(80).collect(),
+            title: heading(&self.title),
             body: self.body,
             confidence: self.confidence,
             suggestion: None,
@@ -242,7 +259,7 @@ impl Draft {
             self.existing_code.is_empty()
                 || (self.existing_code.trim() != s.trim() && cited(file, &self.existing_code))
         });
-        let title = self.title.chars().take(80).collect::<String>();
+        let title = heading(&self.title);
         let text = format!("{} {}", title, self.body);
         let category = match pass {
             Pass::Security if is_security(&self.category, &text) => "security".into(),
@@ -321,18 +338,21 @@ pub(super) fn parse(text: &str, files: &[File], pass: Pass) -> Option<Parsed> {
     #[derive(Deserialize)]
     struct Response {
         #[serde(default)]
-        comments: Vec<Draft>,
+        comments: Vec<serde_json::Value>,
         #[serde(default)]
         key_issues: serde_json::Value,
         #[serde(default)]
         summary: String,
     }
     let result: Response = serde_json::from_value(review_object(text)?).ok()?;
-    if result
+    // One unusable finding must not cost the others.
+    let written = result.comments.len();
+    let drafts: Vec<_> = result
         .comments
-        .iter()
-        .any(|c| !(0.0..=1.0).contains(&c.confidence))
-    {
+        .into_iter()
+        .filter_map(Draft::read)
+        .collect();
+    if drafts.is_empty() && written > 0 {
         return None;
     }
     // These are optional, so a malformed one must not fail the review.
@@ -344,7 +364,7 @@ pub(super) fn parse(text: &str, files: &[File], pass: Pass) -> Option<Parsed> {
         summary: result.summary,
         ..Parsed::default()
     };
-    for draft in result.comments {
+    for draft in drafts {
         match draft.locate(files, pass) {
             Ok(comment) => parsed.comments.push(comment),
             Err(dropped) => parsed.dropped.push(*dropped),

@@ -156,11 +156,9 @@ impl Dispatcher {
         let Some(queued) = self.queued.remove(&pr) else {
             return;
         };
-        let shared = self.shared.clone();
-        self.tasks.spawn(async move {
+        self.background(|shared, _| async move {
             let queued = queued.await.ok().flatten();
             close(&shared, &pr, installation, queued, Check::cancelled()).await;
-            Ok(Value::Null)
         });
     }
 
@@ -174,36 +172,17 @@ impl Dispatcher {
         }
         let pr = trigger.pr;
         if let Some(order) = trigger.command {
-            // Shares the review tasks' set so shutdown waits for its writes.
-            let work = command::run(
-                self.shared.clone(),
-                self.tx.clone(),
-                pr,
-                trigger.installation,
-                order,
-                trigger.origin,
-                self.alive.subscribe(),
-            );
-            self.tasks.spawn(async {
-                work.await;
-                Ok(Value::Null)
+            let (tx, installation) = (self.tx.clone(), trigger.installation);
+            self.background(|shared, alive| {
+                command::run(shared, tx, pr, installation, order, trigger.origin, alive)
             });
             return "processing";
         }
-        if trigger.merged {
-            self.apply(Event::Merged { pr: pr.clone() }, Job::default());
+        if trigger.closed {
+            self.apply(Event::Closed { pr: pr.clone() }, Job::default());
             if let Some(merge) = trigger.lesson {
-                let work = learn::run(
-                    self.shared.clone(),
-                    pr,
-                    trigger.installation,
-                    merge,
-                    self.alive.subscribe(),
-                );
-                self.tasks.spawn(async {
-                    work.await;
-                    Ok(Value::Null)
-                });
+                let installation = trigger.installation;
+                self.background(|shared, alive| learn::run(shared, pr, installation, merge, alive));
             }
             return "processing";
         }
@@ -268,9 +247,9 @@ impl Dispatcher {
                     self.pending.insert(pr.clone(), job);
                     self.announce(&pr, None);
                 }
-                Action::DropMerged { pr } => {
+                Action::DropClosed { pr } => {
                     if let Some(waiting) = self.pending.remove(&pr) {
-                        skips::record(&waiting.origin, skips::MERGED);
+                        skips::record(&waiting.origin, skips::CLOSED);
                         self.withdraw(pr, waiting.installation);
                     }
                 }

@@ -47,7 +47,7 @@ const review = (key: string, label: string, help: string): Field => ({
   help,
 })
 
-// The server knows the type and limits of each. rust/compat/test_dashboard.py
+// The server knows the type and limits of each. compat/test_dashboard.py
 // checks that none is missing.
 const GROUPS: { title: string; fields: Field[] }[] = [
   {

@@ -411,7 +411,7 @@ mod tests {
 
     /// `test_store.py` runs this between Python's writes and reads.
     #[tokio::test]
-    #[ignore = "needs the database that rust/compat/test_store.py starts"]
+    #[ignore = "needs the database that compat/test_store.py starts"]
     async fn index_storage() {
         let store = Store::open(&std::env::var("MIRA_TEST_DATABASE").unwrap())
             .await

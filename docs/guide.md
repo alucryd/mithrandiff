@@ -931,8 +931,8 @@ Use synthetic inputs. Repository settings are untrusted.
 - [Scheduler](../mira-core/src/scheduler.rs) events use the platform, full repository
   path and positive PR number as identity. Send `request` only for an eligible review.
   A worker reports `head` after fetching the current SHA. A `push` invalidates an
-  older run independently of whether a new `request` follows. A `merged` event
-  removes a waiter. Send `finished` once the worker and its children have stopped.
+  older run independently of whether a new `request` follows. A `closed` event
+  removes a waiter and stops a running review. Send `finished` once the worker and its children have stopped.
   A `resize` changes the limit without preempting existing work.
 - [Findings](../mira-core/src/confidence.rs) take an optional initial score,
   retained comment severities, open thread severities and coverage flags.

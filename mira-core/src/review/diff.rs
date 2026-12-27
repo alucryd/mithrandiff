@@ -147,11 +147,41 @@ impl File {
     }
 }
 
-fn path(s: &str) -> &str {
-    s.split('\t')
-        .next()
-        .unwrap_or("")
-        .trim_end_matches(['\r', '\n'])
+/// A path as Git writes it. It quotes those with special or non-ASCII characters.
+fn unquoted(path: &str) -> String {
+    let Some(quoted) = path.strip_prefix('"').and_then(|p| p.strip_suffix('"')) else {
+        return path.into();
+    };
+    let mut out = vec![];
+    let mut bytes = quoted.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            out.push(byte);
+            continue;
+        }
+        out.push(match bytes.next() {
+            Some(b'a') => 7,
+            Some(b'b') => 8,
+            Some(b't') => b'\t',
+            Some(b'n') => b'\n',
+            Some(b'v') => 11,
+            Some(b'f') => 12,
+            Some(b'r') => b'\r',
+            // Always three octal digits.
+            Some(first @ b'0'..=b'3') => [Some(first), bytes.next(), bytes.next()]
+                .into_iter()
+                .flatten()
+                .fold(0, |n: u8, digit| (n << 3) | (digit & 7)),
+            Some(other) => other,
+            None => break,
+        });
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn path(s: &str) -> String {
+    let path = s.split('\t').next().unwrap_or("");
+    unquoted(path.trim_end_matches(['\r', '\n']))
 }
 
 pub(super) fn parse(text: &str) -> Result<Vec<File>, &'static str> {
@@ -161,12 +191,9 @@ pub(super) fn parse(text: &str) -> Result<Vec<File>, &'static str> {
     while let Some(line) = lines.next() {
         if let Some(pair) = line.strip_prefix("diff --git ") {
             let pair = pair.trim_end_matches(['\r', '\n']);
-            let (old, new) = pair
-                .split_once(" b/")
-                .map(|(old, _)| (old, &pair[old.len() + 1..]))
-                .or_else(|| pair.split_once(' '))
-                .ok_or("invalid git file header")?;
-            files.push(File::new(old, new));
+            let space = [" b/", " \"b/", " "].iter().find_map(|s| pair.find(s));
+            let (old, new) = pair.split_at(space.ok_or("invalid git file header")?);
+            files.push(File::new(&unquoted(old), &unquoted(&new[1..])));
             git_header = true;
         } else if let Some(old) = line.strip_prefix("--- ")
             && lines.peek().is_some_and(|s| s.starts_with("+++ "))
@@ -175,7 +202,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<File>, &'static str> {
             if git_header {
                 files.pop();
             }
-            files.push(File::new(path(old), path(new)));
+            files.push(File::new(&path(old), &path(new)));
             git_header = false;
         } else if let Some(file) = files.last_mut() {
             if line.starts_with("@@ ") {
@@ -189,10 +216,10 @@ pub(super) fn parse(text: &str) -> Result<Vec<File>, &'static str> {
             } else if line.starts_with("new file mode ") {
                 file.change = Change::Added;
             } else if let Some(old) = line.strip_prefix("rename from ") {
-                file.old = Some(path(old).into());
+                file.old = Some(path(old));
                 file.change = Change::Renamed;
             } else if let Some(new) = line.strip_prefix("rename to ") {
-                file.path = path(new).into();
+                file.path = path(new);
             }
         }
     }

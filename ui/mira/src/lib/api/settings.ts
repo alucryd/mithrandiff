@@ -65,12 +65,6 @@ export const settingsApi = {
         label: string
         recommended?: boolean
       }[]
-      api_style: string
-      api_style_options: {
-        value: string
-        label: string
-        recommended?: boolean
-      }[]
     }>("/api/settings/models"),
 
   saveModels: (
@@ -78,7 +72,6 @@ export const settingsApi = {
     review_model: string,
     security_model: string,
     review_thinking_mode: string = "off",
-    api_style: string = "chat",
     indexing_temperature?: IndexingTemperature | null,
     steps?: { security: string; critique: string; walkthrough: string }
   ) =>
@@ -87,7 +80,8 @@ export const settingsApi = {
       review_model,
       security_model,
       review_thinking_mode,
-      api_style,
+      // The only one the server uses.
+      api_style: "chat",
       security_thinking_mode: steps?.security,
       critique_thinking_mode: steps?.critique,
       walkthrough_thinking_mode: steps?.walkthrough,

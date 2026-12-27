@@ -65,6 +65,28 @@ macro_rules! reviews {
     };
 }
 
+/// The last failed run of each pull request without any review, as a review that
+/// found nothing. Otherwise nobody would see why it failed.
+const FAILED: &str = concat!(
+    "SELECT DISTINCT ON (r.owner, r.repo, w.pr_number) jsonb_build_object(\
+     'id', -w.id, 'owner', r.owner, 'repo', r.repo, 'pr_number', w.pr_number, \
+     'pr_title', coalesce(p.title, ''), 'pr_url', coalesce(p.url, ''), \
+     'author', coalesce(p.author, ''), 'author_avatar_url', '', 'categories', '', \
+     'comments_posted', 0, 'blockers', 0, 'warnings', 0, 'suggestions', 0, \
+     'files_reviewed', 0, 'lines_changed', 0, 'tokens_used', 0, \
+     'duration_ms', w.duration_ms, 'created_at', w.created_at, 'outcome_json', \
+     '{\"version\":1,\"drafted\":null,\"retained\":0,\"delivered\":0,\"failed\":0,\"unknown\":0,\
+     \"status\":\"not_attempted\",\"coverage\":\"failed\",\"delivery_error\":false}') \
+     FROM (SELECT owner, repo, ",
+    stored_owner!(),
+    " AS stored FROM repos) r JOIN review_runs w ON w.owner=r.stored AND w.repo=r.repo \
+     LEFT JOIN pull_requests p ON p.owner=w.owner AND p.repo=w.repo AND p.number=w.pr_number \
+     WHERE w.status='failed' AND NOT EXISTS (SELECT FROM review_events e \
+     WHERE e.owner=w.owner AND e.repo=w.repo AND e.pr_number=w.pr_number) \
+     AND ($1 = '' OR concat(r.owner, '/', r.repo) = $1) \
+     ORDER BY r.owner, r.repo, w.pr_number, w.created_at DESC"
+);
+
 /// Totals per period, whose format is $1.
 const TOTALS: &str = concat!(
     "WITH e AS (SELECT to_char(to_timestamp(created_at) AT TIME ZONE 'UTC', $1) AS date, e.* ",
@@ -484,8 +506,18 @@ async fn activity(State(app): State<App>, Query(search): Query<Search>) -> Reply
         "WHERE e.id = ANY($1) ORDER BY created_at DESC, e.id"
     ))
     .bind(ids);
-    let events: Vec<_> = read(query.fetch_all(pool))
-        .await?
+    let mut rows = read(query.fetch_all(pool)).await?;
+    let failed = read(query_scalar(FAILED).bind(&search.repo).fetch_all(pool)).await?;
+    rows.extend(failed.into_iter().filter(|row: &Value| {
+        let text = |key: &str| row[key].as_str().unwrap_or_default();
+        let (title, owner, repo) = (text("pr_title"), text("owner"), text("repo"));
+        let text = format!("{title} #{} {owner}/{repo}", row["pr_number"]).to_lowercase();
+        words.iter().all(|word| text.contains(word))
+    }));
+    let created = |row: &Value| row["created_at"].as_f64().unwrap_or_default();
+    rows.sort_by(|a, b| created(b).total_cmp(&created(a)));
+    rows.truncate(limit);
+    let events: Vec<_> = rows
         .iter()
         .map(|row| {
             let mut event = review(row);
@@ -530,9 +562,6 @@ async fn pull_request(
          ORDER BY created_at DESC, id",
     )
     .await?;
-    let Some(latest) = events.first() else {
-        return not_found("No reviews for this PR".into());
-    };
     let comments = rows(
         "SELECT jsonb_build_object('id', id, 'review_id', review_id, 'path', path, 'line', line, \
          'severity', severity, 'category', category, 'title', title, 'body', body, \
@@ -554,6 +583,23 @@ async fn pull_request(
          FROM review_runs WHERE owner=$1 AND repo=$2 AND pr_number=$3 ORDER BY created_at, id",
     )
     .await?;
+    let first = if events.is_empty() && !runs.is_empty() {
+        rows(
+            "SELECT jsonb_build_object('pr_title', title, 'pr_url', url, 'author', author, \
+             'author_avatar_url', '') FROM pull_requests \
+             WHERE owner=$1 AND repo=$2 AND number=$3",
+        )
+        .await?
+        .pop()
+        .or(Some(
+            json!({"pr_title":"","pr_url":"","author":"","author_avatar_url":""}),
+        ))
+    } else {
+        None
+    };
+    let Some(latest) = events.first().or(first.as_ref()) else {
+        return not_found("No reviews for this PR".into());
+    };
     if !user.admin {
         for run in &mut runs {
             conceal(run);

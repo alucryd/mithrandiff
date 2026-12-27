@@ -43,7 +43,8 @@ pub enum Event {
         pr: PullRequest,
         sha: String,
     },
-    Merged {
+    /// Merged or not. Nothing would be posted, so stop the review as well.
+    Closed {
         pr: PullRequest,
     },
     Finished {
@@ -61,7 +62,7 @@ pub enum Action {
     Queue { pr: PullRequest },
     Duplicate { pr: PullRequest },
     Cancel { run: RunId },
-    DropMerged { pr: PullRequest },
+    DropClosed { pr: PullRequest },
 }
 
 struct Active {
@@ -115,10 +116,16 @@ impl Scheduler {
                     actions.push(Action::Cancel { run: active.run });
                 }
             }
-            Event::Merged { pr } => {
+            Event::Closed { pr } => {
+                if let Some(active) = self.active.get_mut(&pr)
+                    && !active.cancelling
+                {
+                    active.cancelling = true;
+                    actions.push(Action::Cancel { run: active.run });
+                }
                 if let Some(i) = self.waiting.iter().position(|p| p == &pr) {
                     self.waiting.remove(i);
-                    actions.push(Action::DropMerged { pr });
+                    actions.push(Action::DropClosed { pr });
                 }
             }
             Event::Finished { run } => {
@@ -253,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_only_drops_the_matching_waiter() {
+    fn closing_stops_only_the_matching_review() {
         let mut q = Scheduler::new(1);
         let other = PullRequest {
             platform: Platform::Gitlab,
@@ -261,10 +268,14 @@ mod tests {
         };
         q.apply(Request { pr: pr(1) });
         q.apply(Request { pr: other.clone() });
-        assert!(q.apply(Merged { pr: pr(1) }).is_empty());
         assert_eq!(
-            q.apply(Merged { pr: other.clone() }),
-            [Action::DropMerged { pr: other }]
+            q.apply(Closed { pr: pr(1) }),
+            [Action::Cancel { run: RunId(1) }]
+        );
+        assert!(q.apply(Closed { pr: pr(1) }).is_empty());
+        assert_eq!(
+            q.apply(Closed { pr: other.clone() }),
+            [Action::DropClosed { pr: other }]
         );
         assert!(q.apply(Finished { run: RunId(1) }).is_empty());
     }

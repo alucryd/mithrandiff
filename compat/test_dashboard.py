@@ -622,9 +622,8 @@ def test_shows_what_is_running(serve, clean, pages):  # noqa: F811
         sim.result()
         second = sim.call()
         running(admin, ("review", 2, ["review"]))
-        sim.webhook(2, "closed")  # Merged reviews go on.
-        second.reply(CLEAN)
-        sim.result()
+        sim.webhook(2, "closed")  # Nothing would be posted, so it stops.
+        assert second.disconnected.wait(3)
         running(admin)
 
 
@@ -665,6 +664,25 @@ def test_shows_how_each_review_went(serve, clean, pages):  # noqa: F811
             assert view["steps"] and "error" not in view
             assert not any({"notes", "error"} & step.keys() for step in view["steps"])
         assert shown(member)["reviews"][0]["steps"][1]["failed"]
+
+
+def test_shows_a_first_review_that_failed(serve, clean, pages):  # noqa: F811
+    url, app = clean
+    app.register_repo("demo", "repo")
+    with (
+        serve(publish=True, database=url, pages=pages, review={"walkthrough": False}) as sim,
+        rust_client(sim)() as admin,
+    ):
+        sign_in(admin)
+        assert admin.get("/api/activity/demo/repo/63").status_code == 404
+        sim.diff = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-lost\n"
+        sim.webhook(63)
+        assert sim.result()["result"]["status"] == "failed"
+        (event,) = admin.get("/api/activity?q=%2363+demo").json()["events"]
+        assert (event["pr_number"], event["outcome"]["coverage"]) == (63, "failed")
+        assert admin.get("/api/activity?q=other").json()["events"] == []
+        found = admin.get("/api/activity/demo/repo/63").json()
+        assert found["reviews"] == [] and found["runs"][0]["error"] == "truncated diff hunk"
 
 
 def test_keeps_the_findings_it_does_not_post(serve, clean, pages):  # noqa: F811

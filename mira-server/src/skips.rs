@@ -34,7 +34,7 @@ pub(crate) const DENIED: Reason = (
     "The command policy did not authorize this review request.",
 );
 pub(crate) const NO_REMAINING: Reason = ("review_rest", "There are no remaining files to review.");
-pub(crate) const MERGED: Reason = ("state", "The request was merged while waiting for review.");
+pub(crate) const CLOSED: Reason = ("state", "The request was closed while waiting for review.");
 pub(crate) const BUSY: Reason = (
     "review_tracker",
     "A review is already queued or running for this request.",

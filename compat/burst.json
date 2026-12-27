@@ -5,7 +5,7 @@
     {"event":"request","pr":{"platform":"gitlab","repo":"demo/api","number":7}},
     {"event":"push","pr":{"platform":"github","repo":"demo/api","number":7},"sha":"b"},
     {"event":"request","pr":{"platform":"github","repo":"demo/api","number":7}},
-    {"event":"merged","pr":{"platform":"gitlab","repo":"demo/api","number":7}},
+    {"event":"closed","pr":{"platform":"gitlab","repo":"demo/api","number":7}},
     {"event":"finished","run":1},
     {"event":"head","run":2,"sha":"b"},
     {"event":"finished","run":2}

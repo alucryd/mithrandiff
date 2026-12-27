@@ -1091,7 +1091,8 @@ def test_records_reviews_that_do_not_start(serve, database):  # noqa: F811
             (hashlib.sha256(b"installation:99").hexdigest(), time.time()),
         )
         sim.webhook(83, "closed")
-        last(83, "pull_request", SkipReason.MERGED)
+        text = "The request was closed while waiting for review."
+        wait_for(lambda: ("demo/repo", 83, "pull_request", "state", text) in skipped(app))
         app._exec(
             "INSERT INTO webhook_skip_deletions VALUES (?, ?)",
             (hashlib.sha256(b"installation:17").hexdigest(), time.time()),

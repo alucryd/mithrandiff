@@ -75,8 +75,6 @@ export function SettingsPage() {
   })
   const [configSteps, setConfigSteps] = useState(steps)
   const [thinkingOptions, setThinkingOptions] = useState<ModelOption[]>([])
-  const [apiStyle, setApiStyle] = useState("chat")
-  const [apiStyleOptions, setApiStyleOptions] = useState<ModelOption[]>([])
   const [savingModels, setSavingModels] = useState(false)
   const [modelsLoaded, setModelsLoaded] = useState(false)
   const [modelsSaved, setModelsSaved] = useState(false)
@@ -115,8 +113,6 @@ export function SettingsPage() {
           walkthrough: m.config_walkthrough_thinking_mode,
         })
         setThinkingOptions(m.thinking_options)
-        setApiStyle(m.api_style ?? "chat")
-        setApiStyleOptions(m.api_style_options ?? [])
         const temperature = m.indexing_temperature
         setConfigTemperature(m.config_indexing_temperature)
         setTemperatureSource(m.indexing_temperature_source)
@@ -175,7 +171,6 @@ export function SettingsPage() {
         reviewModel,
         securityModel,
         thinkingMode,
-        apiStyle,
         httpBackend ? temperature : undefined,
         steps
       )
@@ -390,28 +385,6 @@ export function SettingsPage() {
                 </div>
               )
             })}
-            {backend !== "bedrock" && (
-              <div className="space-y-2">
-                <label className="text-sm font-medium">API Protocol</label>
-                <Select value={apiStyle} onValueChange={setApiStyle}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {apiStyleOptions.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  Protocol used to talk to this endpoint. Responses API requires
-                  a server exposing /responses (OpenAI and compatible proxies);
-                  Chat Completions works everywhere.
-                </p>
-              </div>
-            )}
             {!modelsLoaded && !modelsError && (
               <p role="status" className="text-sm text-muted-foreground">
                 Loading model settings…

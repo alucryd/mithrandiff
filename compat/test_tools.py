@@ -292,6 +292,26 @@ def test_endpoint_without_tools(serve, status):  # noqa: F811
             assert sim.result()["result"]["findings"] == 1
 
 
+def test_one_refused_conversation_does_not_end_tools(serve):  # noqa: F811
+    """Some servers reject the invalid arguments the model itself wrote."""
+    rules = {"agentic_tools": True, "walkthrough": False}
+    with serve(review=rules, files={"a.rs": "x\n"}) as sim:
+        sim.expected_error = "reviews without tools"
+        sim.webhook(1)
+        use(sim.call(), read("a.rs"))
+        for _ in range(2):  # The next turn and the request to submit.
+            refuse(sim.call(), "invalid tool call arguments")
+        call = sim.call()
+        assert "tools" not in call.body
+        call.reply()
+        assert sim.result()["result"]["findings"] == 1
+        sim.webhook(2)
+        call = sim.call()
+        assert call.body["tools"]
+        use(call, ("submit_review", CLEAN))
+        assert sim.result()["result"]["status"] == "completed"
+
+
 def test_unreachable_model_is_not_asked_twice(review, github, shop):  # noqa: F811
     with review(base="main", config=settings(github)) as run:
         refuse(github.call(), "private-canary", 500)

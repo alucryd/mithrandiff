@@ -420,3 +420,44 @@ fn large_files_are_split_and_count_once() {
     assert_eq!(outcome.failed_paths, ["new.rs"]);
     assert!(outcome.reviewed_paths.is_empty());
 }
+
+#[test]
+fn one_unusable_finding_does_not_cost_the_others() {
+    let finding = |line: &str, rest: &str| {
+        format!(
+            r#"{{"path":"a.rs","line":{line},"severity":"warning","title":"Two\nlines"{rest}}}"#
+        )
+    };
+    let run = |comments: &[String]| {
+        let plan = Plan::prepare(&patch("a.rs"), single_pass(), |_| 1).unwrap();
+        let reply = format!(r#"{{"comments":[{}]}}"#, comments.join(","));
+        plan.finish(vec![Some(reply)], None).unwrap()
+    };
+    let broken = finding("\"one\"", "");
+    let good = finding(
+        "1",
+        r#","confidence":95,"existing_code":null,"category":null"#,
+    );
+    let outcome = run(&[broken.clone(), good]);
+    assert_eq!(outcome.failed_chunks, 0);
+    assert_eq!(outcome.comments[0].title, "Two lines");
+    assert_eq!(outcome.comments[0].confidence, 0.95);
+    assert_eq!(run(&[broken]).failed_chunks, 1);
+}
+
+#[test]
+fn quoted_paths_are_decoded() {
+    let path = r#"caf\303\251 \"x\".rs"#;
+    let moved = format!(
+        "diff --git \"a/{path}\" \"b/new {path}\"\nrename from \"{path}\"\nrename to \"new {path}\"\n"
+    );
+    let changed = format!(
+        "diff --git \"a/{path}\" \"b/{path}\"\n--- \"a/{path}\"\n+++ \"b/{path}\"\n@@ -1 +1 @@\n-before\n+after\n"
+    );
+    let plan = Plan::prepare(&(changed + &moved), single_pass(), |_| 1).unwrap();
+    let outcome = plan.finish(vec![Some("{}".into())], None).unwrap();
+    assert_eq!(
+        outcome.reviewed_paths,
+        ["café \"x\".rs", "new café \"x\".rs"]
+    );
+}

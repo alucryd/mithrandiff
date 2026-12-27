@@ -187,6 +187,22 @@ pub(crate) fn detail(
     ));
 }
 
+/// With those of the dashboard, if there is a database.
+pub(crate) async fn settings(
+    document: Value,
+    local: &Local,
+    model: Model,
+    database_url: Option<&str>,
+) -> Result<Settings> {
+    match database_url.map(str::trim) {
+        None | Some("") => Settings::new(&document, model, true),
+        Some(url) => {
+            let dashboard = Store::open(url).await?.dashboard("").await?;
+            Settings::layered(document, &dashboard, model, true, Some(local))
+        }
+    }
+}
+
 /// Without a pull request, GitHub and OSV.dev are not asked, as in Python. The
 /// database is only used for the dashboard's settings.
 async fn review_diff(
@@ -197,13 +213,7 @@ async fn review_diff(
 ) -> Result<Value> {
     let deployment = Deployment::deserialize(&document).map_err(|_| "invalid configuration")?;
     let model = Model::new(deployment.llm, client()?)?.with(&local.model, "", "");
-    let settings = match database_url.as_deref().map(str::trim) {
-        None | Some("") => Settings::new(&document, model, true)?,
-        Some(url) => {
-            let dashboard = Store::open(url).await?.dashboard("").await?;
-            Settings::layered(document, &dashboard, model, true, Some(&local))?
-        }
-    };
+    let settings = settings(document, &local, model, database_url.as_deref()).await?;
     let mut config = settings.config.clone();
     config.conventions = branch.conventions.clone();
     config.bot_name = BOT.into();

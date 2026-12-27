@@ -1,11 +1,3 @@
-export function normalizeRepoOwner(owner: string): string {
-  for (const platform of ["gitlab", "forgejo", "bitbucket"]) {
-    const prefix = `_${platform}/`
-    if (owner.startsWith(prefix)) return owner.slice(prefix.length)
-  }
-  return owner
-}
-
 export function splitRepoKey(
   repoKey: string
 ): [owner: string, repo: string] | null {

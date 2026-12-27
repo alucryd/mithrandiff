@@ -487,7 +487,8 @@ impl Store {
     pub async fn sign_in(&self, user: i32, token: &str, seconds: u32) -> Result<()> {
         let now = now()?;
         sqlx::query(
-            "WITH seen AS (UPDATE users SET last_login_at=$3 WHERE id=$2) \
+            "WITH seen AS (UPDATE users SET last_login_at=$3 WHERE id=$2), \
+             expired AS (DELETE FROM sessions WHERE expires_at<=NOW()) \
              INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2,to_timestamp($4))",
         )
         .bind(token)

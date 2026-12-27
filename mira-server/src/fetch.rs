@@ -284,7 +284,7 @@ mod tests {
 
     /// `test_fetch.py` runs this against a fake GitHub and reads the output.
     #[tokio::test]
-    #[ignore = "needs the server that rust/compat/test_fetch.py starts"]
+    #[ignore = "needs the server that compat/test_fetch.py starts"]
     async fn repository_reads() {
         let api = std::env::var("MIRA_TEST_GITHUB").unwrap();
         let client = reqwest::Client::builder()

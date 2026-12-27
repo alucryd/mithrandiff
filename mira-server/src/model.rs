@@ -1269,8 +1269,11 @@ impl Model {
                             body[field] = json!(budget);
                             continue;
                         }
-                        // Not if it is about the size of the conversation.
-                        if tools && lower.contains("tool") && !lower.contains("context") {
+                        // Not if it is about the size of the conversation, or if
+                        // the model already used tools in it.
+                        let used = body["messages"].as_array().into_iter().flatten();
+                        let used = used.into_iter().any(|m| m["role"] == "tool");
+                        if tools && !used && lower.contains("tool") && !lower.contains("context") {
                             lacks("tools");
                         }
                         return Err(refusal(failure));

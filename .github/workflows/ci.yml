@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, rewrite/rust]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -25,7 +25,7 @@ jobs:
           cargo test --locked --workspace
       - name: Check the dashboard and the pages inside the binary
         run: |
-          (cd ui/mira && npm ci --no-audit --no-fund && npx tsc -b --noEmit && npm run build && node --test tests/*.mjs)
+          (cd ui/mira && npm ci --no-audit --no-fund && npx eslint . && npm run build && node --test tests/*.mjs)
           cargo clippy --locked --workspace --all-targets --features ui -- -D warnings
           cargo test --locked -p mira-server --features ui
       - name: Compare with the last Python version

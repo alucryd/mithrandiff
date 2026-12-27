@@ -559,7 +559,7 @@ export function ActivityPage() {
       {/* Top graph: reviews + issues found over time */}
       <Card className="shrink-0" hidden={skipped}>
         <CardContent className="pt-6">
-          {chartLoading ? (
+          {chartLoading && !timeseries ? (
             <Skeleton className="h-[160px] w-full" />
           ) : timeseries && timeseries.length > 0 ? (
             <ChartContainer config={chartConfig} className="h-[160px] w-full">
@@ -688,7 +688,7 @@ export function ActivityPage() {
 
       {/* Only the table scrolls; pagination stays pinned. */}
       <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-        {loading ? (
+        {loading && !(skipped ? webhooks.data : activity) ? (
           <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
             Loading…
           </div>
@@ -1049,14 +1049,14 @@ function ConversationTimeline({ detail }: { detail: ActivityDetailModel }) {
       }))
   }, [detail])
 
-  if (threads.length === 0) {
-    return <div className="text-xs text-muted-foreground">No activity recorded.</div>
-  }
-
   const entries = [
     ...threads.map((thread) => ({ at: thread.review.created_at, thread, run: null })),
     ...detail.runs.map((run) => ({ at: run.created_at, thread: null, run })),
   ].sort((a, b) => b.at - a.at)
+
+  if (entries.length === 0) {
+    return <div className="text-xs text-muted-foreground">No activity recorded.</div>
+  }
 
   return (
     <ol>
@@ -1100,7 +1100,7 @@ function ConversationTimeline({ detail }: { detail: ActivityDetailModel }) {
 
 // How a review ended that has no entry of its own.
 const RUN_ENDS: Record<string, string> = {
-  cancelled: "Review stopped, for a newer commit or a restart",
+  cancelled: "Review stopped, for a newer commit, a closed pull request or a restart",
   stale: "Review dropped, as the pull request changed in the meantime",
   failed: "Review failed",
 }

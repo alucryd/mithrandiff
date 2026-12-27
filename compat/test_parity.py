@@ -162,7 +162,7 @@ async def test_burst_matches_live_python_tracker(binary):
         async with tracker.slot(repo, number, "", "", limit, platform=platform) as decision:
             if decision != "admitted":
                 actions.put_nowait(
-                    {"action": "drop_merged" if decision == "merged" else "duplicate", "pr": pr}
+                    {"action": "drop_closed" if decision == "merged" else "duplicate", "pr": pr}
                 )
                 return
             run = next(next_run)
@@ -201,7 +201,7 @@ async def test_burst_matches_live_python_tracker(binary):
                 workers[event["run"]][0].head_sha = event["sha"]
             elif kind == "push":
                 tracker.supersede(**event["pr"], head=event["sha"])
-            elif kind == "merged":
+            elif kind == "closed":
                 tracker.cancel_queued(**event["pr"])
                 await waiting.pop(key(event["pr"]))
             elif kind == "finished":

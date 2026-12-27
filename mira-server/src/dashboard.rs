@@ -450,7 +450,7 @@ async fn revoke_key(
 async fn version(State(app): State<App>) -> Reply {
     let name = store(&app)?.setting("bot_name").await?;
     let name = name.filter(|s| !s.is_empty());
-    let version = concat!(env!("CARGO_PKG_VERSION"), " (Rust)");
+    let version = env!("CARGO_PKG_VERSION");
     let bot = name.as_ref().unwrap_or(&app.bot);
     Ok(Json(json!({"version":version,"bot_name":bot})).into_response())
 }
@@ -466,7 +466,7 @@ pub(crate) async fn missing() -> Failure {
     Failure(
         StatusCode::NOT_IMPLEMENTED,
         "detail",
-        "Not available in the Rust server yet".into(),
+        "Not available".into(),
     )
 }
 

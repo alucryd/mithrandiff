@@ -212,7 +212,8 @@ pub(crate) struct Trigger {
     pub pr: PullRequest,
     pub installation: Option<u64>,
     pub push: Option<String>,
-    pub merged: bool,
+    /// Merged or not.
+    pub closed: bool,
     /// The review limit now in effect.
     pub limit: usize,
     /// Set if this merge should be learned from.
@@ -290,7 +291,7 @@ pub(crate) async fn receive(
         "pull_request" => {
             let parsed = pull_request(&endpoint.shared, &headers, &body).await;
             let reviewed =
-                matches!(&parsed, Ok(trigger) if trigger.skip.is_none() && !trigger.merged);
+                matches!(&parsed, Ok(trigger) if trigger.skip.is_none() && !trigger.closed);
             stats::record(&endpoint.shared, event, &body, reviewed);
             parsed
         }
@@ -340,7 +341,7 @@ pub(crate) async fn receive(
     };
     // Mithrandiff learns from a merge whatever the filters say.
     if let Some(reason) = trigger.skip
-        && (!trigger.merged || reason == skips::BOT)
+        && (!trigger.closed || [skips::BOT, skips::EVENT].contains(&reason))
     {
         skips::record(&origin, reason);
     }
@@ -456,7 +457,7 @@ async fn comment(
         },
         installation: installation(shared, data.installation, true)?,
         push: None,
-        merged: false,
+        closed: false,
         limit,
         lesson: None,
         skip: None,
@@ -471,8 +472,9 @@ async fn pull_request(
     body: &[u8],
 ) -> std::result::Result<Trigger, Rejected> {
     let data: Delivery = serde_json::from_slice(body).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let merged = data.action == "closed" && data.pull_request.merged;
-    if !merged && !matches!(data.action.as_str(), "opened" | "reopened" | "synchronize") {
+    let closed = data.action == "closed";
+    let merged = closed && data.pull_request.merged;
+    if !closed && !matches!(data.action.as_str(), "opened" | "reopened" | "synchronize") {
         return Err(Rejected::Ignored(Some(skips::EVENT)));
     }
     let repo = data.repository.path()?;
@@ -489,7 +491,9 @@ async fn pull_request(
     let login = |user: Option<User>| user.map(|u| u.login).unwrap_or_default();
     let sender = data.sender.map(|u| u.login).unwrap_or_default();
     let settings = shared.settings(&repo).await;
-    let skip = if shared.is_self(&sender) {
+    let skip = if closed && !merged {
+        Some(skips::EVENT)
+    } else if shared.is_self(&sender) {
         Some(skips::BOT)
     } else if push.is_some() && !settings.on_sync {
         Some(skips::SYNC)
@@ -517,7 +521,7 @@ async fn pull_request(
             number: pr.number,
         },
         push,
-        merged,
+        closed,
         limit: settings.limit,
         lesson,
         skip,
