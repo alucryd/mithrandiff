@@ -62,8 +62,10 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
 8. **Done.** **[Recognise moved code](guide.md#moved-code).** In that first review, 1,360 of
    the 1,390 added lines in the new module were also among the removed lines. The prompt now
    says which lines only moved, so that the model spends its time on what changed.
-9. **A test set from past pull requests.** Replay accepted and rejected findings to
-   compare models, thinking levels and prompts. Do this before tuning any of them.
+9. **Done.** **[A test set from past pull requests](guide.md#compare-models-on-past-reviews).**
+   `mira bench` collects past findings with what people did about them, reviews the same
+   commits again and counts which findings come back. Use it before tuning models, thinking
+   levels or prompts.
 10. **Done.** **[Second look](guide.md#let-the-model-look-around).** Unlike Python, the
     request keeps the tools for reading and searching, so that a model server can reuse
     what it already processed of the conversation.

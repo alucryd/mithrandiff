@@ -103,6 +103,14 @@ fn command_word(text: &str, names: &[&str]) -> String {
         .unwrap_or_default()
 }
 
+const REJECT: [&str; 4] = ["reject", "dismiss", "resolve", "ignore"];
+
+/// Whether a reply dismisses a finding, whatever the bot's name was then.
+pub(crate) fn rejects(reply: &str) -> bool {
+    WORD.captures_iter(reply)
+        .any(|c| REJECT.contains(&&*c[2].to_lowercase()))
+}
+
 pub(crate) fn parse_inline(inline: Inline, names: &[&str]) -> Option<Verb> {
     // With a personal token Mira's own findings look like a person's comment.
     if severity(&inline.body).is_some() {
@@ -110,7 +118,7 @@ pub(crate) fn parse_inline(inline: Inline, names: &[&str]) -> Option<Verb> {
     }
     let text = addressed(&inline.body, names)?;
     match command_word(&inline.body, names).as_str() {
-        "reject" | "dismiss" | "resolve" | "ignore" => Some(Verb::Reject(inline)),
+        word if REJECT.contains(&word) => Some(Verb::Reject(inline)),
         _ if text.is_empty() => None,
         _ => Some(Verb::Reply(inline, text)),
     }

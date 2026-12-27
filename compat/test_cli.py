@@ -426,3 +426,65 @@ def test_diff_uses_the_settings_of_the_server(review, github, database):
     finally:
         app.set_setting("review_model", "")
         app.set_global_review_overrides({})
+
+
+def test_compares_models_on_past_reviews(mira, github, tmp_path):
+    merged = {"merged_at": "2026-12-01T00:00:00Z", "base": {"sha": "c" * 40}, "body": None}
+    github.records["/repos/demo/repo/pulls"] = [
+        {"number": 7, "title": "Totals", **merged},
+        {"number": 6, "title": "Closed", **merged, "merged_at": None},
+        {"number": 5, "title": "Older", **merged},
+    ]
+
+    def finding(id, at, title, **place):
+        body = f"**Bug**  \n⚠️ Warning\n\n**{title}**\n\nText"
+        return {"id": id, "path": "src/cart.rs", "original_line": at, "line": at} | {
+            "original_commit_id": github.sha,
+            "body": body,
+            **place,
+        }
+
+    github.records["/repos/demo/repo/pulls/7/comments"] = [
+        finding(1, 9, "Adds the price", line=None),
+        finding(2, 9, "Wrong", path="src/other.rs", line=None),
+        finding(3, 10, "Dismissed"),
+        {**finding(4, 10, ""), "in_reply_to_id": 3, "body": "@mithrandiff dismiss"},
+    ]
+    env = {
+        "MIRA_GIT_TOKEN": "forge-key",
+        "MIRA_GITHUB_API_URL": github.api,
+        "TEST_MODEL_KEY": "model-key",
+    }
+
+    def run(*args):
+        return subprocess.Popen(
+            [mira, "bench", *args],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    collected, errors = run("collect", "demo/repo", "--limit", "1").communicate(timeout=20)
+    assert not errors
+    (case,) = json.loads(collected)
+    assert (case["number"], case["sha"], case["diff"]) == (7, github.sha, DIFF)
+    assert [f["label"] for f in case["findings"]] == ["accepted", "accepted", "rejected"]
+    assert any("/compare/" + "c" * 40 + "..." + github.sha in path for path, _ in github.gets)
+
+    cases, config = tmp_path / "cases.json", tmp_path / "own.yaml"
+    cases.write_text(collected)
+    llm = {"model": "small", "base_url": github.api + "/v1", "max_retries": 1}
+    llm["api_key_env"] = "TEST_MODEL_KEY"
+    config.write_text(json.dumps({"llm": llm, "review": QUIET}))
+    process = run("run", str(cases), "--config", str(config), "--model", "large")
+    call = github.call()
+    assert call.body["model"] == "large"
+    assert "Totals" in str(call.body["messages"])
+    call.reply()
+    found, _ = process.communicate(timeout=20)
+    assert "found again: accepted 1 of 2, rejected 1 of 1. New: 0." in found
+    assert "missed: src/other.rs:9 Wrong" in found
+    assert "repeated: src/cart.rs:10 Dismissed" in found
+    assert "Total for large, found again" in found
+    assert not github.writes and process.returncode == 0

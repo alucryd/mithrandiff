@@ -250,8 +250,8 @@ impl Github {
         ))
     }
 
-    async fn get(&self, pr: &PullRequest, token: &str, accept: &str) -> Result<Vec<u8>> {
-        let url = format!("{}/repos/{}/pulls/{}", self.base, pr.repo, pr.number);
+    pub async fn get(&self, path: &str, token: &str, accept: &str) -> Result<Vec<u8>> {
+        let url = format!("{}/{path}", self.base);
         let response = self
             .client
             .get(url)
@@ -265,7 +265,10 @@ impl Github {
     }
 
     pub async fn state(&self, pr: &PullRequest, token: &str) -> Result<State> {
-        let bytes = self.get(pr, token, "application/vnd.github+json").await?;
+        let path = format!("repos/{}/pulls/{}", pr.repo, pr.number);
+        let bytes = self
+            .get(&path, token, "application/vnd.github+json")
+            .await?;
         let state: State =
             serde_json::from_slice(&bytes).map_err(|_| "invalid pull request response")?;
         if !valid_sha(&state.head.sha) {
@@ -275,7 +278,10 @@ impl Github {
     }
 
     pub async fn diff(&self, pr: &PullRequest, token: &str) -> Result<String> {
-        let bytes = self.get(pr, token, "application/vnd.github.diff").await?;
+        let path = format!("repos/{}/pulls/{}", pr.repo, pr.number);
+        let bytes = self
+            .get(&path, token, "application/vnd.github.diff")
+            .await?;
         String::from_utf8(bytes).map_err(|_| "invalid diff encoding")
     }
 }

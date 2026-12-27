@@ -1,5 +1,6 @@
 //! Server preview. Only an explicit command-line flag enables GitHub writes.
 mod admin;
+mod bench;
 mod command;
 mod context;
 mod dashboard;
@@ -35,6 +36,7 @@ mod vulnerabilities;
 mod walkthrough;
 mod webhook;
 
+pub use bench::{Case, Collect, collect, repeat};
 pub use local::{Review, Source, review};
 pub use mcp::{Login, mcp};
 

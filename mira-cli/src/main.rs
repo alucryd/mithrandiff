@@ -139,6 +139,106 @@ enum Command {
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: Option<String>,
     },
+    /// Compare models, thinking levels and prompts on past reviews. Posts nothing.
+    #[command(subcommand)]
+    Bench(Bench),
+}
+
+#[derive(Subcommand)]
+enum Bench {
+    /// Print past findings from GitHub as JSON, with what people did about them. The file
+    /// contains the diffs, so keep it as private as the code.
+    Collect {
+        /// owner/repo
+        repo: String,
+        /// Merged pull requests to look at, the latest first.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long, env = "MIRA_GIT_TOKEN", hide_env_values = true)]
+        token: String,
+        #[arg(
+            long,
+            env = "MIRA_GITHUB_API_URL",
+            default_value = "https://api.github.com"
+        )]
+        github_api_url: String,
+        /// Database of the server. It also knows the findings dismissed in a discussion.
+        #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+        database_url: Option<String>,
+    },
+    /// Review the collected commits again and count which findings come back.
+    Run {
+        /// The output of collect.
+        cases: PathBuf,
+        #[arg(long, value_enum, default_value = "text")]
+        output: output::Format,
+        /// Your own settings, with the model's address. May differ in anything you compare.
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, env = "MIRA_MODEL")]
+        model: Option<String>,
+        #[arg(long, env = "MIRA_GIT_TOKEN", hide_env_values = true)]
+        token: String,
+        #[arg(
+            long,
+            env = "MIRA_GITHUB_API_URL",
+            default_value = "https://api.github.com"
+        )]
+        github_api_url: String,
+        /// Database of the server, for its dashboard settings.
+        #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+        database_url: Option<String>,
+    },
+}
+
+fn bench(command: Bench) -> Result<(), String> {
+    match command {
+        Bench::Collect {
+            repo,
+            limit,
+            token,
+            github_api_url,
+            database_url,
+        } => {
+            let cases = mira_server::collect(&mira_server::Collect {
+                repo,
+                limit,
+                token,
+                github_api_url,
+                database_url,
+            })?;
+            let text = serde_json::to_string_pretty(&cases).map_err(|_| "cannot write JSON")?;
+            Ok(output::write(&text)?)
+        }
+        Bench::Run {
+            cases,
+            output,
+            config,
+            model,
+            token,
+            github_api_url,
+            database_url,
+        } => {
+            let bytes = std::fs::read(cases).map_err(|_| "could not read the cases")?;
+            let cases: Vec<mira_server::Case> =
+                serde_json::from_slice(&bytes).map_err(|_| "invalid cases")?;
+            let options = mira_server::Review {
+                source: mira_server::Source::Diff(String::new()),
+                config: Some(config),
+                trusted: true,
+                model,
+                max_comments: None,
+                confidence: None,
+                walkthrough: false,
+                github_api_url,
+                osv_api_url: String::new(),
+                database_url,
+                publish: false,
+            };
+            let result = mira_server::repeat(&cases, &options, &token)?;
+            Ok(output::bench(&result, &output)?)
+        }
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -272,6 +372,10 @@ fn run(command: Command) -> Result<ExitCode, String> {
             } else {
                 ExitCode::SUCCESS
             });
+        }
+        Command::Bench(command) => {
+            bench(command)?;
+            return Ok(ExitCode::SUCCESS);
         }
         Command::Review {
             recording: Some(recording),

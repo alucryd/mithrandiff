@@ -130,7 +130,7 @@ fn restrict(document: &mut Value) -> Result<()> {
     Ok(())
 }
 
-fn document(options: &Review) -> Result<Value> {
+pub(crate) fn document(options: &Review) -> Result<Value> {
     // Python's defaults.
     let mut document = json!({"llm":{
         "model":"anthropic/claude-sonnet-4-6",

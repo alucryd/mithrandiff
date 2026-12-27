@@ -808,6 +808,43 @@ diff belongs to, so there are no team conventions, repository rules or index. Wi
 cannot be read, the command fails instead of using other settings. Add `--recording` to
 [replay a review](#replay-a-single-review) without a model.
 
+## Compare models on past reviews
+
+`mira bench` shows whether another model, thinking level or prompt would have done better on
+pull requests you already merged. It posts nothing.
+
+```sh
+export MIRA_GIT_TOKEN=...
+target/release/mira bench collect owner/repo > cases.json
+target/release/mira bench run cases.json --config a.yaml
+target/release/mira bench run cases.json --config a.yaml --model another
+```
+
+`collect` looks at the last 50 merged pull requests, or `--limit`, and finds the findings that
+Mithrandiff or the Python version posted. Each reviewed commit becomes a case with its diff.
+**The file contains your code.** Each finding has a label, which you can correct by hand:
+
+| Label | Meaning |
+|---|---|
+| `accepted` | The code under it changed before the merge |
+| `rejected` | Somebody replied with `reject`, `dismiss`, `resolve` or `ignore`. With `DATABASE_URL`, also those dismissed in a discussion |
+| `ignored` | Merged without either. It says little |
+
+`run` reviews the cases one after the other, with the settings of `--config`. It is your own
+file, so it may contain the model's address. The model can read files at the reviewed commit.
+For each case and in total, it prints how many findings of each label came back, how many are
+new, the time and the tokens. It also lists the accepted ones it missed, with the reason if it
+drafted them and dropped them, and the rejected ones it repeated. `--output json` has
+everything.
+
+- A good change finds more of the accepted ones and fewer of the rejected ones.
+- A finding counts as found again if a new one is within three lines of it. That can be
+  another problem in the same place.
+- Models do not give the same answer twice. Do not read much into a difference of one or two.
+- The index, the rules and the vulnerability lookup are not used, so the live server knows
+  more. With `DATABASE_URL`, `run` uses the settings of its dashboard.
+- Cases whose review fails are listed but not counted.
+
 ## Replay a single review
 
 Run this from the repository root with stable Rust and Cargo. The example uses

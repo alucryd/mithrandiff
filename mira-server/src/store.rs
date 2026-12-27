@@ -1053,6 +1053,17 @@ impl Store {
         Ok(tx)
     }
 
+    /// Paths and titles of the findings people dismissed.
+    pub async fn dismissed(&self, pr: &PullRequest) -> Result<Vec<(String, String)>> {
+        let (owner, repo, number) = coordinates(pr)?;
+        let query = sqlx::query_as(
+            "SELECT comment_path, comment_title FROM feedback_events \
+             WHERE owner=$1 AND repo=$2 AND pr_number=$3 AND signal='rejected'",
+        );
+        let rows = query.bind(owner).bind(repo).bind(number);
+        rows.fetch_all(&self.pool).await.map_err(failed)
+    }
+
     /// Keep how a review went, with a reason if it failed.
     pub async fn save_run(
         &self,
