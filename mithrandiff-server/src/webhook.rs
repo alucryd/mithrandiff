@@ -19,7 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use globset::{Glob, GlobSet, GlobSetBuilder};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use mithrandiff_core::scheduler::{Platform, PullRequest};
 use serde::Deserialize;
 use serde_json::json;

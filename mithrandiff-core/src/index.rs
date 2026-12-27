@@ -88,7 +88,7 @@ fn request(system: String, user: &str) -> Vec<Message> {
 pub fn summarize(files: &[Source]) -> Result<Vec<Message>, &'static str> {
     let files: Vec<_> = files
         .iter()
-        .map(|f| context!(path=>f.path, content=>f.content))
+        .map(|f| context!(path=>f.path.as_str(), content=>f.content.as_str()))
         .collect();
     let system = REVIEW
         .get_template("summarize")

@@ -84,8 +84,8 @@ The binary contains the dashboard and serves it on the same port once
 `--publish`.
 
 The service is read-only on GitHub by default. Set `MITHRANDIFF_ARGS=--publish` to post
-reviews and checks. HTTPS uses certificate roots built into the binary, so a
-model endpoint signed by a private CA is rejected.
+reviews and checks. HTTPS uses the system's certificates, so a model endpoint
+signed by a private CA works once that CA is trusted on the machine.
 
 ## Start and verify
 

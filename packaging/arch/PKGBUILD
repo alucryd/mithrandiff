@@ -5,7 +5,7 @@ pkgdesc='Self-hosted AI reviewer for GitHub pull requests'
 arch=(x86_64)
 url=https://github.com/alucryd/mithrandiff
 license=(Apache-2.0)
-depends=(glibc libgcc)
+depends=(ca-certificates glibc libgcc)
 makedepends=(cargo git nodejs npm)
 provides=("mithrandiff=$pkgver")
 # mira-rust is the earlier name of this package.

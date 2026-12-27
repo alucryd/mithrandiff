@@ -457,7 +457,7 @@ export function RelationshipGraph({
           nodeTypes={nodeTypes}
           connectionLineType={ConnectionLineType.SmoothStep}
           fitView
-          fitViewOptions={{ padding: 0.2 }}
+          fitViewOptions={{ padding: "8%" }}
           proOptions={{ hideAttribution: true }}
           minZoom={0.1}
           maxZoom={2}

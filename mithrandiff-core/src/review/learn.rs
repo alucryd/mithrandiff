@@ -5,7 +5,7 @@ use super::{
     findings::review_object,
     prompt::{REVIEW, redact},
 };
-use minijinja::context;
+use minijinja::{context, value::Serde};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -109,7 +109,7 @@ pub fn request(
         .find_map(|count| {
             let text = template
                 .render(context!(
-                    comments=>&comments[..count], decided=>decided, max_rules=>MAX_RULES,
+                    comments=>Serde(&comments[..count]), decided=>Serde(decided), max_rules=>MAX_RULES,
                 ))
                 .ok()?;
             (text.chars().count() <= max_chars).then(|| {

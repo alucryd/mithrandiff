@@ -83,7 +83,7 @@ pub(crate) fn store(app: &App) -> Result<&Store> {
 
 pub(crate) fn random<const N: usize>() -> Result<String> {
     let mut bytes = [0; N];
-    getrandom::getrandom(&mut bytes).map_err(|_| "no random numbers")?;
+    getrandom::fill(&mut bytes).map_err(|_| "no random numbers")?;
     Ok(hex::encode(bytes))
 }
 

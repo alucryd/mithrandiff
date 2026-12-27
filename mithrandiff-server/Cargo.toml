@@ -15,25 +15,25 @@ ui = ["dep:rust-embed"]
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-getrandom = "0.2"
+getrandom = "0.4"
 globset = "0.4"
 hex = "0.4"
-hmac = "0.12"
-html-escape = "0.2"
-jsonwebtoken = { version = "10", features = ["rust_crypto"] }
+hmac = "0.13"
+html-escape = "0.3"
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 mithrandiff-core = { path = "../mithrandiff-core" }
-pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 rust-embed = { version = "8.14", features = ["debug-embed", "mime-guess"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 subtle = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 time = { version = "0.3", features = ["formatting", "parsing"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
-tower-http = { version = "0.6", default-features = false, features = ["fs"] }
+tower-http = { version = "0.7", default-features = false, features = ["fs"] }
 yaml_serde = "0.10"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "migrate"] }
 flate2 = "1"

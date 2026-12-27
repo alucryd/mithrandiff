@@ -4,14 +4,19 @@ use super::{
     diff::{Change, File},
     instruct, moved,
 };
-use minijinja::{Environment, context};
+use minijinja::{Environment, context, syntax::SyntaxConfig, value::Serde};
 use regex::Regex;
 use std::{collections::BTreeMap, sync::LazyLock};
 
 pub(crate) static REVIEW: LazyLock<Environment<'static>> = LazyLock::new(|| {
     let mut env = Environment::new();
-    env.set_trim_blocks(true);
-    env.set_lstrip_blocks(true);
+    env.set_syntax(
+        SyntaxConfig::builder()
+            .trim_blocks(true)
+            .lstrip_blocks(true)
+            .build()
+            .expect("valid template syntax"),
+    );
     env.add_template("review", include_str!("templates/review.jinja2"))
         .expect("valid embedded review template");
     env.add_template("security", include_str!("templates/security_review.jinja2"))
@@ -168,16 +173,16 @@ fn review(
         .unwrap()
         .render(context!(
             has_code_context=>context.is_some(),
-            team_conventions=>config.conventions,
-            file_paths=>paths,
+            team_conventions=>config.conventions.as_str(),
+            file_paths=>Serde(paths),
             confidence_threshold=>format!("{:?}",config.filter.confidence_threshold),
             max_comments=>config.filter.max_comments,
             focus_only_on_problems=>config.review.focus_only_on_problems,
             review_round=>config.round,
-            pr_title=>config.title,
-            pr_description=>config.description,
-            footguns=>footguns(files),
-            rules=>config.rules,
+            pr_title=>config.title.as_str(),
+            pr_description=>config.description.as_str(),
+            footguns=>Serde(footguns(files)),
+            rules=>Serde(&config.rules),
         ))
         .map_err(|_| "could not render review prompt")?;
     let mut messages = assemble(&rendered, files, config);
@@ -194,7 +199,7 @@ pub(super) fn security(files: &[File], config: &Config) -> Result<Vec<Message>, 
     let rendered = REVIEW
         .get_template("security")
         .unwrap()
-        .render(context!(file_paths=>paths, pr_title=>config.title))
+        .render(context!(file_paths=>Serde(paths), pr_title=>config.title.as_str()))
         .map_err(|_| "could not render security prompt")?;
     Ok(assemble(&rendered, files, config))
 }
@@ -208,7 +213,7 @@ pub(super) fn dependency(
     let rendered = REVIEW
         .get_template("dependency")
         .unwrap()
-        .render(context!(file_paths=>paths, existing_packages=>packages, pr_title=>config.title))
+        .render(context!(file_paths=>Serde(paths), existing_packages=>Serde(packages), pr_title=>config.title.as_str()))
         .map_err(|_| "could not render dependency prompt")?;
     Ok(assemble(&rendered, files, config))
 }
@@ -357,7 +362,7 @@ pub(super) fn walkthrough<'a>(
         .get_template("walkthrough")
         .unwrap()
         .render(context!(
-            files_metadata=>metadata, pr_title=>config.title,pr_description=>config.description,
+            files_metadata=>Serde(metadata), pr_title=>config.title.as_str(),pr_description=>config.description.as_str(),
             include_sequence_diagram=>config.review.walkthrough_sequence_diagram,
         ))
         .map_err(|_| "could not render walkthrough prompt")?;
