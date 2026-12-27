@@ -120,8 +120,8 @@ merge score and its reason. Below are the model's description, a note on each
 changed file, and any files that failed or were skipped. The states and scores are
 Python's, the layout is our own.
 
-- The logo and severity badges are images in this repository's
-  `.github/assets/review`, as GitHub cannot show them from the binary. If they do
+- The logo, the severity badges and the stars for the merge score are images in this
+  repository's `.github/assets/review`, as GitHub cannot show them from the binary. If they do
   not load, their text appears instead.
 
 - Each review updates the same comment, including one Python posted with the same

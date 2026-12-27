@@ -28,6 +28,18 @@ pub(crate) const MARK: &str = concat!(
     "\" width=\"24\" align=\"top\" alt=\"\">"
 );
 
+/// An image, as filled and empty characters differ in size in most fonts.
+pub(crate) fn stars(score: Score) -> String {
+    format!(
+        concat!(
+            "<img src=\"",
+            image!("confidence-{}"),
+            "\" align=\"top\" alt=\"\">"
+        ),
+        score.get()
+    )
+}
+
 /// Severity, its name, its badge, and the line that older comments have instead.
 const SEVERITIES: [(Severity, &str, &str, &str); 4] = [
     (

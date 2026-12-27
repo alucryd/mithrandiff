@@ -1,7 +1,7 @@
 //! The comment that describes the whole pull request. Each review updates it.
 use crate::{
     command::MARKER as REPLY,
-    delivery::{MARK, Review},
+    delivery::{MARK, Review, stars},
     model::Report,
 };
 use mithrandiff_core::{
@@ -209,10 +209,7 @@ pub(crate) fn render(
         let mut lines = vec![format!("[!{kind}]"), format!("**{words}**")];
         if let Some(score) = review.verdict.score {
             let (label, reason) = reason(report, review.basis, bot);
-            let dots: String = (1..=5)
-                .map(|n| if n <= score.get() { '◉' } else { '○' })
-                .collect();
-            lines[1] += &format!(" Confidence: {score}/5 &nbsp;{dots}");
+            lines[1] += &format!(" Confidence: {score}/5 &nbsp;{}", stars(score));
             if !label.is_empty() {
                 lines[1] += &format!("&nbsp; {label}");
             }
