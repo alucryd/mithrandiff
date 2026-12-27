@@ -5,6 +5,7 @@ use std::{cmp::Reverse, sync::LazyLock};
 use super::{
     Config, DATA,
     diff::{Change, File},
+    split,
 };
 
 fn generated(file: &File) -> bool {
@@ -160,7 +161,11 @@ pub(super) fn security(
     }
 }
 
+/// Tokens. A context that leaves less room must not cause a request per line.
+const SMALLEST_PART: usize = 1000;
+
 /// First-fit decreasing with the same prompt reservation as the Python chunker.
+/// A file that is too large gets several requests.
 pub(super) fn chunks(
     files: Vec<File>,
     limit: usize,
@@ -181,24 +186,11 @@ pub(super) fn chunks(
         .collect();
     estimates.sort_by_key(|(_, n)| Reverse(*n));
     let mut bins: Vec<(Vec<File>, usize)> = vec![];
-    for (mut file, n) in estimates {
+    for (file, n) in estimates {
         if n > available {
-            let mut budget = available.saturating_sub(20);
-            let take = file
-                .hunks
-                .iter()
-                .take_while(|h| {
-                    let tokens = h.text.chars().count() / 4;
-                    if tokens > budget {
-                        return false;
-                    }
-                    budget -= tokens;
-                    true
-                })
-                .count()
-                .max(1);
-            file.hunks.truncate(take);
-            bins.push((vec![file], 0));
+            // Unlike Python, which leaves out what does not fit.
+            let parts = split::split(&file, available.max(SMALLEST_PART));
+            bins.extend(parts.into_iter().map(|part| (vec![part], 0)));
         } else if let Some((files, left)) = bins.iter_mut().find(|(_, left)| *left >= n) {
             files.push(file);
             *left -= n;

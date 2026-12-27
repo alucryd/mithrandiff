@@ -737,6 +737,11 @@ default chunk cap is five. `max_retries` counts total attempts per request.
 A model must support JSON object responses and return a `comments` array. Failed
 chunks yield an incomplete review.
 
+Files that fit `llm.max_context_tokens` together share a request, or chunk. Unlike in Python,
+which left out the end, a file that is larger on its own gets several requests. Each says
+which part it is, and lines keep their numbers. If one of them fails, the file counts as not
+reviewed and `review-rest` retries it.
+
 Open and reopen events request a review. A changed head cancels the previous
 worker even with `review_on_synchronize: false`. Closing the HTTP request frees
 the client slot after worker cleanup. A model server may continue generating

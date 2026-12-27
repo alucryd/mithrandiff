@@ -395,3 +395,28 @@ fn only_new_package_versions_are_looked_up() {
     assert_eq!(requirements("a==1.0", "a==1.1"), ["PyPI a 1.1"]);
     assert!(requirements("a==1.0", "a==1.0  # pinned").is_empty());
 }
+
+#[test]
+fn large_files_are_split_and_count_once() {
+    let mut config = single_pass();
+    config.llm.max_context_tokens = 4000;
+    let lines: String = (0..900).map(|n| format!("+let v{n:03} = 1;\n")).collect();
+    let diff = format!("--- /dev/null\n+++ b/new.rs\n@@ -0,0 +1,900 @@\n{lines}");
+    let plan = Plan::prepare(&diff, config, |s| s.chars().count() / 4).unwrap();
+    let requests: Vec<_> = plan.requests().map(Result::unwrap).collect();
+    assert_eq!(requests.len(), 2);
+    let text = |i: usize| &requests[i].last().unwrap().content;
+    assert!(text(0).contains("Part 1 of 2") && text(1).contains("Part 2 of 2"));
+    assert!(text(0).contains("let v000") && text(1).contains("let v899"));
+    let walkthrough = plan.walkthrough_messages().unwrap();
+    let files = walkthrough
+        .iter()
+        .map(|m| m.content.matches("new.rs").count());
+    assert_eq!(files.sum::<usize>(), 1);
+    // The last line keeps its number, and one failed part leaves the file out.
+    let finding = r#"{"comments":[{"path":"new.rs","line":899,"title":"T","body":"B","severity":"warning","confidence":0.9}]}"#;
+    let outcome = plan.finish(vec![None, Some(finding.into())], None).unwrap();
+    assert_eq!(outcome.comments[0].line, 899);
+    assert_eq!(outcome.failed_paths, ["new.rs"]);
+    assert!(outcome.reviewed_paths.is_empty());
+}

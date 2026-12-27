@@ -40,6 +40,8 @@ pub(super) struct File {
     pub binary: bool,
     /// Lines that came from or went to another place.
     pub moved: Vec<super::moved::Move>,
+    /// Which part of how many this is, if the file does not fit one request.
+    pub part: (usize, usize),
 }
 
 impl File {
@@ -61,6 +63,7 @@ impl File {
             removed: 0,
             binary: false,
             moved: vec![],
+            part: (1, 1),
         }
     }
 

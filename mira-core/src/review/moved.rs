@@ -137,6 +137,18 @@ pub(super) fn mark(files: &mut [File]) {
     }
 }
 
+/// Forget the lines that are in another part of the file.
+pub(super) fn narrow(part: &mut File) {
+    let mut moves = std::mem::take(&mut part.moved);
+    let (removed, added) = changed(0, part);
+    moves.retain(|m| {
+        let lines = if m.came { &added } else { &removed };
+        let (first, last) = m.here;
+        lines.iter().any(|l| (first..=last).contains(&l.number))
+    });
+    part.moved = moves;
+}
+
 /// What the prompt says about a file, or nothing.
 pub(super) fn describe(moves: &[Move]) -> String {
     if moves.is_empty() {

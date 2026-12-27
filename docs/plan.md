@@ -69,8 +69,9 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
 10. **Done.** **[Second look](guide.md#let-the-model-look-around).** Unlike Python, the
     request keeps the tools for reading and searching, so that a model server can reuse
     what it already processed of the conversation.
-11. **Files cut to fit the context.** A single file larger than `max_context_tokens` loses
-    its last hunks, yet counts as reviewed. Split it over several requests.
+11. **Done.** **[Large files in several requests](guide.md#controlling-load).** A single file
+    larger than `max_context_tokens` lost its last hunks, yet counted as reviewed. It is now
+    split over several requests, also inside a hunk, as a new file is a single one.
 
 ## Embeddings: not now
 

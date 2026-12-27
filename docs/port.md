@@ -149,6 +149,9 @@ one at a time.
   Intentional differences: it runs before the review instead of alongside it,
   splits large batches, ignores thread IDs it did not ask about, rechecks the
   head commit, and skips an unreadable file instead of giving up on all of them.
+- Done. After the port, two parts of the review prompt stopped matching Python on purpose:
+  [moved lines](guide.md#moved-code) are listed, and a file that does not fit the context gets
+  [several requests](guide.md#controlling-load) instead of losing its end.
 - Done. [Questions and `reject`](guide.md#reply-to-findings) use Python's
   prompts. Intentional differences: a rejection stores the finding's category,
   severity and title, because Python leaves them blank and then skips the event

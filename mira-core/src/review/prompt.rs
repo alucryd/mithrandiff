@@ -93,6 +93,12 @@ fn footguns(files: &[File]) -> String {
 
 fn file_context(file: &File) -> String {
     let mut parts = vec![format!("### `{}` ({})", file.path, file.change.label())];
+    if file.part.1 > 1 {
+        let (part, count) = file.part;
+        parts.push(format!(
+            "Part {part} of {count}. Other requests review the rest of this file, so do not report code as missing that may be there."
+        ));
+    }
     if file.change == Change::Renamed
         && let Some(old) = &file.old
     {

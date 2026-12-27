@@ -12,6 +12,7 @@ pub(crate) mod packages;
 mod prompt;
 mod secrets;
 mod select;
+mod split;
 pub mod symbols;
 pub mod talk;
 pub mod tools;
@@ -446,7 +447,9 @@ impl Plan {
 
     /// Compact metadata-only walkthrough. Render before consuming the plan.
     pub fn walkthrough_messages(&self) -> Result<Vec<Message>, &'static str> {
-        prompt::walkthrough(self.chunks.iter().flatten(), &self.config)
+        // Those of a file in parts have the same totals.
+        let files = self.chunks.iter().flatten().filter(|f| f.part.0 == 1);
+        prompt::walkthrough(files, &self.config)
     }
 
     /// Dropping this future drops all in-flight calls together. The transport
