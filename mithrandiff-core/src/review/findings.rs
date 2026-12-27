@@ -77,6 +77,11 @@ struct Draft {
     existing_code: String,
     agent_prompt: Option<String>,
 }
+/// Category of what the quality pass finds.
+const SIMPLIFICATION: &str = "simplification";
+/// How many of them one review posts.
+pub(super) const SIMPLIFICATIONS: usize = 3;
+
 fn other() -> String {
     "other".to_string()
 }
@@ -115,6 +120,13 @@ pub struct Dropped {
     pub by: &'static str,
     /// For people.
     pub reason: String,
+}
+
+impl Comment {
+    /// Whether it only says that working code could be smaller.
+    pub fn is_simplification(&self) -> bool {
+        self.category == SIMPLIFICATION && self.severity <= Severity::Suggestion
+    }
 }
 
 impl Dropped {
@@ -269,10 +281,15 @@ impl Draft {
         let text = format!("{} {}", title, self.body);
         let category = match pass {
             Pass::Security if is_security(&self.category, &text) => "security".into(),
+            Pass::Quality => SIMPLIFICATION.into(),
             Pass::Dependency => "dependency".into(),
             _ => self.category,
         };
-        let severity = classify(severity(&self.severity), &category, &text);
+        let severity = match pass {
+            // Never more, as working code must not hold up a merge.
+            Pass::Quality => Severity::Suggestion,
+            _ => classify(severity(&self.severity), &category, &text),
+        };
         Ok(Comment {
             evidence: critique::evidence(file, &self.existing_code, line, end_line),
             certain: false,
@@ -456,6 +473,7 @@ pub(super) fn filter(comments: Vec<Comment>, config: &Config) -> (Vec<Comment>, 
     });
     let mut retained: Vec<Comment> = vec![];
     let mut remaining = filter.max_comments;
+    let mut simpler = 0;
     for c in comments {
         if c.severity < Severity::Warning && remaining == 0 {
             dropped.push(Dropped::new(c, "limit", "Over the maximum of comments"));
@@ -465,7 +483,14 @@ pub(super) fn filter(comments: Vec<Comment>, config: &Config) -> (Vec<Comment>, 
             prev.certain |= c.certain;
             let reason = format!("Same as {}:{} {}", prev.path, prev.line, prev.title);
             dropped.push(Dropped::new(c, "duplicate", reason));
+        } else if c.is_simplification() && simpler == SIMPLIFICATIONS {
+            dropped.push(Dropped::new(
+                c,
+                "limit",
+                "Over the maximum of simplifications",
+            ));
         } else {
+            simpler += usize::from(c.is_simplification());
             if c.severity < Severity::Warning {
                 remaining -= 1
             }

@@ -26,6 +26,11 @@ Grade the evidence; do NOT construct counter-arguments. A subtle issue clearly v
 
 ";
 
+/// Otherwise these are graded as a matter of taste.
+const SIMPLER: &str = "Comments of the category `simplification` say that code is not needed or could be smaller. Never call that a style preference. Grade whether the claim is true: `unsupported` if the shown code is needed or the simpler version would lose something, `plausible` if it depends on code you cannot see, such as the helper it names.
+
+";
+
 // The local client uses JSON mode rather than tool calls.
 const OUTPUT: &str = "
 Return a JSON object with a verdicts array holding one verdict per draft comment, in input order. Each verdict needs index (the number in brackets), evidence (proven, plausible or unsupported) and reason (one short sentence).";
@@ -98,7 +103,8 @@ fn keep(verdict: &Value, comment: &Comment) -> bool {
     match verdict["evidence"].as_str() {
         Some("proven") => true,
         Some("plausible") => {
-            comment.severity >= Severity::Warning && comment.confidence >= PLAUSIBLE
+            (comment.severity >= Severity::Warning || comment.is_simplification())
+                && comment.confidence >= PLAUSIBLE
         }
         Some("unsupported") => false,
         // Some models answer keep or drop instead.
@@ -151,10 +157,14 @@ impl Critic {
         if drafts.is_empty() {
             return None;
         }
+        let simpler = match comments.iter().any(Comment::is_simplification) {
+            true => SIMPLER,
+            false => "",
+        };
         Some(vec![Message {
             role: "user",
             content: redact(&format!(
-                "{PROMPT}{}## Draft comments\n\n{}{OUTPUT}",
+                "{PROMPT}{simpler}{}## Draft comments\n\n{}{OUTPUT}",
                 self.rules,
                 drafts.join("\n")
             )),
@@ -203,7 +213,7 @@ impl Critic {
             outcome.unverified = drafts
                 .iter()
                 .enumerate()
-                .filter(|&(i, _)| plausible[i] && !kept[i])
+                .filter(|&(i, c)| plausible[i] && !kept[i] && !c.is_simplification())
                 .map(|(_, &c)| c.clone())
                 .collect();
         }

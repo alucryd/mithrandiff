@@ -82,7 +82,7 @@ fn tag(body: &str) -> Option<(&str, &str)> {
         .split_once(' ')
 }
 
-const CATEGORIES: [(&str, &str); 11] = [
+const CATEGORIES: [(&str, &str); 12] = [
     ("bug", "Bug"),
     ("security", "Security issue"),
     ("performance", "Performance"),
@@ -90,6 +90,7 @@ const CATEGORIES: [(&str, &str); 11] = [
     ("race-condition", "Race Condition"),
     ("resource-leak", "Resource Leak"),
     ("maintainability", "Refactor suggestion"),
+    ("simplification", "Could be simpler"),
     ("style", "Style"),
     ("clarity", "Clarity"),
     ("configuration", "Configuration"),
@@ -259,7 +260,12 @@ impl<'a> Review<'a> {
             } else {
                 report.described.score
             },
-            comments: comments.iter().map(|c| c.severity).collect(),
+            // The score is about what can go wrong.
+            comments: comments
+                .iter()
+                .filter(|c| !c.is_simplification())
+                .map(|c| c.severity)
+                .collect(),
             open: threads.iter().filter_map(|t| severity(&t.body)).collect(),
             failed_chunk: outcome.failed_chunks > 0,
             security_failed: outcome.failed_security > 0,
@@ -418,6 +424,7 @@ impl Receipt {
             .collect();
         let failure_count = outcome.failed_chunks
             + outcome.failed_security
+            + outcome.failed_quality
             + usize::from(outcome.failed_dependency);
         json!({
             "version":1,"drafted":outcome.comments.len() + outcome.dropped.len(),"retained":retained,"delivered":self.delivered,

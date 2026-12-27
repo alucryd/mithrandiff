@@ -2,10 +2,12 @@ use super::{
     Config, DATA, Message,
     context::shorten,
     diff::{Change, File},
+    findings::SIMPLIFICATIONS,
     instruct, moved, verify,
 };
 use minijinja::{Environment, context, syntax::SyntaxConfig, value::Serde};
 use regex::Regex;
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
 pub(crate) static REVIEW: LazyLock<Environment<'static>> = LazyLock::new(|| {
@@ -21,6 +23,8 @@ pub(crate) static REVIEW: LazyLock<Environment<'static>> = LazyLock::new(|| {
         .expect("valid embedded review template");
     env.add_template("security", include_str!("templates/security_review.jinja2"))
         .expect("valid embedded security template");
+    env.add_template("quality", include_str!("templates/quality_review.jinja2"))
+        .expect("valid embedded quality template");
     env.add_template(
         "dependency",
         include_str!("templates/dependency_review.jinja2"),
@@ -168,17 +172,6 @@ fn review(
     config: &Config,
 ) -> Result<Vec<Message>, &'static str> {
     let paths: Vec<_> = files.iter().map(|f| &f.path).collect();
-    // The latest ones, as a long discussion must not crowd out the diff.
-    const EARLIER: usize = 30;
-    let earlier = |resolved| {
-        let found = config.earlier.iter().rev();
-        let found = found.filter(|e| e.resolved == resolved).take(EARLIER);
-        let found = found.map(|e| {
-            serde_json::json!({"path": e.path, "line": e.line,
-                "description": verify::description(&e.body)})
-        });
-        Serde(found.collect::<Vec<_>>())
-    };
     let rendered = REVIEW
         .get_template("review")
         .unwrap()
@@ -194,8 +187,8 @@ fn review(
             pr_description=>config.description.as_str(),
             footguns=>Serde(footguns(files)),
             rules=>Serde(&config.rules),
-            existing_comments=>earlier(false),
-            resolved_threads=>earlier(true),
+            existing_comments=>Serde(earlier(config, false)),
+            resolved_threads=>Serde(earlier(config, true)),
         ))
         .map_err(|_| "could not render review prompt")?;
     let mut messages = assemble(&rendered, files, config);
@@ -205,6 +198,36 @@ fn review(
         user.content = format!("{}\n\n{}", redact(context), user.content);
     }
     Ok(messages)
+}
+
+/// The latest ones, as a long discussion must not crowd out the diff.
+fn earlier(config: &Config, resolved: bool) -> Vec<Value> {
+    const EARLIER: usize = 30;
+    let found = config.earlier.iter().rev();
+    let found = found.filter(|e| e.resolved == resolved).take(EARLIER);
+    found
+        .map(|e| {
+            json!({"path": e.path, "line": e.line, "description": verify::description(&e.body)})
+        })
+        .collect()
+}
+
+pub(super) fn quality(files: &[File], config: &Config) -> Result<Vec<Message>, &'static str> {
+    let paths: Vec<_> = files.iter().map(|f| &f.path).collect();
+    let rendered = REVIEW
+        .get_template("quality")
+        .unwrap()
+        .render(context!(
+            limit=>SIMPLIFICATIONS,
+            file_paths=>Serde(paths),
+            pr_title=>config.title.as_str(),
+            pr_description=>config.description.as_str(),
+            earlier=>Serde([earlier(config, false), earlier(config, true)].concat()),
+            team_conventions=>config.conventions.as_str(),
+            rules=>Serde(&config.rules),
+        ))
+        .map_err(|_| "could not render quality prompt")?;
+    Ok(assemble(&rendered, files, config))
 }
 
 pub(super) fn security(files: &[File], config: &Config) -> Result<Vec<Message>, &'static str> {

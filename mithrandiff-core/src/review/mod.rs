@@ -108,6 +108,8 @@ pub struct Review {
     pub context_token_budget: usize,
     /// Read the diff once more, looking for vulnerabilities.
     pub security_pass: bool,
+    /// Read the diff once more, looking for code that is not needed.
+    pub quality_pass: bool,
     /// Look for hardcoded credentials, without a model.
     pub secrets_scan: bool,
     /// Look for added dependencies that duplicate one already in use.
@@ -144,6 +146,7 @@ impl Default for Review {
             code_context: true,
             context_token_budget: 8000,
             security_pass: true,
+            quality_pass: false,
             secrets_scan: true,
             dependency_overlap: true,
             osv_scan: true,
@@ -251,6 +254,7 @@ pub struct Message {
 pub enum Pass {
     Review,
     Security,
+    Quality,
     Dependency,
 }
 
@@ -258,6 +262,7 @@ pub struct Plan {
     config: Config,
     chunks: Vec<Vec<diff::File>>,
     security: Vec<Vec<diff::File>>,
+    quality: Vec<Vec<diff::File>>,
     manifests: Vec<diff::File>,
     /// Names the repository already depends on.
     packages: Vec<String>,
@@ -291,6 +296,8 @@ pub struct Outcome {
     pub failed_chunks: usize,
     /// Security requests without a usable reply. Not part of the chunk counts.
     pub failed_security: usize,
+    /// The same for requests that only look for simplifications.
+    pub failed_quality: usize,
     pub failed_dependency: bool,
 }
 
@@ -351,7 +358,12 @@ impl Plan {
         let selected = files.iter().map(|f| f.path.clone()).collect();
         let limit = config.llm.max_context_tokens;
         let security = if config.review.security_pass {
-            select::security(&files, limit, &count_tokens)
+            select::code(&files, true, limit, &count_tokens)
+        } else {
+            vec![]
+        };
+        let quality = if config.review.quality_pass {
+            select::code(&files, false, limit, &count_tokens)
         } else {
             vec![]
         };
@@ -368,6 +380,7 @@ impl Plan {
             config,
             chunks,
             security,
+            quality,
             manifests,
             packages: vec![],
             context: String::new(),
@@ -443,10 +456,11 @@ impl Plan {
     fn batches(&self) -> impl Iterator<Item = (Pass, &[diff::File])> {
         let review = self.chunks.iter().map(|f| (Pass::Review, f.as_slice()));
         let security = self.security.iter().map(|f| (Pass::Security, f.as_slice()));
+        let quality = self.quality.iter().map(|f| (Pass::Quality, f.as_slice()));
         let dependency = self
             .asks_about_dependencies()
             .then_some((Pass::Dependency, self.manifests.as_slice()));
-        review.chain(security).chain(dependency)
+        review.chain(security).chain(quality).chain(dependency)
     }
 
     pub fn requests(
@@ -456,6 +470,7 @@ impl Plan {
         batches.into_iter().map(|(pass, files)| match pass {
             Pass::Review => prompt::messages(files, &self.context, &self.config),
             Pass::Security => prompt::security(files, &self.config),
+            Pass::Quality => prompt::quality(files, &self.config),
             Pass::Dependency => prompt::dependency(files, &self.packages, &self.config),
         })
     }
@@ -532,13 +547,16 @@ impl Plan {
         let mut summaries = vec![];
         let mut failed_chunks = 0;
         let mut failed_security = 0;
+        let mut failed_quality = 0;
         let mut failed_dependency = false;
         for ((pass, files), reply) in self.batches().zip(replies) {
             match (pass, reply.and_then(|s| findings::parse(&s, files, pass))) {
                 (_, Some(parsed)) => {
                     comments.extend(parsed.comments);
                     dropped.extend(parsed.dropped);
-                    key_issues.extend(parsed.key_issues);
+                    if pass != Pass::Quality {
+                        key_issues.extend(parsed.key_issues);
+                    }
                     if pass == Pass::Review && !parsed.summary.is_empty() {
                         summaries.push(parsed.summary);
                     }
@@ -548,6 +566,7 @@ impl Plan {
                     failed_paths.extend(files.iter().map(|f| f.path.clone()));
                 }
                 (Pass::Security, None) => failed_security += 1,
+                (Pass::Quality, None) => failed_quality += 1,
                 (Pass::Dependency, None) => failed_dependency = true,
             }
         }
@@ -605,6 +624,7 @@ impl Plan {
             total_chunks,
             failed_chunks,
             failed_security,
+            failed_quality,
             failed_dependency,
         })
     }

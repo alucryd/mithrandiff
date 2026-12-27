@@ -765,6 +765,9 @@ def test_setting_limits_match_python():
         schema = model.model_json_schema()
         expected["limits"][name] = limits(schema, schema.get("$defs", {}))
         expected["defaults"][name] = model().model_dump(mode="json")
+    # Our own addition.
+    expected["defaults"]["review"]["quality_pass"] = False
+    expected["limits"]["review"]["fields"]["quality_pass"] = {"type": "boolean"}
     copy = Path(__file__).parents[1] / "mithrandiff-server/src/options.json"
     assert json.loads(copy.read_text()) == expected
 
@@ -945,6 +948,14 @@ def test_one_list_of_rules(serve, history, clean, pages):  # noqa: F811
 STEPS = ("security", "critique", "walkthrough", "indexing")
 
 
+def drop_quality(value):
+    """Python has no quality pass."""
+    if isinstance(value, dict):
+        value.pop("quality_pass", None)
+        for item in value.values():
+            drop_quality(item)
+
+
 def drop_steps(models):
     """Python has one thinking mode for all of these."""
     for name in STEPS:
@@ -1010,6 +1021,7 @@ def test_settings_answer_like_python(serve, history, clean, pages, monkeypatch, 
 
             def settings():
                 ours, theirs = [c.get("/api/admin/settings").json() for c in (rust, python)]
+                drop_quality(ours)
                 assert ours["overrides"] == theirs["overrides"]
                 for section in ("filter", "review"):
                     assert ours["effective"][section] == theirs["effective"][section]
@@ -1251,6 +1263,7 @@ def test_mcp_answers_like_python(mithrandiff, serve, history, clean, pages, monk
             rows = data.get("result", [data]) if data else []
             for row in [*rows, *(t for t in texts if isinstance(t, dict))]:
                 drop_steps(row)
+                drop_quality(row)
                 if row.get("rule_text"):
                     row["updated_at"] = 0
                 if row.get("last_indexed"):

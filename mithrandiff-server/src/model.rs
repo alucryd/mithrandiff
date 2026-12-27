@@ -277,6 +277,7 @@ fn stage(pass: Pass) -> &'static str {
     match pass {
         Pass::Review => "review",
         Pass::Security => "security",
+        Pass::Quality => "quality",
         Pass::Dependency => "dependency",
     }
 }
@@ -680,6 +681,7 @@ impl Model {
                                 let again = tools.is_some_and(|t| t.second_look);
                                 self.examine(messages, tools, again, usage).await
                             }
+                            (Pass::Quality, _) => self.examine(messages, tools, false, usage).await,
                             (Pass::Dependency, _) => self.chunk(messages, usage, Some(0.0)).await,
                             (Pass::Security, None) => {
                                 security.examine(messages, guarded, false, usage).await

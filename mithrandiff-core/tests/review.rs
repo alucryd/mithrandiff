@@ -325,6 +325,55 @@ fn security_findings_join_the_review() {
 }
 
 #[test]
+fn quality_pass_only_adds_a_few_suggestions() {
+    let hunk = |n| format!("@@ -{n} +{n} @@\n-before\n+after\n");
+    let hunks: String = [1, 20, 40, 60].map(hunk).concat();
+    let diff = format!("--- a/a.rs\n+++ b/a.rs\n{hunks}");
+    let mut config = single_pass();
+    assert_eq!(
+        Plan::prepare(&diff, config.clone(), |_| 1)
+            .unwrap()
+            .passes()
+            .len(),
+        1
+    );
+    config.review.quality_pass = true;
+    let prepare = || Plan::prepare(&diff, config.clone(), |_| 1).unwrap();
+    assert_eq!(prepare().passes()[1].0, Pass::Quality);
+    let docs = Plan::prepare(&patch("README.md"), config.clone(), |_| 1).unwrap();
+    assert_eq!(docs.passes().len(), 1);
+    // The words alone would make other findings blockers or warnings.
+    let titles = [
+        "SQL injection helper",
+        "Insecure copy",
+        "Option nobody sets",
+        "Dead code",
+    ];
+    let findings = titles.iter().zip([1, 20, 40, 60]).map(|(title, line)| {
+        format!(
+            r#"{{"path":"a.rs","line":{line},"severity":"blocker","category":"bug","confidence":0.9,"title":"{title}"}}"#
+        )
+    });
+    let findings: Vec<_> = findings.collect();
+    let reply = format!(
+        r#"{{"key_issues":[{{"issue":"x","path":"a.rs","line":1}}],"comments":[{}]}}"#,
+        findings.join(",")
+    );
+    let outcome = prepare()
+        .finish(vec![Some("{}".into()), Some(reply)], None)
+        .unwrap();
+    assert_eq!(outcome.comments.len(), 3);
+    assert!(outcome.comments.iter().all(|c| c.is_simplification()));
+    assert_eq!(outcome.dropped[0].by, "limit");
+    assert!(outcome.key_issues.is_empty());
+
+    let outcome = prepare()
+        .finish(vec![Some("{}".into()), None], None)
+        .unwrap();
+    assert_eq!((outcome.failed_chunks, outcome.failed_quality), (0, 1));
+}
+
+#[test]
 fn dependency_pass_reads_changed_manifests_only() {
     let manifests = |diff: &str| {
         let mut config = single_pass();

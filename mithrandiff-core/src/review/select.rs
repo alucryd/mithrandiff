@@ -136,10 +136,11 @@ pub(super) fn select(
     })
 }
 
-/// Requests for the security pass. Leaves out tests, docs, styles and lockfiles
-/// unless there is nothing else.
-pub(super) fn security(
+/// Requests for the security and quality passes. Leaves out tests, docs, styles
+/// and lockfiles. If there is nothing else, only `always` gets a request.
+pub(super) fn code(
     files: &[File],
+    always: bool,
     limit: usize,
     count: impl Fn(&str) -> usize,
 ) -> Vec<Vec<File>> {
@@ -149,7 +150,7 @@ pub(super) fn security(
             && !DATA.security_tests.iter().any(|s| path.ends_with(s))
     };
     let mut kept: Vec<_> = files.iter().filter(relevant).cloned().collect();
-    if kept.is_empty() {
+    if kept.is_empty() && always {
         kept = files.to_vec();
     }
     let split = chunks(kept.clone(), limit * 3 / 4, count);

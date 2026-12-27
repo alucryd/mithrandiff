@@ -73,6 +73,10 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
     larger than `max_context_tokens` lost its last hunks, yet counted as reviewed. It is now
     split over several requests, also inside a hunk, as a new file is a single one.
 
+14. **Done.** **[Quality pass](guide.md#quality-pass).** The skill used before Mithrandiff
+    also looked for code that is not needed. This is a pass of its own, as it needs other
+    questions than a search for bugs, and it cannot hold up a merge.
+
 ## Embeddings: not now
 
 - Grouping chunks: recent reviews fit in one chunk. For larger ones, the index already

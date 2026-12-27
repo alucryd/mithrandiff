@@ -197,6 +197,11 @@ const GROUPS: { title: string; fields: Field[] }[] = [
         "Needs the same setting for reviews."
       ),
       review(
+        "quality_pass",
+        "Quality pass",
+        "Read the diff once more, looking only for code that is not needed or could be smaller. Posts up to three suggestions."
+      ),
+      review(
         "secrets_scan",
         "Look for credentials",
         "Find hardcoded keys and passwords in added lines, without a model."

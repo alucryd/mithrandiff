@@ -6,6 +6,7 @@ const NAMES: Record<string, string> = {
   earlier: "Checking earlier findings",
   review: "Reviewing",
   security: "Security pass",
+  quality: "Quality pass",
   dependency: "Dependency pass",
   self_critique: "Self-check",
   walkthrough: "Writing the walkthrough",

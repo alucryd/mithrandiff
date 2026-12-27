@@ -8,7 +8,7 @@ import pytest
 
 from conftest import renamed
 from test_cli import QUIET, checkout, git, github, review  # noqa: F401
-from test_server import DIFF, REPLY, serve  # noqa: F401
+from test_server import DIFF, REPLY, serve, walkthrough  # noqa: F401
 
 PYTHON = [str(Path(sys.executable).with_name("mira"))]
 KEY = "ghp_" + "a1B2" * 9
@@ -373,6 +373,48 @@ def test_security_pass_uses_tools(serve):  # noqa: F811
                 assert call.body["model"] == "guard" and "x" in answers(call)[0]
             call.reply(CLEAN)
             assert sim.result()["result"]["status"] == "completed"
+
+
+def test_quality_pass_suggests_but_never_blocks(serve):  # noqa: F811
+    rules = {"agentic_tools": True, "quality_pass": True, "self_critique": True}
+    rules |= {"max_concurrent_chunks": 1, "min_merge_confidence": 5, "second_look": True}
+    found = {"path": "src/cart.rs", "line": 8, "severity": "blocker", "category": "bug"}
+    found |= {"confidence": 0.8, "title": "Same as `total`", "body": "`src/a.rs` has it."}
+    for grade in ("plausible", "unsupported"):
+        with serve(publish=True, review=rules, files={"src/a.rs": "x\n"}) as sim:
+            sim.webhook(1)
+            for _ in range(2):  # The review and its second look.
+                use(sim.call(), ("submit_review", CLEAN))
+            call = sim.call()
+            prompt = call.body["messages"][0]["content"]
+            assert "simplicity reviewer" in prompt and "at most 3" in prompt
+            use(call, read("src/a.rs"))
+            call = sim.call()
+            assert "x" in answers(call)[0]
+            use(call, ("submit_review", json.dumps({"comments": [found]})))
+            check = sim.call()
+            assert "category `simplification`" in check.body["messages"][0]["content"]
+            check.reply(json.dumps({"verdicts": [{"index": 0, "evidence": grade}]}))
+            walkthrough(sim, score=4)
+            result = sim.result()["result"]
+            assert result["findings"] == (grade == "plausible")
+            # Without other findings, the score is what it is for a clean review.
+            assert result["confidence"] == {"score": 5, "gate_failed": False}
+            posted = [w[1]["comments"] for w in sim.writes if w[1].get("comments")]
+            if grade == "plausible":
+                assert "**Could be simpler**" in posted[0][0]["body"]
+                assert "suggestion simplification -->" in posted[0][0]["body"]
+
+
+def test_failed_quality_pass_does_not_fail_the_review(serve):  # noqa: F811
+    rules = {"quality_pass": True, "max_concurrent_chunks": 1, "walkthrough": False}
+    with serve(review=rules) as sim:
+        sim.webhook(1)
+        sim.call().reply(CLEAN)
+        sim.call().reply("private-canary", 400)
+        result = sim.result()["result"]
+        assert result["status"] == "completed"
+        assert [e["stage"] for e in result["model_errors"]] == ["quality"]
 
 
 def test_conversation_fits_the_context(review, github, shop):  # noqa: F811

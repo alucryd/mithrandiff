@@ -611,6 +611,25 @@ else changed. Findings join the review and go through the same filters.
 - Set `review.security_pass: false` in the YAML, or turn it off in the
   dashboard, to skip it.
 
+### Quality pass
+
+Set `review.quality_pass: true` in the YAML, or turn it on in the dashboard, to have
+Mithrandiff read each diff once more, looking only for code that is not needed or could be
+smaller: a helper that already exists, options nobody sets, dead code, near-copies. It is
+off by default, and Python has nothing like it.
+
+- It posts at most three findings per review, labelled "Could be simpler". They are always
+  suggestions and do not change the merge score. With `filter.min_severity: warning`, none
+  are posted.
+- It uses the review model, which can [look around](#let-the-model-look-around) to check
+  who calls the code. Without that, it finds little.
+- It sees your rules, the team conventions and earlier findings, so it should not argue
+  with a decision you wrote down.
+- The [self-check](#check-findings-before-posting) grades these findings too. It keeps
+  plausible ones with a confidence of at least 0.75.
+- Tests, docs, styles and lockfiles are left out, and a pull request with nothing else gets
+  no such request. Otherwise it adds at least one. If it fails, `model_errors` says so and the review still counts as complete.
+
 ### Secrets scan
 
 As in Python, Mithrandiff searches added lines for well-known key formats and for
