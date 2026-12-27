@@ -2,6 +2,7 @@
 use crate::{
     github::{Target, Thread},
     model::{Model, Report},
+    store::text,
 };
 use mira_core::{
     confidence::{Basis, Findings, Score, Severity, Verdict},
@@ -124,6 +125,8 @@ pub(crate) fn severity(body: &str) -> Option<Severity> {
 pub(crate) struct Review<'a> {
     /// Findings left after dropping those already open on GitHub.
     pub kept: Vec<&'a Comment>,
+    /// The others.
+    pub repeated: Vec<&'a Comment>,
     /// Path, line and problem of what a person should look at first: the
     /// model's choice, then whatever is still open from earlier.
     pub key_issues: Vec<(String, u64, String)>,
@@ -147,19 +150,15 @@ impl<'a> Review<'a> {
             .iter()
             .filter(|t| !t.outdated)
             .collect();
-        let comments: Vec<_> = outcome
-            .comments
-            .iter()
-            .filter(|c| {
-                !threads.iter().any(|t| {
-                    t.path == c.path
-                        && t.line == c.end_line.unwrap_or(c.line)
-                        && severity(&t.body) == Some(c.severity)
-                        && !c.title.is_empty()
-                        && t.body.lines().nth(3) == Some(format!("**{}**", c.title).as_str())
-                })
+        let (repeated, comments): (Vec<_>, Vec<_>) = outcome.comments.iter().partition(|c| {
+            threads.iter().any(|t| {
+                t.path == c.path
+                    && t.line == c.end_line.unwrap_or(c.line)
+                    && severity(&t.body) == Some(c.severity)
+                    && !c.title.is_empty()
+                    && t.body.lines().nth(3) == Some(format!("**{}**", c.title).as_str())
             })
-            .collect();
+        });
         let mut key_issues: Vec<(String, u64, String)> = vec![];
         let chosen = outcome.key_issues.iter();
         let chosen = chosen
@@ -227,8 +226,25 @@ impl<'a> Review<'a> {
             confidence: confidence.trim_start().to_owned(),
             comments: comments.iter().copied().map(inline).collect(),
             kept: comments,
+            repeated,
             summary: outcome.summary.clone(),
         }
+    }
+
+    /// Findings that were not posted, for the dashboard.
+    pub fn dropped(&self, report: &Report) -> Value {
+        let show = |c: &Comment, by, reason: &str| {
+            let severity = format!("{:?}", c.severity).to_lowercase();
+            let body: String = c.body.chars().take(2000).collect();
+            json!({"path":text(&c.path),"line":c.line,"severity":severity,
+                "category":text(&c.category),"title":text(&c.title),"body":text(&body),
+                "confidence":c.confidence,"by":by,"reason":text(reason)})
+        };
+        let dropped = report.outcome.dropped.iter();
+        let dropped = dropped.map(|d| show(&d.comment, d.by, &d.reason));
+        let repeated = self.repeated.iter();
+        let repeated = repeated.map(|c| show(c, "open", "Still open from an earlier review"));
+        dropped.chain(repeated).collect()
     }
 
     pub async fn post(&self, target: &Target<'_>) -> Receipt {
@@ -331,7 +347,7 @@ impl Receipt {
             + outcome.failed_security
             + usize::from(outcome.failed_dependency);
         json!({
-            "version":1,"drafted":null,"retained":retained,"delivered":self.delivered,
+            "version":1,"drafted":outcome.comments.len() + outcome.dropped.len(),"retained":retained,"delivered":self.delivered,
             "failed":failed,"unknown":self.unknown,"status":status,"coverage":coverage,
             "delivery_error":matches!(self.status, Delivery::Failed | Delivery::Unknown),
             "diagnostics":{

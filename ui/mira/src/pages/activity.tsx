@@ -1217,6 +1217,26 @@ function ReviewEntry({
         </details>
       )}
 
+      {review.dropped.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs text-muted-foreground">
+            {plural(review.dropped.length, "finding")} not posted
+          </summary>
+          <ul className="mt-2 space-y-3 text-xs">
+            {review.dropped.map((c, i) => (
+              <li key={i} className="min-w-0">
+                <div className="truncate font-mono text-[11px] text-muted-foreground">
+                  {c.severity} · {c.path}:{c.line}
+                </div>
+                <div className="font-medium">{c.title}</div>
+                <div className="whitespace-pre-wrap text-muted-foreground">{c.body}</div>
+                <div className="mt-0.5 text-amber-700 dark:text-amber-400">{c.reason}</div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
       <ReviewSteps steps={review.steps} />
 
       <div className="mt-2 text-xs text-muted-foreground">

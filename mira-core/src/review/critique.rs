@@ -3,6 +3,7 @@
 use super::{
     Comment, Config, Message, Outcome,
     diff::{File, Hunk},
+    findings::Dropped,
     prompt::redact,
     review_object,
 };
@@ -176,6 +177,7 @@ impl Critic {
                 .all(|verdict| verdict.get("index").is_none());
         let mut kept = vec![false; drafts.len()];
         let mut plausible = vec![false; drafts.len()];
+        let mut reasons = vec![String::new(); drafts.len()];
         for (position, verdict) in verdicts.iter().enumerate() {
             let index = &verdict["index"];
             let index = if ordered {
@@ -191,6 +193,10 @@ impl Critic {
             {
                 kept[i] |= keep(verdict, comment);
                 plausible[i] |= verdict["evidence"] == "plausible";
+                let grade = verdict["evidence"].as_str().unwrap_or("dropped");
+                let reason = verdict["reason"].as_str().unwrap_or_default().trim();
+                let reason = format!("{grade}: {reason}");
+                reasons[i] = shorten(reason.trim_end_matches(": "), 500);
             }
         }
         if self.show_unverified {
@@ -201,9 +207,21 @@ impl Critic {
                 .map(|(_, &c)| c.clone())
                 .collect();
         }
-        let mut kept = kept.into_iter();
+        let mut verdicts = kept.into_iter().zip(reasons);
         let comments = &mut outcome.comments;
-        comments.retain(|c| c.certain || kept.next().unwrap_or(false));
+        for comment in std::mem::take(comments) {
+            match (!comment.certain).then(|| verdicts.next()).flatten() {
+                Some((false, reason)) => {
+                    let reason = match &*reason {
+                        "" => "The self-check gave no verdict on it".into(),
+                        _ => format!("Self-check, {reason}"),
+                    };
+                    let dropped = Dropped::new(comment, "self_check", reason);
+                    outcome.dropped.push(dropped);
+                }
+                _ => comments.push(comment),
+            }
+        }
         if comments.is_empty() && outcome.failed_chunks == 0 && !outcome.summary.is_empty() {
             outcome.summary = super::CLEAN.into();
         }

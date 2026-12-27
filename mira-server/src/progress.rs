@@ -179,6 +179,8 @@ pub(crate) struct Work {
     pub begun: Instant,
     /// The ID of the stored review.
     pub review: OnceLock<i32>,
+    /// What it found but did not post.
+    pub dropped: OnceLock<Value>,
     pub usage: Usage,
     /// Files, only for an index run.
     pub done: AtomicUsize,
@@ -202,6 +204,7 @@ impl Board {
             title: OnceLock::new(),
             begun: Instant::now(),
             review: OnceLock::new(),
+            dropped: OnceLock::new(),
             usage: Usage::default(),
             done: AtomicUsize::new(0),
             total: AtomicUsize::new(0),

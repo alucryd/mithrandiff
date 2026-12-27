@@ -646,8 +646,11 @@ rules are included, so findings that enforce them are not graded as style.
 
 - Proven findings are kept and unsupported ones are dropped. Plausible ones are
   kept if they are warnings or blockers with a confidence of at least 0.75.
-- Dropped findings are not posted, saved or counted in the merge score, unless
-  `review.show_unverified_findings` lists them in the walkthrough.
+- Dropped findings are not posted or counted in the merge score, unless
+  `review.show_unverified_findings` lists the plausible ones in the walkthrough.
+- The dashboard lists every finding that was not posted under its review, with what stopped it:
+  the self-check and its reason, a low confidence or severity, a duplicate, the maximum of
+  comments, a place outside the diff, or an open thread that already says it.
 - If the call fails or returns no grades, Mithrandiff keeps every finding and adds
   a `self_critique` entry to `model_errors`.
 - Set `review.self_critique: false` in the YAML, or turn it off in the dashboard,

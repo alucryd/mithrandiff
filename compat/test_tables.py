@@ -182,6 +182,7 @@ def test_servers_can_start_together(mira, tmp_path, python):
             (2, True),
             (3, True),
             (4, True),
+            (5, True),
         ]
 
 

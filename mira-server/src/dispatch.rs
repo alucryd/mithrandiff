@@ -618,6 +618,7 @@ async fn perform(
         let (what, result) = match saved {
             Ok(id) => {
                 let _ = work.review.set(id);
+                let _ = work.dropped.set(record.dropped.clone());
                 (
                     "learned rules not updated",
                     store.suggest_patterns(&pr).await,
@@ -838,6 +839,7 @@ async fn analyze(
                 lines_changed: diff.lines().filter(|l| l.starts_with(['+', '-'])).count(),
                 tokens: report.usage.tokens(),
                 duration: started.elapsed(),
+                dropped: review.dropped(&report),
                 outcome: receipt.outcome(&report, review.kept.len(), &settings.model),
                 reviewed_sha: complete.then(|| target.sha.to_owned()),
             }

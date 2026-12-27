@@ -28,7 +28,7 @@ from mira.index.store import ExternalRef, FileSummary, SymbolInfo
 from mira.mcp_server import create_server
 from mira.platforms.mcp import MCPHttp
 from mira.review_outcome import ReviewOutcome
-from test_server import CLEAN, SECRET, serve  # noqa: F401
+from test_server import CLEAN, DIFF, REPLY, SECRET, add_thread, serve  # noqa: F401
 
 PASSWORD = "synthetic"
 
@@ -446,7 +446,8 @@ def test_read_only_pages_answer_like_python(serve, history, pages):  # noqa: F81
                     point.pop("duration_ms", None), point.pop("files_reviewed", None)
         if path.startswith("/api/activity/demo") and "runs" in body:
             assert body.pop("runs") == []  # Python does not keep how a review went.
-            assert all(review.pop("steps") == [] for review in body["reviews"])
+            for review in body["reviews"]:
+                assert review.pop("steps") == review.pop("dropped") == []
         for row in body if isinstance(body, list) else [body]:
             if row.get("last_indexed"):
                 row["last_indexed"] = row["last_indexed"][:26].ljust(26, "0")
@@ -664,6 +665,56 @@ def test_shows_how_each_review_went(serve, clean, pages):  # noqa: F811
             assert view["steps"] and "error" not in view
             assert not any({"notes", "error"} & step.keys() for step in view["steps"])
         assert shown(member)["reviews"][0]["steps"][1]["failed"]
+
+
+def test_keeps_the_findings_it_does_not_post(serve, clean, pages):  # noqa: F811
+    url, app = clean
+    app.register_repo("demo", "repo")
+    kept = json.loads(REPLY)["comments"][0] | {"confidence": 0.95, "severity": "warning"}
+
+    def draft(title, **changes):
+        body = " ".join(f"{title}{n}" for n in range(9))
+        return kept | {"title": title, "body": body, "category": title} | changes
+
+    lines = "".join(f"+    line_{n}();\n" for n in range(1, 60))
+    drafts = [
+        kept | {"title": "Kept"},
+        kept | {"title": "Kept", "confidence": 0.9, "body": "A NUL \x00 inside"},
+        draft("Outside", line=900),
+        draft("Elsewhere", path="other.rs"),
+        draft("Unsure", confidence=0.1),
+        draft("Wrong", path="long.rs", line=10),
+        draft("Ungraded", path="long.rs", line=30),
+        draft("Known", path="long.rs", line=50),
+    ]
+    options = {"publish": True, "database": url, "pages": pages}
+    review = {"walkthrough": False, "self_critique": True, "auto_resolve_conversations": False}
+    with serve(review=review, **options) as sim, rust_client(sim)() as admin:
+        sign_in(admin)
+        sim.diff = f"{DIFF}--- /dev/null\n+++ b/long.rs\n@@ -0,0 +1,59 @@\n{lines}"
+        add_thread(sim, "Known", path="long.rs", line=50)
+        sim.webhook(62)
+        sim.call().reply(json.dumps({"comments": drafts}))
+        grades = [
+            {"index": 0, "evidence": "proven"},
+            {"index": 1, "evidence": "unsupported", "reason": "It is\x00 fine."},
+            {"index": 3, "evidence": "proven"},
+        ]
+        sim.call().reply(json.dumps({"verdicts": grades}))
+        assert sim.result()["result"]["history_saved"]
+        (review,) = admin.get("/api/activity/demo/repo/62").json()["reviews"]
+        assert [c["title"] for c in review["comments"]] == ["Kept"]
+        assert (review["outcome"]["drafted"], review["outcome"]["retained"]) == (8, 1)
+        dropped = {(c["title"], c["by"]): c["reason"] for c in review["dropped"]}
+        assert dropped == {
+            ("Outside", "diff"): "The line is not in the diff",
+            ("Elsewhere", "diff"): "The file is not in this part of the diff",
+            ("Unsure", "confidence"): "Confidence 0.10 is below 0.70",
+            ("Kept", "duplicate"): "Same as src/cart.rs:9 Kept",
+            ("Wrong", "self_check"): "Self-check, unsupported: It is fine.",
+            ("Ungraded", "self_check"): "The self-check gave no verdict on it",
+            ("Known", "open"): "Still open from an earlier review",
+        }
 
 
 def limits(schema, shared):

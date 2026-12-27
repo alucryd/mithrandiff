@@ -20,7 +20,7 @@ use crate::confidence::Severity;
 pub use context::{Dependent, Entry, Nearby};
 pub use critique::Critic;
 pub use diagram::diagram;
-pub use findings::{Comment, KeyIssue, review_object, without_thoughts};
+pub use findings::{Comment, Dropped, KeyIssue, review_object, without_thoughts};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 pub use operator::instruct;
 pub use packages::Package;
@@ -261,6 +261,8 @@ pub struct Outcome {
     pub comments: Vec<Comment>,
     /// Findings the self-check could not confirm. Never posted as comments.
     pub unverified: Vec<Comment>,
+    /// Every other finding the model wrote.
+    pub dropped: Vec<Dropped>,
     /// What the model wants a person to look at. It may point at a dropped
     /// finding.
     pub key_issues: Vec<KeyIssue>,
@@ -489,6 +491,7 @@ impl Plan {
             return Err("reply count does not match review chunks");
         }
         let mut comments = vec![];
+        let mut dropped = vec![];
         let mut key_issues = vec![];
         let mut failed_paths = vec![];
         let mut summaries = vec![];
@@ -497,11 +500,12 @@ impl Plan {
         let mut failed_dependency = false;
         for ((pass, files), reply) in self.batches().zip(replies) {
             match (pass, reply.and_then(|s| findings::parse(&s, files, pass))) {
-                (_, Some((drafts, issues, summary))) => {
-                    comments.extend(drafts);
-                    key_issues.extend(issues);
-                    if pass == Pass::Review && !summary.is_empty() {
-                        summaries.push(summary);
+                (_, Some(parsed)) => {
+                    comments.extend(parsed.comments);
+                    dropped.extend(parsed.dropped);
+                    key_issues.extend(parsed.key_issues);
+                    if pass == Pass::Review && !parsed.summary.is_empty() {
+                        summaries.push(parsed.summary);
                     }
                 }
                 (Pass::Review, None) => {
@@ -513,7 +517,8 @@ impl Plan {
             }
         }
         comments.extend(self.scanned);
-        let comments = findings::filter(comments, &self.config);
+        let (comments, filtered) = findings::filter(comments, &self.config);
+        dropped.extend(filtered);
         let total_chunks = self.chunks.len();
         let original = summaries.join(" ");
         let summary = if let Some(reason) = self.skip_reason {
@@ -554,6 +559,7 @@ impl Plan {
         Ok(Outcome {
             comments,
             unverified: vec![],
+            dropped,
             key_issues,
             summary: cap(&summary),
             skip_reason: self.skip_reason,

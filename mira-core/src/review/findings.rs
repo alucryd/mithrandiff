@@ -102,6 +102,28 @@ pub struct Comment {
     pub(super) certain: bool,
 }
 
+/// A finding that is not posted.
+#[derive(Clone, Debug)]
+pub struct Dropped {
+    pub comment: Comment,
+    /// What stopped it: `diff`, `severity`, `confidence`, `duplicate`, `limit` or
+    /// `self_check`.
+    pub by: &'static str,
+    /// For people.
+    pub reason: String,
+}
+
+impl Dropped {
+    pub(super) fn new(comment: Comment, by: &'static str, reason: impl Into<String>) -> Self {
+        let reason = reason.into();
+        Self {
+            comment,
+            by,
+            reason,
+        }
+    }
+}
+
 pub(super) fn secret(path: &str, line: u64, label: &str) -> Comment {
     let title = format!("Hardcoded {label} in diff");
     let body = format!(
@@ -160,15 +182,38 @@ fn cited(file: &File, quote: &str) -> bool {
 }
 
 impl Draft {
-    fn locate(self, files: &[File], pass: Pass) -> Option<Comment> {
-        let file = files.iter().find(|f| f.path == self.path)?;
-        if self.line < 1
-            || self
-                .suggestion
-                .as_ref()
-                .is_some_and(|s| !s.is_empty() && self.body.trim().is_empty())
+    /// As the model wrote it, for a place the diff does not have.
+    fn misplaced(self, reason: &str) -> Box<Dropped> {
+        let comment = Comment {
+            path: self.path,
+            line: self.line.try_into().unwrap_or_default(),
+            end_line: None,
+            severity: severity(&self.severity),
+            category: self.category,
+            title: self.title.chars().take(80).collect(),
+            body: self.body,
+            confidence: self.confidence,
+            suggestion: None,
+            evidence: String::new(),
+            certain: false,
+        };
+        Box::new(Dropped::new(comment, "diff", reason))
+    }
+
+    fn locate(self, files: &[File], pass: Pass) -> Result<Comment, Box<Dropped>> {
+        let Some(file) = files.iter().find(|f| f.path == self.path) else {
+            return Err(self.misplaced("The file is not in this part of the diff"));
+        };
+        if self
+            .suggestion
+            .as_ref()
+            .is_some_and(|s| !s.is_empty() && self.body.trim().is_empty())
         {
-            return None;
+            return Err(self.misplaced("It suggests a change without saying why"));
+        }
+        const OUTSIDE: &str = "The line is not in the diff";
+        if self.line < 1 {
+            return Err(self.misplaced(OUTSIDE));
         }
         let mut line = self.line as u64;
         let mut end_line = self
@@ -185,10 +230,11 @@ impl Draft {
         {
             let nearest = ranges
                 .flat_map(|(start, end)| [start, end])
-                .min_by_key(|n| n.abs_diff(line))?;
-            if nearest == 0 || nearest.abs_diff(line) > 5 {
-                return None;
-            }
+                .min_by_key(|n| n.abs_diff(line))
+                .filter(|&n| n != 0 && n.abs_diff(line) <= 5);
+            let Some(nearest) = nearest else {
+                return Err(self.misplaced(OUTSIDE));
+            };
             line = nearest;
             end_line = None;
         }
@@ -204,7 +250,7 @@ impl Draft {
             _ => self.category,
         };
         let severity = classify(severity(&self.severity), &category, &text);
-        Some(Comment {
+        Ok(Comment {
             evidence: critique::evidence(file, &self.existing_code, line, end_line),
             certain: false,
             path: self.path,
@@ -263,7 +309,13 @@ impl KeyIssue {
     }
 }
 
-type Parsed = (Vec<Comment>, Vec<KeyIssue>, String);
+#[derive(Default)]
+pub(super) struct Parsed {
+    pub comments: Vec<Comment>,
+    pub dropped: Vec<Dropped>,
+    pub key_issues: Vec<KeyIssue>,
+    pub summary: String,
+}
 
 pub(super) fn parse(text: &str, files: &[File], pass: Pass) -> Option<Parsed> {
     #[derive(Deserialize)]
@@ -283,22 +335,22 @@ pub(super) fn parse(text: &str, files: &[File], pass: Pass) -> Option<Parsed> {
     {
         return None;
     }
-    Some((
-        result
-            .comments
-            .into_iter()
-            .filter_map(|draft| draft.locate(files, pass))
-            .collect(),
-        // These are optional, so a malformed one must not fail the review.
-        result
-            .key_issues
-            .as_array()
-            .into_iter()
-            .flatten()
+    // These are optional, so a malformed one must not fail the review.
+    let issues = result.key_issues.as_array().into_iter().flatten();
+    let mut parsed = Parsed {
+        key_issues: issues
             .filter_map(|issue| KeyIssue::deserialize(issue).ok())
             .collect(),
-        result.summary,
-    ))
+        summary: result.summary,
+        ..Parsed::default()
+    };
+    for draft in result.comments {
+        match draft.locate(files, pass) {
+            Ok(comment) => parsed.comments.push(comment),
+            Err(dropped) => parsed.dropped.push(*dropped),
+        }
+    }
+    Some(parsed)
 }
 
 fn similarity(a: &str, b: &str, identifiers: bool) -> f64 {
@@ -347,7 +399,8 @@ fn duplicate(a: &Comment, b: &Comment) -> bool {
     title >= 0.6 || (title >= 0.2 && a.line <= end_b && b.line <= end_a)
 }
 
-pub(super) fn filter(mut comments: Vec<Comment>, config: &Config) -> Vec<Comment> {
+/// What to post, and the rest.
+pub(super) fn filter(comments: Vec<Comment>, config: &Config) -> (Vec<Comment>, Vec<Dropped>) {
     let filter = &config.filter;
     let mut floor = filter.confidence_threshold;
     let mut minimum = severity(&filter.min_severity);
@@ -355,17 +408,20 @@ pub(super) fn filter(mut comments: Vec<Comment>, config: &Config) -> Vec<Comment
         floor = floor.max(if config.round >= 3 { 0.85 } else { 0.8 });
         minimum = minimum.max(Severity::Warning);
     }
-    comments.retain(|c| {
-        c.severity >= minimum
-            && c.confidence
-                >= floor.max(
-                    filter
-                        .category_confidence_thresholds
-                        .get(&c.category)
-                        .copied()
-                        .unwrap_or_default(),
-                )
-    });
+    let mut dropped = vec![];
+    let (mut comments, weak): (Vec<_>, Vec<_>) =
+        comments.into_iter().partition(|c| c.severity >= minimum);
+    for c in weak {
+        dropped.push(Dropped::new(c, "severity", "Below the minimum severity"));
+    }
+    let needed = |c: &Comment| {
+        let own = filter.category_confidence_thresholds.get(&c.category);
+        floor.max(own.copied().unwrap_or_default())
+    };
+    for c in comments.extract_if(.., |c| c.confidence < needed(c)) {
+        let reason = format!("Confidence {:.2} is below {:.2}", c.confidence, needed(&c));
+        dropped.push(Dropped::new(c, "confidence", reason));
+    }
     comments.sort_by(|a, b| {
         b.severity
             .cmp(&a.severity)
@@ -375,10 +431,13 @@ pub(super) fn filter(mut comments: Vec<Comment>, config: &Config) -> Vec<Comment
     let mut remaining = filter.max_comments;
     for c in comments {
         if c.severity < Severity::Warning && remaining == 0 {
-            break;
+            dropped.push(Dropped::new(c, "limit", "Over the maximum of comments"));
+            continue;
         }
         if let Some(prev) = retained.iter_mut().find(|prev| duplicate(&c, prev)) {
             prev.certain |= c.certain;
+            let reason = format!("Same as {}:{} {}", prev.path, prev.line, prev.title);
+            dropped.push(Dropped::new(c, "duplicate", reason));
         } else {
             if c.severity < Severity::Warning {
                 remaining -= 1
@@ -386,5 +445,5 @@ pub(super) fn filter(mut comments: Vec<Comment>, config: &Config) -> Vec<Comment
             retained.push(c);
         }
     }
-    retained
+    (retained, dropped)
 }

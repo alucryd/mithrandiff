@@ -132,6 +132,8 @@ pub(crate) struct Record {
     pub tokens: u64,
     pub duration: Duration,
     pub outcome: Value,
+    /// Findings that were not posted.
+    pub dropped: Value,
     /// Set only if every selected file of this commit was reviewed and
     /// delivered. Python diffs its next review against it.
     pub reviewed_sha: Option<String>,
@@ -214,6 +216,11 @@ impl Store {
                 4,
                 "review runs",
                 include_str!("../migrations/0004_review_runs.sql"),
+            ),
+            (
+                5,
+                "dropped findings",
+                include_str!("../migrations/0005_dropped_findings.sql"),
             ),
         ];
         let migrations = migrations.map(|(version, name, sql)| {
@@ -1057,7 +1064,7 @@ impl Store {
         let (owner, repo, number) = coordinates(pr)?;
         let query = sqlx::query(
             "INSERT INTO review_runs (owner, repo, pr_number, review_id, status, error, steps, \
-             duration_ms, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+             duration_ms, created_at, dropped) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
         )
         .bind(owner)
         .bind(repo)
@@ -1068,6 +1075,7 @@ impl Store {
         .bind(json!(work.usage.steps(true)))
         .bind(int(work.begun.elapsed().as_millis()))
         .bind(now()?)
+        .bind(work.dropped.get().unwrap_or(&json!([])))
         .execute(&self.pool);
         let saved = tokio::time::timeout(Duration::from_secs(20), query);
         let saved = saved.await.map_err(|_| "database write timed out")?;

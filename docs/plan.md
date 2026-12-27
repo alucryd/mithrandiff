@@ -55,9 +55,10 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
 
 ## Better reviews
 
-7. **Keep dropped findings and why.** The last 12 reviews by Python drafted 44 findings
-   and kept 6. Nothing says whether the other 38 were wrong. Rust does not even store the
-   number of drafts. Store each one with what dropped it and show them in the dashboard.
+7. **Done.** **[Keep dropped findings and why](guide.md#check-findings-before-posting).** The
+   last 12 reviews by Python drafted 44 findings and kept 6. Nothing said whether the other
+   38 were wrong. Each one is now stored with what dropped it, and the timeline of the
+   pull request lists them.
 8. **Recognise moved code.** In that first review, 1,360 of the 1,390 added lines in the
    new module were also among the removed lines. Mark moved blocks in the prompt so the
    model spends its time on what changed.

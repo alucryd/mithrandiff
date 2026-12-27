@@ -255,6 +255,20 @@ export interface ActivityReviewModel extends ReviewEventModel {
   comments: ReviewCommentModel[]
   /** Empty for reviews from before this was kept. */
   steps: StepModel[]
+  dropped: DroppedFindingModel[]
+}
+
+/** A finding that was not posted, and why. */
+export interface DroppedFindingModel {
+  path: string
+  line: number
+  severity: string
+  category: string
+  title: string
+  body: string
+  confidence: number
+  by: string
+  reason: string
 }
 
 /** A review that ended without one in the list, as it stopped or failed. */

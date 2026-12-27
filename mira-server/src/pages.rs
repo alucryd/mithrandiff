@@ -550,7 +550,7 @@ async fn pull_request(
     .await?;
     let mut runs = rows(
         "SELECT jsonb_build_object('id', id, 'review_id', review_id, 'status', status, \
-         'error', error, 'steps', steps, 'duration_ms', duration_ms, 'created_at', created_at) \
+         'error', error, 'steps', steps, 'dropped', dropped, 'duration_ms', duration_ms, 'created_at', created_at) \
          FROM review_runs WHERE owner=$1 AND repo=$2 AND pr_number=$3 ORDER BY created_at, id",
     )
     .await?;
@@ -578,8 +578,11 @@ async fn pull_request(
             shown.insert("comments".into(), comments.into());
             // Reviews by Python have none.
             let run = runs.iter_mut().find(|run| run["review_id"] == row["id"]);
-            let steps = run.map_or(json!([]), |run| run["steps"].take());
+            let (steps, dropped) = run.map_or((json!([]), json!([])), |run| {
+                (run["steps"].take(), run["dropped"].take())
+            });
             shown.insert("steps".into(), steps);
+            shown.insert("dropped".into(), dropped);
             shown
         })
         .collect();
