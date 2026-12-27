@@ -79,6 +79,9 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
 15. **Done.** **[Later reviews know what is new](guide.md#publish-github-reviews-and-checks).**
     Python sent only the new changes after a push, and so missed what they broke in the rest.
     The whole diff stays in the prompt, with a note on the new lines.
+16. **Done.** **[Model slots](guide.md#controlling-load).** Limits for reviews, chunks and
+    indexing knew nothing of each other, and time in the model server's queue counted as a
+    timeout. One number for the server replaces them, divided evenly between what runs.
 
 ## Embeddings: not now
 

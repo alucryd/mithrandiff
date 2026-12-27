@@ -202,7 +202,7 @@ dashboard replace those in the deployment YAML. Either server can save them.
   reviews.
 
 Changes apply to the next webhook or review. A new `max_concurrent_reviews`
-applies to reviews already waiting once the next webhook arrives. If the database
+or `model_slots` applies to reviews already waiting once the next webhook arrives. If the database
 is unavailable or a stored value is invalid, Mithrandiff logs it and keeps the last
 usable settings, so an outage does not lift the merge gate or the review limit.
 
@@ -338,7 +338,8 @@ needs read access to **Contents**. Admins start the first index
   tries them again. The list of repositories shows **Incomplete** until then, with the number
   of files. After a restart during a run, the next push checks every file.
 - Repositories take turns. Summaries can run next to reviews and add up to
-  `index.llm_concurrency` model requests, 8 by default. **Lower it for a local model.**
+  `index.llm_concurrency` model requests, 8 by default. **For a local model, set
+  [the model slots](#controlling-load) instead.**
 - Requests use the dashboard's indexing model and temperature, then
   `llm.indexing_model`, then `llm.model`. `index.max_file_size` and
   `filter.exclude_patterns` apply too.
@@ -449,7 +450,7 @@ comments and lessons from merges. Each has a line with its current step, for exa
 refreshes every three seconds.
 
 - Several steps can be active, as the security pass runs alongside the review.
-- A review that waits for `max_concurrent_reviews` is listed as waiting.
+- A review that waits for `max_concurrent_reviews` or `model_slots` is listed as waiting.
 - A restart clears the list. Reviews from the command line are not on it.
 - `GET /api/activity/running` returns the same list. Why a step failed is only in there for
   admins.
@@ -614,7 +615,8 @@ else changed. Findings join the review and go through the same filters.
   merge score is at most 3. `model_errors` has the reason. Use the `review`
   command to retry, because `review-rest` only covers failed review chunks.
 - The pass adds at least one model request to every review. These count towards
-  `max_concurrent_chunks`, so with a limit of one they run after the review. More follow
+  `max_concurrent_chunks` or the [model slots](#controlling-load), so with a limit of one
+  they run after the review. More follow
   if the model [looks around](#let-the-model-look-around).
 - Set `review.security_pass: false` in the YAML, or turn it off in the
   dashboard, to skip it.
@@ -772,6 +774,24 @@ send the same request again, as it would most likely take as long. It asks
 retried, up to `llm.max_retries` attempts.
 
 ### Controlling load
+
+A local model server such as gufo or llama.cpp handles a fixed number of requests at once and
+queues the rest. Set **Model slots** in the dashboard, or `review.model_slots` in the YAML,
+to that number, up to 20:
+
+- A review or an index run on its own can use every slot. A free slot goes to whatever has
+  the fewest, so several of them share the slots evenly. Running requests are never
+  interrupted.
+- As many reviews run as there are slots. Others wait, and show a queued check. One index
+  run goes on next to them, so that a long one does not hold up reviews.
+- Answers to comments get the next free slot.
+- `llm.request_timeout` starts when a request gets its slot. Times in the dashboard include
+  the wait. Requests at the same time can make each one slower, so allow for that.
+- It replaces `max_concurrent_reviews`, `max_concurrent_chunks` and
+  `index.llm_concurrency`. With 0, the default, those apply as described below.
+- Mithrandiff does not see requests from other programs, or from its own command line. If they
+  use the same server, leave them some slots. All models share one number, even on
+  different servers.
 
 The example permits **one review and one chunk at a time**. With both limits
 positive, the model can receive up to their product in simultaneous requests.
@@ -968,7 +988,7 @@ Coverage, delivery and provider status still need separate handling.
 | `max_concurrent_chunks` | 5 | Yes, 1 to 20 | Reported only |
 | `review_on_synchronize` | true | Yes | Reported only |
 
-Other keys are ignored. This tool cannot validate a full Mithrandiff deployment.
+Other keys are ignored, including `model_slots`. This tool cannot validate a full Mithrandiff deployment.
 Use synthetic inputs. Repository settings are untrusted.
 
 - [Scheduler](../mithrandiff-core/src/scheduler.rs) events use the platform, full repository

@@ -267,6 +267,11 @@ const GROUPS: { title: string; fields: Field[] }[] = [
     title: "Load",
     fields: [
       review(
+        "model_slots",
+        "Model slots",
+        "How many requests your model server handles at once. Reviews and indexing share them evenly, and further reviews wait. Replaces the limits below. 0 turns it off."
+      ),
+      review(
         "max_concurrent_reviews",
         "Reviews at once",
         "Over all repositories. Others wait in order. 0 means no limit."

@@ -53,6 +53,7 @@
       "code_context": true,
       "python_call_verification": false,
       "context_token_budget": 8000,
+      "model_slots": 0,
       "max_concurrent_reviews": 0,
       "max_concurrent_chunks": 5,
       "ensemble_runs": 1,
@@ -197,6 +198,11 @@
         },
         "context_token_budget": {
           "type": "integer"
+        },
+        "model_slots": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
         },
         "max_concurrent_reviews": {
           "type": "integer",

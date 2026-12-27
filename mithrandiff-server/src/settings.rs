@@ -32,6 +32,7 @@ pub(crate) struct Dashboard {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Review {
+    model_slots: usize,
     max_concurrent_reviews: usize,
     review_on_synchronize: Option<bool>,
     min_merge_confidence: u8,
@@ -63,6 +64,8 @@ pub(crate) struct Settings {
     pub policy: Policy,
     pub model: Model,
     pub index: Index,
+    /// Requests the model server handles at once, or zero for the limits below.
+    pub slots: usize,
     /// Reviews running at once, or zero for no limit.
     pub limit: usize,
     pub on_sync: bool,
@@ -93,11 +96,22 @@ impl Settings {
             T::deserialize(section).map_err(|_| "invalid filter, review or index settings")
         }
         let review: Review = read(&document["review"])?;
-        let config: Config = read(document)?;
+        let mut config: Config = read(document)?;
         Plan::prepare("", config.clone(), |_| 0)?;
-        let index: Index = read(&document["index"])?;
+        let mut index: Index = read(&document["index"])?;
         if !(1..=32).contains(&index.llm_concurrency) {
             return Err("index.llm_concurrency must be 1–32");
+        }
+        let slots = review.model_slots;
+        let mut limit = review.max_concurrent_reviews;
+        if slots > 20 {
+            return Err("review.model_slots must be 0–20");
+        }
+        if slots > 0 {
+            // Each may use all of them. `Slots` divides them.
+            limit = slots;
+            config.review.max_concurrent_chunks = slots;
+            index.llm_concurrency = slots;
         }
         let minimum = match review.min_merge_confidence {
             0 => None,
@@ -108,7 +122,8 @@ impl Settings {
             policy: Policy::new(read(&document["filter"])?)?,
             model,
             index,
-            limit: review.max_concurrent_reviews,
+            slots,
+            limit,
             on_sync: review.review_on_synchronize.unwrap_or(true),
             minimum,
             walkthrough: review.walkthrough.unwrap_or(publish || minimum.is_some()),

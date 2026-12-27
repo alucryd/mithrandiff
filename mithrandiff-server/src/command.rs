@@ -447,7 +447,7 @@ pub(crate) async fn complete(
             let _turn = shared.answering.acquire().await;
             drop(waiting);
             let usage = work.usage.open(kind);
-            settings.model.complete(messages, &usage, temperature, json_mode).await
+            settings.model.clone().urgent().complete(messages, &usage, temperature, json_mode).await
         } => reply.map_err(|_| "model request failed"),
     }
 }

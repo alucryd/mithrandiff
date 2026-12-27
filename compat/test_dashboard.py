@@ -765,9 +765,11 @@ def test_setting_limits_match_python():
         schema = model.model_json_schema()
         expected["limits"][name] = limits(schema, schema.get("$defs", {}))
         expected["defaults"][name] = model().model_dump(mode="json")
-    # Our own addition.
-    expected["defaults"]["review"]["quality_pass"] = False
+    # Our own additions.
+    expected["defaults"]["review"] |= {"quality_pass": False, "model_slots": 0}
     expected["limits"]["review"]["fields"]["quality_pass"] = {"type": "boolean"}
+    slots = {"type": "integer", "minimum": 0, "maximum": 20}
+    expected["limits"]["review"]["fields"]["model_slots"] = slots
     copy = Path(__file__).parents[1] / "mithrandiff-server/src/options.json"
     assert json.loads(copy.read_text()) == expected
 
@@ -948,12 +950,13 @@ def test_one_list_of_rules(serve, history, clean, pages):  # noqa: F811
 STEPS = ("security", "critique", "walkthrough", "indexing")
 
 
-def drop_quality(value):
-    """Python has no quality pass."""
+def drop_ours(value):
+    """Python does not have these settings."""
     if isinstance(value, dict):
-        value.pop("quality_pass", None)
+        for name in ("quality_pass", "model_slots"):
+            value.pop(name, None)
         for item in value.values():
-            drop_quality(item)
+            drop_ours(item)
 
 
 def drop_steps(models):
@@ -1021,7 +1024,7 @@ def test_settings_answer_like_python(serve, history, clean, pages, monkeypatch, 
 
             def settings():
                 ours, theirs = [c.get("/api/admin/settings").json() for c in (rust, python)]
-                drop_quality(ours)
+                drop_ours(ours)
                 assert ours["overrides"] == theirs["overrides"]
                 for section in ("filter", "review"):
                     assert ours["effective"][section] == theirs["effective"][section]
@@ -1263,7 +1266,7 @@ def test_mcp_answers_like_python(mithrandiff, serve, history, clean, pages, monk
             rows = data.get("result", [data]) if data else []
             for row in [*rows, *(t for t in texts if isinstance(t, dict))]:
                 drop_steps(row)
-                drop_quality(row)
+                drop_ours(row)
                 if row.get("rule_text"):
                     row["updated_at"] = 0
                 if row.get("last_indexed"):

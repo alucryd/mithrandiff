@@ -104,6 +104,11 @@ impl Usage {
         self.update(|step| change(&mut step.counts));
     }
 
+    /// The same for every step of a review, index run or answer.
+    pub fn operation(&self) -> usize {
+        Arc::as_ptr(&self.log) as usize
+    }
+
     pub fn attempt(&self) {
         self.count(|counts| counts.attempts += 1);
     }

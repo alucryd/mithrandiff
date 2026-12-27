@@ -739,6 +739,51 @@ def test_review_capacity_across_prs(serve, limit):
         assert all(row["result"]["status"] == "completed" for row in results)
 
 
+def test_model_slots_are_shared(serve):
+    """They replace the other limits. A second review gets the next free slot."""
+    review = {"model_slots": 2, "max_concurrent_chunks": 1, "walkthrough": False}
+    with serve(publish=True, review=review, llm={"max_context_tokens": 3000}) as sim:
+        # Long enough for a request each.
+        long = DIFF.replace("price + quantity", "price + quantity" + " + 1" * 700)
+        sim.diff = "".join(long.replace("src/cart.rs", f"src/{n}.rs") for n in "abcd")
+        sim.webhook(1)
+        first = [sim.call(), sim.call()]
+        sim.diff = DIFF
+        sim.webhook(2)
+        sim.webhook(3)
+        sim.comment(1, "@miracodeai why?")
+        time.sleep(0.5)
+        assert sim.calls.empty()
+        # The question goes first, then the review without a slot, then the other two.
+        first.pop().reply('{"comments":[]}')
+        question = sim.call()
+        assert "why?" in str(question.body["messages"])
+        question.reply("Because.")
+        other = sim.call()
+        assert "src/cart.rs" in str(other.body["messages"])
+        assert sim.calls.empty()
+        for call in (*first, other):
+            call.reply('{"comments":[]}')
+        for _ in range(3):
+            sim.call().reply('{"comments":[]}')
+        results = [sim.result() for _ in range(3)]
+        assert all(r["result"]["status"] == "completed" for r in results)
+
+
+def test_waiting_for_a_slot_is_no_timeout(serve):
+    review = {"model_slots": 1, "walkthrough": False}
+    llm = {"request_timeout": 2, "max_context_tokens": 2001}
+    with serve(review=review, llm=llm) as sim:
+        names = ("src/a.rs", "src/b.rs")
+        sim.diff = "".join(DIFF.replace("src/cart.rs", name) for name in names)
+        sim.webhook(1)
+        for _ in names:
+            call = sim.call()
+            time.sleep(1.3)
+            call.reply('{"comments":[]}')
+        assert sim.result()["result"]["status"] == "completed"
+
+
 def test_invalid_output_is_incomplete_and_private(serve):
     with serve(llm={"api_key_env": ""}) as sim:
         for n, response in enumerate(["raw private-canary", '{"error":"private-canary"}'], start=1):

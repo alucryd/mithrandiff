@@ -4,6 +4,7 @@ use crate::{
     admin::{MODELS, temperature},
     base_url, limited_body,
     progress::Usage,
+    slots::Slots,
     tools::Tools,
 };
 use mithrandiff_core::confidence::Score;
@@ -117,6 +118,9 @@ pub(crate) struct Model {
     budgets: Arc<Mutex<HashMap<String, u32>>>,
     /// Models the endpoint offers and when we asked, for the dashboard.
     catalog: Arc<tokio::sync::Mutex<Option<(Instant, Catalog)>>>,
+    pub slots: Arc<Slots>,
+    /// Whether its requests go before those of others.
+    urgent: bool,
 }
 
 /// Names and labels, or nothing if the endpoint did not say.
@@ -369,6 +373,8 @@ impl Model {
             lacks: Arc::default(),
             budgets: Arc::default(),
             catalog: Arc::default(),
+            slots: Arc::default(),
+            urgent: false,
         })
     }
 
@@ -434,6 +440,12 @@ impl Model {
         if !effort.is_empty() {
             self.settings.review_reasoning_effort = Some(effort.into());
         }
+        self
+    }
+
+    /// For answers, as somebody waits for them and they are short.
+    pub fn urgent(mut self) -> Self {
+        self.urgent = true;
         self
     }
 
@@ -1164,6 +1176,8 @@ impl Model {
         let mut attempt = 0;
         let mut wait = settings.retry_min_wait.min(settings.retry_max_wait);
         loop {
+            // Before sending, as the timeout must not include the wait.
+            let slot = self.slots.take(usage.operation(), self.urgent).await;
             usage.attempt();
             let mut delay = wait;
             let failure;
@@ -1314,6 +1328,7 @@ impl Model {
                 Err(error) if error.is_timeout() => return Err("model timeout".into()),
                 Err(_) => return Err("model request failed".into()),
             }
+            drop(slot);
             attempt += 1;
             if attempt == settings.max_retries {
                 return Err(failure.into());

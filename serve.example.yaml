@@ -16,6 +16,7 @@ llm:
   retry_min_wait: 2
   retry_max_wait: 30
 review:
+  # model_slots: 4       # Requests your model server handles at once. Replaces the limits below.
   max_concurrent_reviews: 1
   max_concurrent_chunks: 1
   review_on_synchronize: true

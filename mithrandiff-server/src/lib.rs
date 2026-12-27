@@ -27,6 +27,7 @@ mod resolve;
 mod rules;
 mod settings;
 mod skips;
+mod slots;
 mod stats;
 mod store;
 mod tools;
@@ -144,6 +145,7 @@ impl Shared {
         });
         match loaded {
             Ok((mut settings, branches)) => {
+                settings.model.slots.resize(settings.slots);
                 *self.current.lock().unwrap() = settings.clone();
                 if let Err(reason) = settings.policy.apply(repo, branches.as_deref()) {
                     eprintln!("Mithrandiff branch policy ignored for {repo}: {reason}");
@@ -241,6 +243,7 @@ async fn prepare(
         model = model.with(&local.model, "", "");
     }
     let settings = Settings::new(&document, model.clone(), options.publish || local.is_some())?;
+    settings.model.slots.resize(settings.slots);
     let store = match options.database_url.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(url) => {
