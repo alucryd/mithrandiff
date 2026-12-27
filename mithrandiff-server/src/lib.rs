@@ -24,6 +24,8 @@ mod notices;
 mod pages;
 mod progress;
 mod push;
+mod replies;
+mod rescore;
 mod resolve;
 mod rules;
 mod settings;

@@ -1,11 +1,11 @@
 //! The comment that describes the whole pull request. Each review updates it.
 use crate::{
     command::MARKER as REPLY,
-    delivery::{MARK, Review, stars},
+    delivery::{MARK, Review, sentence, stars},
     model::Report,
 };
 use mithrandiff_core::{
-    confidence::{Basis, Score, Severity},
+    confidence::{Basis, Score, Severity, Verdict},
     links::Edge,
     review::Review as Options,
 };
@@ -30,20 +30,14 @@ fn list(paths: &[String], shown: usize) -> String {
     named.join(", ") + &more
 }
 
-/// Why the review has its score. The model's own words only stand if the
-/// findings did not settle it.
-fn reason(report: &Report, basis: Basis, bot: &str) -> (String, String) {
+/// The label and the reason if the findings settled the score.
+fn settled(basis: Basis) -> Option<(String, String)> {
     let earlier = |open| match open {
         0 => String::new(),
         n => format!(" ({n} still open from an earlier review)"),
     };
     let (label, reason) = match basis {
-        Basis::Model => {
-            return (
-                report.described.label.clone(),
-                report.described.reason.clone(),
-            );
-        }
+        Basis::Model | Basis::Incomplete => return None,
         Basis::Blockers { total, open } => (
             "Do not merge",
             format!(
@@ -52,23 +46,6 @@ fn reason(report: &Report, basis: Basis, bot: &str) -> (String, String) {
                 earlier(open)
             ),
         ),
-        Basis::Incomplete => {
-            let outcome = &report.outcome;
-            let (failed, total) = (outcome.failed_chunks, outcome.total_chunks);
-            let what = match (failed, outcome.failed_security) {
-                (0, _) => "The security pass did not complete".into(),
-                (_, 0) => format!("{failed} of {total} review chunks failed"),
-                _ => format!("{failed} of {total} review chunks and the security pass failed"),
-            };
-            (
-                "Review incomplete",
-                // `review-rest` only covers failed review chunks.
-                format!(
-                    "{what}, so findings may be missing. Comment `@{bot} {}` to retry.",
-                    if failed > 0 { "review-rest" } else { "review" }
-                ),
-            )
-        }
         Basis::Warnings { total, open } => (
             "Needs review",
             format!(
@@ -93,20 +70,108 @@ fn reason(report: &Report, basis: Basis, bot: &str) -> (String, String) {
             "No issues found in the reviewed changes.".into(),
         ),
     };
-    (label.into(), reason)
+    Some((label.into(), reason))
+}
+
+/// Why the review has its score. The model's own words only stand if the
+/// findings did not settle it.
+fn reason(report: &Report, basis: Basis, bot: &str) -> (String, String) {
+    if basis == Basis::Incomplete {
+        let outcome = &report.outcome;
+        let (failed, total) = (outcome.failed_chunks, outcome.total_chunks);
+        let what = match (failed, outcome.failed_security) {
+            (0, _) => "The security pass did not complete".into(),
+            (_, 0) => format!("{failed} of {total} review chunks failed"),
+            _ => format!("{failed} of {total} review chunks and the security pass failed"),
+        };
+        (
+            "Review incomplete".into(),
+            // `review-rest` only covers failed review chunks.
+            format!(
+                "{what}, so findings may be missing. Comment `@{bot} {}` to retry.",
+                if failed > 0 { "review-rest" } else { "review" }
+            ),
+        )
+    } else {
+        let own = &report.described;
+        settled(basis).unwrap_or_else(|| (own.label.clone(), own.reason.clone()))
+    }
 }
 
 /// The kind of box GitHub draws, and our verdict in it.
-fn verdict(review: &Review) -> (&'static str, &'static str) {
-    let score = review.verdict.score.map_or(0, Score::get);
-    match review.basis {
-        _ if review.verdict.gate_failed || score <= 2 => ("CAUTION", "This shall not pass."),
+fn words(verdict: &Verdict, basis: Basis) -> (&'static str, &'static str) {
+    let score = verdict.score.map_or(0, Score::get);
+    match basis {
+        _ if verdict.gate_failed || score <= 2 => ("CAUTION", "This shall not pass."),
         Basis::Incomplete => ("WARNING", "The watch is not over."),
         Basis::Warnings { .. } | Basis::StillOpen(_) => ("WARNING", "Tread carefully."),
         _ if score == 3 => ("WARNING", "Tread carefully."),
         _ if score == 4 => ("NOTE", "The way looks clear."),
         _ => ("TIP", "You may pass."),
     }
+}
+
+/// The box at the top, with the score and why it is that.
+fn banner(
+    verdict: &Verdict,
+    basis: Basis,
+    (label, reason): (String, String),
+    confidence: &str,
+    retry: &str,
+) -> String {
+    let (kind, words) = words(verdict, basis);
+    let mut lines = vec![format!("[!{kind}]"), format!("**{words}**")];
+    if let Some(score) = verdict.score {
+        lines[1] += &format!(" Confidence: {score}/5 &nbsp;{}", stars(score));
+        if !label.is_empty() {
+            lines[1] += &format!("&nbsp; {label}");
+        }
+        if !reason.is_empty() {
+            lines.extend([String::new(), reason]);
+        }
+    }
+    if verdict.gate_failed {
+        let failed = format!("**Merge confidence check failed.** {confidence}{retry}");
+        lines.extend([String::new(), failed]);
+    }
+    let quoted = lines.iter().map(|l| format!("> {l}").trim_end().to_owned());
+    quoted.collect::<Vec<_>>().join("\n")
+}
+
+const KEY_FILES: &str = "**Key files to review**";
+
+/// The same walkthrough with another verdict. `own` are the model's words for its
+/// score, and `done` tells which places need no look anymore.
+pub(crate) fn rewrite(
+    body: &str,
+    verdict: &Verdict,
+    basis: Basis,
+    own: (String, String),
+    minimum: Option<Score>,
+    done: impl Fn(&str, u64) -> bool,
+) -> String {
+    let why = settled(basis).unwrap_or(own);
+    let banner = banner(verdict, basis, why, &sentence(verdict, minimum), "");
+    // `render` puts an empty line between all parts.
+    let mut parts: Vec<_> = body.split("\n\n").map(str::to_owned).collect();
+    if let Some(box_) = parts.iter_mut().find(|p| p.starts_with("> [!")) {
+        *box_ = banner;
+    }
+    if let Some(at) = parts.iter().position(|p| p == KEY_FILES)
+        && let Some(list) = parts.get_mut(at + 1)
+    {
+        let place = |line: &str| {
+            let (place, _) = line.strip_prefix("- `")?.split_once("` — ")?;
+            let (path, line) = place.rsplit_once(':')?;
+            Some(done(path, line.parse().ok()?))
+        };
+        let left = list.lines().filter(|l| place(l) != Some(true));
+        *list = left.collect::<Vec<_>>().join("\n");
+        if list.is_empty() {
+            parts.drain(at..at + 2);
+        }
+    }
+    parts.join("\n\n")
 }
 
 /// What the model says about each file, by group.
@@ -205,36 +270,19 @@ pub(crate) fn render(
     let outcome = &report.outcome;
     let mut parts = vec![format!("{MARKER}\n## {MARK} Mithrandiff Walkthrough")];
     if review.verdict.score.is_some() || review.verdict.gate_failed {
-        let (kind, words) = verdict(review);
-        let mut lines = vec![format!("[!{kind}]"), format!("**{words}**")];
-        if let Some(score) = review.verdict.score {
-            let (label, reason) = reason(report, review.basis, bot);
-            lines[1] += &format!(" Confidence: {score}/5 &nbsp;{}", stars(score));
-            if !label.is_empty() {
-                lines[1] += &format!("&nbsp; {label}");
-            }
-            if !reason.is_empty() {
-                lines.extend([String::new(), reason]);
-            }
-        }
-        if review.verdict.gate_failed {
-            let retry = match (review.verdict.score, minimum) {
-                (None, Some(_)) => format!(" Comment `@{bot} review` to retry."),
-                _ => String::new(),
-            };
-            lines.extend([
-                String::new(),
-                format!(
-                    "**Merge confidence check failed.** {}{retry}",
-                    review.confidence
-                ),
-            ]);
-        }
-        let quoted: Vec<_> = lines
-            .iter()
-            .map(|l| format!("> {l}").trim_end().to_owned())
-            .collect();
-        parts.push(quoted.join("\n"));
+        let retry = match (review.verdict.score, minimum) {
+            (None, Some(_)) => format!(" Comment `@{bot} review` to retry."),
+            _ => String::new(),
+        };
+        let why = reason(report, review.basis, bot);
+        let confidence = &review.confidence;
+        parts.push(banner(
+            &review.verdict,
+            review.basis,
+            why,
+            confidence,
+            &retry,
+        ));
     }
     parts.push(summary.clone());
     if !review.key_issues.is_empty() {
@@ -242,7 +290,7 @@ pub(crate) fn render(
         let lines: Vec<_> = lines
             .map(|(path, line, issue)| format!("- `{path}:{line}` — {issue}"))
             .collect();
-        parts.push(format!("**Key files to review**\n\n{}", lines.join("\n")));
+        parts.push(format!("{KEY_FILES}\n\n{}", lines.join("\n")));
     }
     if outcome.failed_chunks > 0 {
         parts.push(format!(

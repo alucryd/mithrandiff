@@ -4,10 +4,12 @@ use crate::{
     delivery::severity,
     dispatch::Command,
     github::{ReviewComment, Target, Thread, valid_name},
+    rescore,
     settings::Settings,
     skips,
 };
 use mithrandiff_core::{
+    confidence::Score,
     review::{Message, review_object, talk, without_thoughts},
     scheduler::PullRequest,
 };
@@ -51,7 +53,7 @@ impl Verb {
 }
 
 /// A comment on a line of the diff.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Inline {
     pub comment: u64,
     pub parent: Option<u64>,
@@ -201,7 +203,23 @@ impl Default for Access {
     }
 }
 
+impl Actor {
+    fn is_in(&self, list: &[String]) -> bool {
+        let id = self.id.to_string();
+        list.iter().any(|name| {
+            let name = name.trim();
+            name.eq_ignore_ascii_case(&self.login) || (self.id != 0 && name == id)
+        })
+    }
+}
+
 impl Access {
+    /// Whether this person must not make us ask the model.
+    pub fn blocks(&self, actor: &Actor) -> bool {
+        let own = self.ask.blocked_users.as_deref().unwrap_or_default();
+        !valid_name(&actor.login) || actor.is_in(&self.blocked_users) || actor.is_in(own)
+    }
+
     /// The configured answer, or None if repository write access decides.
     fn listed(&self, verb: &Verb, actor: &Actor) -> Option<bool> {
         let rule = match verb {
@@ -213,13 +231,7 @@ impl Access {
             Verb::Reject(_) => &self.reject,
             Verb::Ask(_) | Verb::Reply(..) => &self.ask,
         };
-        let id = actor.id.to_string();
-        let matches = |list: &[String]| {
-            list.iter().any(|name| {
-                let name = name.trim();
-                name.eq_ignore_ascii_case(&actor.login) || (actor.id != 0 && name == id)
-            })
-        };
+        let matches = |list: &[String]| actor.is_in(list);
         if matches(&self.blocked_users) || rule.blocked_users.as_deref().is_some_and(matches) {
             Some(false)
         } else if matches(rule.allowed_users.as_ref().unwrap_or(&self.allowed_users)) {
@@ -287,6 +299,16 @@ async fn allowed(shared: &Shared, target: &Target<'_>, verb: &Verb, actor: &Acto
                 .await
         }
     }
+}
+
+/// Whether this person may close a finding.
+pub(crate) async fn may_reject(
+    shared: &Shared,
+    target: &Target<'_>,
+    actor: &Actor,
+) -> Result<bool> {
+    let reject = Verb::Reject(Inline::default());
+    allowed(shared, target, &reject, actor).await
 }
 
 async fn execute(
@@ -400,7 +422,19 @@ async fn execute(
         Verb::Reject(inline) => {
             log_reply(shared, pr, actor, inline).await;
             match dismiss(&target, inline).await {
-                Ok(thread) => return learn(shared, pr, inline, &thread, actor).await,
+                Ok(thread) => {
+                    let learned = learn(shared, pr, &inline.url, &thread, actor).await;
+                    let done = match rescore(shared, &target, &thread).await {
+                        Some(score) => format!("Dismissed. The merge score is now {score}/5."),
+                        None if shared.settings(&pr.repo).await.walkthrough => {
+                            "Dismissed. The next review will update the merge score.".into()
+                        }
+                        None => "Dismissed.".into(),
+                    };
+                    let parent = inline.parent.unwrap_or(inline.comment);
+                    respond(&target, parent, &done).await?;
+                    return learned;
+                }
                 Err(reason) => {
                     let sorry = "Sorry, I couldn't dismiss this suggestion. Please try again or resolve the thread manually.";
                     target
@@ -484,15 +518,36 @@ async fn log_reply(shared: &Shared, pr: &PullRequest, actor: &Actor, inline: &In
     }
 }
 
-async fn learn(
+async fn rescore(shared: &Shared, target: &Target<'_>, thread: &Thread) -> Option<Score> {
+    let updated = rescore::update(shared, target, thread).await;
+    updated.unwrap_or_else(|reason| {
+        eprintln!(
+            "Mithrandiff score not updated for {}#{}: {reason}",
+            target.pr.repo, target.pr.number
+        );
+        None
+    })
+}
+
+/// Answer in a thread. GitHub only takes the comment that opened it.
+pub(crate) async fn respond(target: &Target<'_>, root: u64, text: &str) -> Result<()> {
+    let slug = format!("comments/{root}/replies");
+    match target.post(&slug, &json!({"body":signed(text)})).await {
+        Some(200..=299) => Ok(()),
+        Some(_) => Err("GitHub write rejected"),
+        None => Err("GitHub write unconfirmed"),
+    }
+}
+
+pub(crate) async fn learn(
     shared: &Shared,
     pr: &PullRequest,
-    inline: &Inline,
+    url: &str,
     thread: &Thread,
     actor: &Actor,
 ) -> Result<()> {
     match &shared.store {
-        Some(store) => store.rejected(pr, &inline.url, thread, &actor.login).await,
+        Some(store) => store.rejected(pr, url, thread, &actor.login).await,
         None => Ok(()),
     }
 }
@@ -535,27 +590,18 @@ async fn discuss(
         .filter(|s| !s.is_empty())
         .ok_or("empty model answer")?;
     let reply: String = reply.chars().take(5_000).collect();
-    // GitHub only accepts replies to the comment that opened the thread.
-    let slug = format!(
-        "comments/{}/replies",
-        inline.parent.unwrap_or(inline.comment)
-    );
-    match target.post(&slug, &json!({"body":signed(&reply)})).await {
-        Some(200..=299) => {}
-        Some(_) => return Err("GitHub write rejected"),
-        None => return Err("GitHub write unconfirmed"),
-    }
+    respond(target, inline.parent.unwrap_or(inline.comment), &reply).await?;
     let disagrees = data["intent"]
         .as_str()
         .is_some_and(|s| s.eq_ignore_ascii_case("disagreement"));
     // This has the effect of a reject, so it needs the same permission.
-    let reject = Verb::Reject(inline.clone());
-    if !disagrees || inline.parent.is_none() || !allowed(shared, target, &reject, actor).await? {
+    if !disagrees || inline.parent.is_none() || !may_reject(shared, target, actor).await? {
         return Ok(());
     }
     if let Some(thread) = find(target, &root).await? {
         target.resolve(&thread.id).await?;
-        learn(shared, target.pr, inline, &thread, actor).await?;
+        learn(shared, target.pr, &inline.url, &thread, actor).await?;
+        rescore(shared, target, &thread).await;
     }
     Ok(())
 }

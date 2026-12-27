@@ -1,6 +1,10 @@
 //! GitHub API access. Construct every request from a trusted API base and
 //! validated repository coordinates, never from URLs supplied by a webhook.
-use crate::{Result, base_url, command::Actor, fetch, limited_body};
+use crate::{
+    Result, base_url,
+    command::{Actor, is_reply},
+    fetch, limited_body,
+};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use mithrandiff_core::scheduler::PullRequest;
 use reqwest::{Client, Url};
@@ -344,6 +348,12 @@ pub fn valid_sha(sha: &str) -> bool {
 
 const CHECK: &str = "Mithrandiff";
 
+pub(crate) struct OwnCheck {
+    pub id: u64,
+    /// Whether it ended with a score.
+    pub scored: bool,
+}
+
 /// Only send mutating requests once. A missing reply does not imply rejection.
 pub(crate) struct Target<'a> {
     pub github: &'a Github,
@@ -386,6 +396,27 @@ impl Target<'_> {
         Ok(others
             .map(|r| (r.name, r.conclusion.unwrap_or(r.status)))
             .collect())
+    }
+
+    /// Our newest check on this commit.
+    pub async fn own_check(&self) -> Result<Option<OwnCheck>> {
+        let path = format!(
+            "repos/{}/commits/{}/check-runs?check_name={CHECK}&per_page=100",
+            self.pr.repo, self.sha
+        );
+        let accept = "application/vnd.github+json";
+        let found = self.github.get(&path, self.token, accept).await?;
+        let found: serde_json::Value =
+            serde_json::from_slice(&found).map_err(|_| "invalid checks response")?;
+        let runs = found["check_runs"].as_array().ok_or("missing checks")?;
+        let newest = runs.iter().max_by_key(|run| run["id"].as_u64());
+        Ok(newest.and_then(|run| {
+            let title = run["output"]["title"].as_str().unwrap_or_default();
+            Some(OwnCheck {
+                id: run["id"].as_u64()?,
+                scored: run["status"] == "completed" && title.ends_with("/5"),
+            })
+        }))
     }
 
     /// Show that a review is waiting for others to finish.
@@ -520,9 +551,9 @@ impl Target<'_> {
         }
     }
 
-    /// Update our comment with this marker, or add it. Never touch a comment
-    /// by someone else, whatever it contains.
-    pub async fn upsert(&self, markers: &[&str], text: &str) -> Result<()> {
+    /// The ID and text of our comment with one of these markers. Never one by
+    /// someone else, whatever it contains.
+    pub async fn own_comment(&self, markers: &[&str]) -> Result<Option<(u64, String)>> {
         const QUERY: &str = r#"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){
             repository(owner:$owner,name:$repo){ pullRequest(number:$number){
                 comments(first:100,after:$cursor){
@@ -533,14 +564,13 @@ impl Target<'_> {
         }"#;
         let (owner, repo) = self.pr.repo.split_once('/').ok_or("invalid repository")?;
         let mut cursor = serde_json::Value::Null;
-        let mut found = None;
         for _ in 0..50 {
             let variables =
                 json!({"owner":owner,"repo":repo,"number":self.pr.number,"cursor":cursor});
             let data = self.graphql(QUERY, variables).await?;
             let page = &data["data"]["repository"]["pullRequest"]["comments"];
             let nodes = page["nodes"].as_array().ok_or("missing comments")?;
-            found = nodes
+            let found = nodes
                 .iter()
                 .find(|c| {
                     c["viewerDidAuthor"] == true
@@ -548,21 +578,35 @@ impl Target<'_> {
                             .as_str()
                             .is_some_and(|b| markers.iter().any(|m| b.contains(m)))
                 })
-                .and_then(|c| c["databaseId"].as_u64());
+                .and_then(|c| Some((c["databaseId"].as_u64()?, c["body"].as_str()?.into())));
             if found.is_some() || page["pageInfo"]["hasNextPage"] != true {
-                break;
+                return Ok(found);
             }
             cursor = page["pageInfo"]["endCursor"].clone();
         }
-        let (method, path) = match found {
-            Some(id) => (reqwest::Method::PATCH, format!("issues/comments/{id}")),
-            None => (
-                reqwest::Method::POST,
-                format!("issues/{}/comments", self.pr.number),
-            ),
-        };
+        Ok(None)
+    }
+
+    /// Update our comment with this marker, or add it.
+    pub async fn upsert(&self, markers: &[&str], text: &str) -> Result<()> {
+        match self.own_comment(markers).await? {
+            Some((id, _)) => self.edit_comment(id, text).await,
+            None => {
+                let path = format!("issues/{}/comments", self.pr.number);
+                self.write_comment(reqwest::Method::POST, &path, text).await
+            }
+        }
+    }
+
+    pub async fn edit_comment(&self, id: u64, text: &str) -> Result<()> {
+        let path = format!("issues/comments/{id}");
+        self.write_comment(reqwest::Method::PATCH, &path, text)
+            .await
+    }
+
+    async fn write_comment(&self, method: reqwest::Method, path: &str, text: &str) -> Result<()> {
         let status = self
-            .request(method, &path)
+            .request(method, path)
             .json(&json!({"body":text}))
             .send()
             .await
@@ -661,7 +705,8 @@ impl Target<'_> {
             repository(owner:$owner,name:$repo){ pullRequest(number:$number){
                 reviewThreads(first:100,after:$cursor){
                     pageInfo{hasNextPage endCursor}
-                    nodes{id isResolved isOutdated comments(first:1){nodes{id author{login} path line originalLine body}}}
+                    nodes{id isResolved isOutdated comments(first:1){nodes{id databaseId author{login} path line originalLine body}}
+                        replies:comments(last:10){nodes{id author{__typename login ... on User{databaseId}} body}}}
                 }
             }}
         }"#;
@@ -689,7 +734,28 @@ impl Target<'_> {
                 {
                     continue;
                 }
+                let mut replies = vec![];
+                for reply in thread["replies"]["nodes"].as_array().into_iter().flatten() {
+                    let text = reply["body"].as_str().unwrap_or_default();
+                    if is_reply(text) {
+                        // What came before has its answer.
+                        replies.clear();
+                    } else if reply["id"] != first["id"]
+                        && reply["author"]["__typename"] == "User"
+                        && let Some(login) = reply["author"]["login"].as_str()
+                    {
+                        let id = reply["author"]["databaseId"].as_u64().unwrap_or_default();
+                        let actor = Actor {
+                            login: login.into(),
+                            id,
+                            ..Actor::default()
+                        };
+                        replies.push((actor, text.to_owned()));
+                    }
+                }
                 threads.push(Thread {
+                    comment: first["databaseId"].as_u64().unwrap_or_default(),
+                    replies,
                     id: thread["id"].as_str().unwrap_or_default().into(),
                     root: first["id"].as_str().unwrap_or_default().into(),
                     resolved: thread["isResolved"] != false,
@@ -738,6 +804,10 @@ pub(crate) struct Thread {
     pub id: String,
     /// Node ID of the comment that opened the thread.
     pub root: String,
+    /// Its other ID, which replies need.
+    pub comment: u64,
+    /// What people wrote since our last answer.
+    pub replies: Vec<(Actor, String)>,
     pub resolved: bool,
     pub outdated: bool,
     pub path: String,

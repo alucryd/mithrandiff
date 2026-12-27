@@ -846,7 +846,7 @@ impl Model {
     /// Review with tools if there are any and the model can use them. Otherwise,
     /// or if the endpoint refuses, everything is in one request. `again` is for
     /// a second look, which needs the conversation with tools.
-    async fn examine(
+    pub async fn examine(
         &self,
         messages: Vec<Message>,
         tools: Option<&Tools<'_>>,

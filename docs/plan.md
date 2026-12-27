@@ -87,6 +87,9 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
     hide real errors. Running code in a sandbox, as Greptile's TREX does, would catch more, but
     needs isolation and a build environment for each repository. Look at the wrong findings that
     remain before building that.
+18. **Done.** **[Replies count](guide.md#reply-to-findings).** A rejection resolved the thread
+    but left the failed check, and replies without a mention were never read. Who may not
+    reject a finding cannot close it by explaining either.
 
 ## Embeddings: not now
 

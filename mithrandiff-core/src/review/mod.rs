@@ -449,6 +449,13 @@ impl Plan {
         self.config.earlier = earlier;
     }
 
+    /// What changed in this file, or nothing if it is not reviewed.
+    pub fn patch(&self, path: &str) -> String {
+        let files = self.chunks.iter().flatten().filter(|f| f.path == path);
+        let hunks = files.flat_map(|f| f.hunks.iter().map(|h| h.text.as_str()));
+        hunks.collect::<Vec<_>>().join("\n")
+    }
+
     /// Files whose surroundings the review could use.
     pub fn changed(&self) -> &[String] {
         if self.config.review.code_context && self.skip_reason.is_none() {

@@ -4,6 +4,7 @@ const NAMES: Record<string, string> = {
   waiting: "Waiting for a free slot",
   reading: "Reading the pull request",
   earlier: "Checking earlier findings",
+  replies: "Reading replies to findings",
   review: "Reviewing",
   security: "Security pass",
   quality: "Quality pass",

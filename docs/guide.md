@@ -260,10 +260,26 @@ denies the command. Denials and failures are logged to stderr, not posted.
 ### Reply to findings
 
 Reply to a finding with `@mithrandiff reject` to resolve its thread. `dismiss`,
-`resolve` and `ignore` do the same. With any other text Mithrandiff answers in the
+`resolve` and `ignore` do the same. Mithrandiff confirms it in the thread and, unlike
+Python, updates the score, the walkthrough and the check right away. If the commit has
+changed, a review is running, or the last one was not complete, the next review does that. With any other text Mithrandiff answers in the
 thread. If it reads the reply as a disagreement, it also resolves the finding,
 provided the author may use `reject`. Threads started by people are never
 resolved.
+
+Replies that do not mention Mithrandiff are read at the start of the next review, unlike in
+Python. For each thread, the model checks the explanation against the code:
+
+- If the code confirms it, Mithrandiff says so. It also resolves the thread if everybody who
+  replied may use `reject`. Otherwise it asks a maintainer to do that, as an author must not
+  talk it into passing their own pull request.
+- If not, it says why and the thread stays open.
+- It says nothing if somebody only says that they fixed it. The
+  [check for fixed threads](#resolve-fixed-threads) decides that from the code.
+
+This takes one conversation with the model for each such thread, at most 10 per review. It
+skips outdated threads, bots and `blocked_users`, and answers each reply once. It needs
+`--publish` and `review.auto_resolve_conversations`.
 
 With the [shared database](#set-up-the-database), replies appear in
 the Python dashboard and each rejection is stored with the finding's category,

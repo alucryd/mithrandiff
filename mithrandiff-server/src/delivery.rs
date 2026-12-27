@@ -225,6 +225,18 @@ pub(crate) struct Review<'a> {
     pub summary: String,
 }
 
+/// What the score means for the check.
+pub(crate) fn sentence(verdict: &Verdict, minimum: Option<Score>) -> String {
+    match (verdict.score, minimum) {
+        (Some(n), Some(m)) if verdict.gate_failed => {
+            format!("Merge confidence {n}/5 is below the required {m}/5.")
+        }
+        (Some(n), _) => format!("Merge confidence {n}/5."),
+        (None, Some(m)) => format!("Merge confidence unavailable (minimum {m}/5)."),
+        _ => String::new(),
+    }
+}
+
 impl<'a> Review<'a> {
     pub fn prepare(report: &'a Report, threads: Option<&[Thread]>, minimum: Option<Score>) -> Self {
         let outcome = &report.outcome;
@@ -289,14 +301,7 @@ impl<'a> Review<'a> {
         let mut confidence = if skipped {
             String::new()
         } else {
-            match (verdict.score, minimum) {
-                (Some(n), Some(m)) if verdict.gate_failed => {
-                    format!("Merge confidence {n}/5 is below the required {m}/5.")
-                }
-                (Some(n), _) => format!("Merge confidence {n}/5."),
-                (None, Some(m)) => format!("Merge confidence unavailable (minimum {m}/5)."),
-                _ => String::new(),
-            }
+            sentence(&verdict, minimum)
         };
         if left_out > 0 {
             // The score says nothing about files nobody read.
@@ -469,6 +474,8 @@ pub(crate) struct Check {
     pub summary: String,
 }
 
+const FINISHED: (&str, &str, &str) = ("success", "Code Review Complete", "Review finished.");
+
 impl Check {
     pub fn cancelled() -> Self {
         Self {
@@ -492,7 +499,7 @@ impl Check {
     ) -> Self {
         let outcome = &report.outcome;
         let skipped = outcome.skip_reason.is_some();
-        let (mut conclusion, mut title, details) = match delivery {
+        let policy = match delivery {
             Delivery::Stale => return Self::cancelled(),
             _ if outcome.failed_chunks > 0 && outcome.failed_chunks == outcome.total_chunks => {
                 ("failure", "Code Review Failed", "All review chunks failed.")
@@ -532,22 +539,35 @@ impl Check {
                 "Code Review Completed with Warnings",
                 "The walkthrough or open threads were unavailable.",
             ),
-            _ => ("success", "Code Review Complete", "Review finished."),
+            _ => FINISHED,
         };
-        if review.verdict.gate_failed {
+        Self::new(policy, &review.verdict, &review.confidence)
+    }
+
+    /// For a complete review whose score changed later.
+    pub fn scored(verdict: &Verdict, minimum: Option<Score>) -> Self {
+        Self::new(FINISHED, verdict, &sentence(verdict, minimum))
+    }
+
+    fn new(
+        (mut conclusion, mut title, details): (&'static str, &str, &str),
+        verdict: &Verdict,
+        confidence: &str,
+    ) -> Self {
+        if verdict.gate_failed {
             if conclusion != "failure" {
                 title = "Merge Confidence Check Failed";
             }
             conclusion = "failure";
         }
         // The merge box shows the title next to the check.
-        let title = match review.verdict.score {
-            Some(score) if conclusion == "success" || review.verdict.gate_failed => {
+        let title = match verdict.score {
+            Some(score) if conclusion == "success" || verdict.gate_failed => {
                 format!("{title} · {score}/5")
             }
             _ => title.into(),
         };
-        let summary = format!("{} {details}", review.confidence).trim().to_owned();
+        let summary = format!("{confidence} {details}").trim().to_owned();
         Self {
             conclusion,
             title,

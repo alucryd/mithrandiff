@@ -185,7 +185,8 @@ def test_posts_like_the_server(review, github):
     assert start[0].endswith("/check-runs") and start[2] == "Bearer forge-key"
     assert posted[0] == "/repos/demo/repo/pulls/1/reviews" and len(posted[1]["comments"]) == 1
     # What was printed is what was posted.
-    assert described[1]["body"] in out
+    # Without the hidden line at the end.
+    assert described[1]["body"].rpartition("\n")[0] in out
     assert finish[1]["status"] == "completed"
 
 

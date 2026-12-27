@@ -158,6 +158,8 @@ class Services(BaseHTTPRequestHandler):
         if self.path.endswith("/branches/main"):
             commit = {"sha": sim.sha, "commit": {"tree": {"sha": "b" * 40}}}
             return self.send(sim.branch_status, {"commit": commit})
+        if self.path.endswith("/check-runs?check_name=Mithrandiff&per_page=100"):
+            return self.send(200, {"check_runs": sim.own_checks})
         if self.path.endswith("/check-runs?per_page=100"):
             return self.send(sim.checks_status, {"check_runs": sim.checks})
         if "/git/trees/" in self.path:
@@ -317,6 +319,7 @@ class Simulation:
         self.base = None
         self.since, self.since_status = "diverged", 200
         self.checks, self.checks_status = [], 200
+        self.own_checks = []
         self.newer = ""
         self.base_files = {}
         self.unreadable = set()
@@ -1508,6 +1511,7 @@ def test_the_prompt_has_folder_rules_and_earlier_findings(serve):
 
 ISSUE = "/repos/demo/repo/issues/1/comments"
 REPLIES = "/repos/demo/repo/pulls/1/comments/100/replies"
+LATER = "The next review will update the merge score."
 
 
 def test_answers_a_question_like_python(serve):
@@ -1568,6 +1572,110 @@ def test_shutdown_interrupts_a_question(serve):
     assert sim.writes == []
 
 
+def test_reject_updates_the_score(serve):
+    """At once, without the model, but only for the commit and review it belongs to."""
+    review = {"min_merge_confidence": 5}
+    with serve(publish=True, review=review) as sim:
+        found = json.loads(REPLY)
+        (finding,) = found["comments"]
+        finding["severity"] = "blocker"
+        found["key_issues"] = [{"issue": "Wrong sum", "path": "src/cart.rs", "line": 9}]
+        sim.webhook(1)
+        sim.call().reply(json.dumps(found))
+        walkthrough(sim)
+        assert sim.result()["result"]["confidence"]["score"] == 2
+        (comment,) = [w[1]["comments"][0] for w in sim.writes if w[0].endswith("/reviews")]
+        body = sim.writes[-2][1]["body"]
+        assert "This shall not pass" in body and "**Key files to review**" in body
+        sim.comments = [{"databaseId": 55, "viewerDidAuthor": True, "body": body}]
+        add_thread(sim, "blocker", line=comment["line"], body=comment["body"])
+        check = {"id": 9, "output": {"title": "Merge Confidence Check Failed · 2/5"}}
+
+        def reject(count):
+            del sim.writes[:]
+            sim.inline(1, "@miracodeai reject")
+            sim.wait_writes(count)
+            return sim.writes
+
+        sim.own_checks = [{**check, "status": "in_progress"}]
+        assert reject(1)[0][1]["body"].startswith(f"Dismissed. {LATER}")
+        sim.own_checks = [{**check, "status": "completed"}]
+        edited, closed, reply = reject(3)
+        assert edited[0] == "/repos/demo/repo/issues/comments/55"
+        text = edited[1]["body"]
+        assert "**You may pass.** Confidence: 5/5" in text and "[!CAUTION]" not in text
+        assert "Key files" not in text and "check failed" not in text
+        # The rest stays, also what the next rejection needs.
+        assert text.partition("\n\nUpdates cart")[2] and "Updates cart totals." in text
+        assert text.rpartition("\n")[2] == body.rpartition("\n")[2]
+        assert closed[0] == "/repos/demo/repo/check-runs/9"
+        assert (closed[1]["conclusion"], closed[1]["output"]["title"]) == (
+            "success",
+            "Code Review Complete · 5/5",
+        )
+        assert reply[0] == REPLIES
+        assert reply[1]["body"].startswith("Dismissed. The merge score is now 5/5.")
+        sim.sha = "b" * 40
+        assert reject(1)[0][1]["body"].startswith(f"Dismissed. {LATER}")
+        assert sim.calls.empty()
+
+
+def test_reads_replies_that_do_not_mention_it(serve):
+    """At the next review. Only who may reject a finding can close it by explaining."""
+
+    def says(name, *replies):
+        thread = sim.threads[[t["id"] for t in sim.threads].index(name)]
+        first = thread["comments"]["nodes"][0]
+        first["databaseId"] = 100 + sim.threads.index(thread)
+        nodes = [
+            {"id": str(n), "author": {"__typename": kind, "login": login}, "body": text}
+            for n, (login, text, kind) in enumerate(replies)
+        ]
+        thread["replies"] = {"nodes": [first, *nodes]}
+
+    commands = {"blocked_users": ["troll"]}
+    with serve(publish=True, review={"walkthrough": False}, commands=commands) as sim:
+        sim.files = {"src/cart.rs": "one\ntwo\n"}
+        names = ["owner", "guest", "stands", "fixed", "vague"]
+        ignored = ["silent", "answered", "asked", "bot", "blocked"]
+        for name in names + ignored:
+            add_thread(sim, name)
+        user = "User"
+        for name in names:
+            login = "reader" if name == "guest" else "dev"
+            says(name, (login, f"private {name}", user))
+        done = ("miracodeai", f"Because.\n\n{MARKER}", "Bot")
+        says("answered", ("dev", "old", user), done)
+        says("asked", ("dev", "@miracodeai why?", user))
+        says("bot", ("other", "Automated", "Bot"))
+        says("blocked", ("troll", "It is fine", user))
+        sim.webhook(1)
+        sim.call().reply(verdicts())
+        answers = {
+            "owner": "ACCEPTED: `two` checks it, @dev.",
+            "guest": "ACCEPTED: `one` checks it.",
+            "stands": "STANDS: Nothing checks it.",
+            "fixed": "NOTHING: They fixed it.",
+            "vague": "",
+        }
+        for _ in names:
+            call = sim.call()
+            text = str(call.body["messages"])
+            assert "price + quantity" in text
+            (name,) = [name for name in names if f"private {name}" in text]
+            call.reply(json.dumps({"comments": [], "summary": answers.pop(name)}))
+        assert sim.resolved == []
+        sim.call().reply('{"comments":[]}')
+        assert sim.result()["result"]["status"] == "completed"
+        assert sim.resolved == ["owner"]
+        said = {w[0].split("/")[-2]: w[1]["body"] for w in sim.writes if "/replies" in w[0]}
+        assert said.keys() == {"100", "101", "102"}
+        assert "`two` checks it" in said["100"] and "@dev" not in said["100"]
+        hint = "A maintainer can close this thread with `@miracodeai reject`."
+        assert [hint in said[n] for n in ("100", "101", "102")] == [False, True, False]
+        assert all(MARKER in text for text in said.values())
+
+
 def test_reject_resolves_only_our_open_findings(serve):
     with serve(publish=True) as sim:
         sim.expected_error = "thread is resolved or not Mithrandiff's"
@@ -1579,8 +1687,10 @@ def test_reject_resolves_only_our_open_findings(serve):
         deadline = time.monotonic() + 4
         while not sim.resolved and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert sim.resolved == ["finding"] and sim.writes == []
-        for count, root in enumerate([101, 102, 999, None], 1):
+        assert sim.resolved == ["finding"]
+        sim.wait_writes(1)
+        assert sim.writes[0][:2] == (REPLIES, {"body": f"Dismissed. {LATER}\n\n{MARKER}"})
+        for count, root in enumerate([101, 102, 999, None], 2):
             sim.inline(1, "@miracodeai reject", root)
             sim.wait_writes(count)
             path, body, _ = sim.writes[-1]

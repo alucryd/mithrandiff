@@ -11,7 +11,7 @@ use crate::{
     notices,
     progress::{Usage, Work},
     push::{self, Push, Update},
-    resolve,
+    replies, rescore, resolve,
     settings::Settings,
     shutdown_signal, skips,
     store::Record,
@@ -740,6 +740,25 @@ async fn analyze(
     } else {
         None
     };
+    let tools = Tools::new(Source::Github(target), &settings.config, &plan);
+    if settings.auto_resolve
+        && shared.publish
+        && !plan.selected().is_empty()
+        && let Err(reason) = replies::run(
+            shared,
+            settings,
+            target,
+            (&plan, tools.as_ref()),
+            state,
+            usage,
+        )
+        .await
+    {
+        eprintln!(
+            "Mithrandiff replies not read for {}#{}: {reason}",
+            pr.repo, pr.number
+        );
+    }
     // After that, so that threads it just closed count as resolved.
     if !plan.selected().is_empty() {
         match target.all_threads().await {
@@ -750,7 +769,6 @@ async fn analyze(
             ),
         }
     }
-    let tools = Tools::new(Source::Github(target), &settings.config, &plan);
     let report = settings
         .model
         .review(
@@ -833,6 +851,8 @@ async fn analyze(
             target.sha,
         )
     {
+        let kept = rescore::State::new(&report, &review, delivery, target.sha);
+        let text = text + &kept.map(|state| state.hidden()).unwrap_or_default();
         let posted = target.upsert(&walkthrough::MARKERS, &text).await;
         if let Err(reason) = posted {
             eprintln!(
