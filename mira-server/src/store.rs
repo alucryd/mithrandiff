@@ -7,6 +7,7 @@ use crate::{
     delivery::metadata,
     github::Thread,
     model::Steps,
+    progress::Work,
     settings::Dashboard,
 };
 use mira_core::{
@@ -209,6 +210,11 @@ impl Store {
                 include_str!("../migrations/0002_missing_files.sql"),
             ),
             (3, "rules", include_str!("../migrations/0003_rules.sql")),
+            (
+                4,
+                "review runs",
+                include_str!("../migrations/0004_review_runs.sql"),
+            ),
         ];
         let migrations = migrations.map(|(version, name, sql)| {
             let sql = sql.into_sql_str();
@@ -1040,14 +1046,43 @@ impl Store {
         Ok(tx)
     }
 
+    /// Keep how a review went, with a reason if it failed.
+    pub async fn save_run(
+        &self,
+        pr: &PullRequest,
+        work: &Work,
+        status: &str,
+        error: &str,
+    ) -> Result<()> {
+        let (owner, repo, number) = coordinates(pr)?;
+        let query = sqlx::query(
+            "INSERT INTO review_runs (owner, repo, pr_number, review_id, status, error, steps, \
+             duration_ms, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        )
+        .bind(owner)
+        .bind(repo)
+        .bind(number)
+        .bind(work.review.get())
+        .bind(status)
+        .bind(text(error))
+        .bind(json!(work.usage.steps(true)))
+        .bind(int(work.begun.elapsed().as_millis()))
+        .bind(now()?)
+        .execute(&self.pool);
+        let saved = tokio::time::timeout(Duration::from_secs(20), query);
+        let saved = saved.await.map_err(|_| "database write timed out")?;
+        saved.map(|_| ()).map_err(failed)
+    }
+
     /// Commit the event, its comments and the progress together or not at all.
-    pub async fn record(&self, pr: &PullRequest, review: &Record) -> Result<()> {
+    /// Returns the ID of the event.
+    pub async fn record(&self, pr: &PullRequest, review: &Record) -> Result<i32> {
         tokio::time::timeout(Duration::from_secs(20), self.write(pr, review))
             .await
             .map_err(|_| "database write timed out")?
     }
 
-    async fn write(&self, pr: &PullRequest, review: &Record) -> Result<()> {
+    async fn write(&self, pr: &PullRequest, review: &Record) -> Result<i32> {
         let (owner, repo, number) = coordinates(pr)?;
         let now = now()?;
         let count = |wanted: &[Severity]| {
@@ -1142,7 +1177,8 @@ impl Store {
         .execute(&mut *tx)
         .await
         .map_err(failed)?;
-        tx.commit().await.map_err(failed)
+        tx.commit().await.map_err(failed)?;
+        Ok(id)
     }
 }
 

@@ -209,7 +209,7 @@ async fn count(shared: &Shared, repo: &str, installation: i32) -> Result<()> {
 
 /// Every other table with an owner and a repository. `test_indexing.py` checks that
 /// none is missing.
-const RENAMED: [&str; 19] = [
+const RENAMED: [&str; 20] = [
     "files",
     "symbols",
     "imports",
@@ -218,6 +218,7 @@ const RENAMED: [&str; 19] = [
     "external_refs",
     "review_events",
     "review_comments",
+    "review_runs",
     "pr_replies",
     "pr_fingerprints",
     "review_context",

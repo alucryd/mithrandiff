@@ -460,7 +460,7 @@ def test_renamed_repository_keeps_everything(connect, repo):  # noqa: F811
             "information_schema.columns r WHERE r.table_name=c.table_name AND r.column_name='repo')"
         ):
             tables.setdefault(table, []).append((column, kind))
-        assert len(tables) == 22
+        assert len(tables) == 23
         try:
             fill("repo")
             before = counts("repo")

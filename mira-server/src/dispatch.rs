@@ -508,6 +508,23 @@ async fn review(
         Err(_) => Check::failed(),
     };
     close(&shared, &pr, installation, queued, check).await;
+    let (status, error) = match &result {
+        Ok(output) => (
+            output["status"].as_str().unwrap_or_default(),
+            output["reason"].as_str().unwrap_or_default(),
+        ),
+        Err(reason) => ("failed", *reason),
+    };
+    // Nothing happened if it was skipped before the review.
+    if let Some(store) = shared.store.as_ref().filter(|_| shared.publish)
+        && (status != "skipped" || work.review.get().is_some())
+        && let Err(reason) = store.save_run(&pr, &work, status, error).await
+    {
+        eprintln!(
+            "Mira review steps not saved for {}#{}: {reason}",
+            pr.repo, pr.number
+        );
+    }
     result
 }
 
@@ -599,11 +616,14 @@ async fn perform(
         let saved = store.record(&pr, &record).await;
         output["history_saved"] = json!(saved.is_ok());
         let (what, result) = match saved {
-            Ok(()) => (
-                "learned rules not updated",
-                store.suggest_patterns(&pr).await,
-            ),
-            failure => ("review history not saved", failure),
+            Ok(id) => {
+                let _ = work.review.set(id);
+                (
+                    "learned rules not updated",
+                    store.suggest_patterns(&pr).await,
+                )
+            }
+            Err(reason) => ("review history not saved", Err(reason)),
         };
         if let Err(reason) = result {
             eprintln!("Mira {what} for {}#{}: {reason}", pr.repo, pr.number);

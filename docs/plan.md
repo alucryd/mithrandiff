@@ -48,6 +48,10 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
 12. **Done.** **[What is running](guide.md#see-what-is-running).** The Activity page starts with the reviews,
     index runs, answers and lessons from merges that wait or run, with the current step,
     model requests and duration. Kept in memory only.
+13. **Done.** **[How each review went](guide.md#see-what-is-running).** The timeline of a pull
+    request shows the steps of each review: how long they took, the model and thinking level,
+    requests and tokens, and what failed or had to be repeated. Reviews that were replaced or
+    failed are in there too.
 
 ## Better reviews
 

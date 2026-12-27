@@ -503,9 +503,18 @@ async fn activity(State(app): State<App>, Query(search): Query<Search>) -> Reply
     Ok(Json(json!({"events":events,"repos":repos})).into_response())
 }
 
+/// Why something failed is only for admins.
+fn conceal(entry: &mut Value) {
+    if let Some(entry) = entry.as_object_mut() {
+        entry.remove("error");
+        entry.remove("notes");
+    }
+}
+
 /// Every review of a pull request with its comments, and people's replies.
 async fn pull_request(
     State(app): State<App>,
+    Extension(user): Extension<User>,
     Path((owner, repo, number)): Path<(String, String, i32)>,
 ) -> Reply {
     let store = store(&app)?;
@@ -539,6 +548,20 @@ async fn pull_request(
          WHERE owner=$1 AND repo=$2 AND pr_number=$3 ORDER BY created_at, id",
     )
     .await?;
+    let mut runs = rows(
+        "SELECT jsonb_build_object('id', id, 'review_id', review_id, 'status', status, \
+         'error', error, 'steps', steps, 'duration_ms', duration_ms, 'created_at', created_at) \
+         FROM review_runs WHERE owner=$1 AND repo=$2 AND pr_number=$3 ORDER BY created_at, id",
+    )
+    .await?;
+    if !user.admin {
+        for run in &mut runs {
+            conceal(run);
+            for step in run["steps"].as_array_mut().into_iter().flatten() {
+                conceal(step);
+            }
+        }
+    }
     let mut by_review: HashMap<Option<i64>, Vec<Value>> = HashMap::new();
     for comment in comments {
         let review = comment["review_id"].as_i64();
@@ -553,10 +576,16 @@ async fn pull_request(
             shown.insert("reviewed_paths".into(), paths.into());
             let comments = by_review.remove(&row["id"].as_i64()).unwrap_or_default();
             shown.insert("comments".into(), comments.into());
+            // Reviews by Python have none.
+            let run = runs.iter_mut().find(|run| run["review_id"] == row["id"]);
+            let steps = run.map_or(json!([]), |run| run["steps"].take());
+            shown.insert("steps".into(), steps);
             shown
         })
         .collect();
-    let body = json!({"owner":owner,"repo":repo,"pr_number":number,"pr_title":latest["pr_title"],
+    // Those that ended without a review of their own.
+    runs.retain(|run| run["review_id"].is_null());
+    let body = json!({"runs":runs,"owner":owner,"repo":repo,"pr_number":number,"pr_title":latest["pr_title"],
         "pr_url":latest["pr_url"],"author_username":latest["author"],
         "author_avatar_url":latest["author_avatar_url"],"reviews":reviews,"replies":replies});
     Ok(Json(body).into_response())

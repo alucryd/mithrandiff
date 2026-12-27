@@ -253,6 +253,18 @@ export interface PRReplyModel {
 export interface ActivityReviewModel extends ReviewEventModel {
   reviewed_paths: string[]
   comments: ReviewCommentModel[]
+  /** Empty for reviews from before this was kept. */
+  steps: StepModel[]
+}
+
+/** A review that ended without one in the list, as it stopped or failed. */
+export interface ReviewRunModel {
+  id: number
+  status: string
+  error?: string
+  steps: StepModel[]
+  duration_ms: number
+  created_at: number
 }
 
 export interface ActivityDetailModel {
@@ -264,6 +276,7 @@ export interface ActivityDetailModel {
   author_username: string
   author_avatar_url: string
   reviews: ActivityReviewModel[]
+  runs: ReviewRunModel[]
   replies: PRReplyModel[]
 }
 

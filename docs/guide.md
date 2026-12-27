@@ -431,6 +431,14 @@ refreshes every three seconds.
 - `GET /api/activity/running` returns the same list. Why a step failed is only in there for
   admins.
 
+When a review ends, its steps are stored with it. Open a pull request on the Activity page to
+see how long each step took, with the model, thinking level, requests and tokens. For admins,
+it also says what failed and what had to be repeated, for example because a reply was cut off.
+
+- Reviews that stopped for a newer commit, or failed before posting, are in the timeline too.
+  A pull request without any finished review is not listed.
+- Only a server with `--publish` stores the steps. Reviews from before the upgrade have none.
+
 ## Send webhooks
 
 With `--publish` and the shared database, Mithrandiff tells other services when a review

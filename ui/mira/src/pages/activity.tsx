@@ -13,6 +13,7 @@ import {
 import { useEffect, useMemo, useState } from "react"
 import { Area, AreaChart, CartesianGrid, XAxis } from "recharts"
 
+import { ReviewSteps } from "@/components/dashboard/review-steps"
 import { RunningWork } from "@/components/dashboard/running-work"
 import { SkippedWebhooks } from "@/components/dashboard/skipped-webhooks"
 import { Badge } from "@/components/ui/badge"
@@ -51,6 +52,7 @@ import {
   type ActivityEventModel,
   type ActivityReviewModel,
   type PRReplyModel,
+  type ReviewRunModel,
 } from "@/lib/api"
 import { filterWebhookSkips } from "@/lib/webhook-skips"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
@@ -1052,10 +1054,28 @@ function ConversationTimeline({ detail }: { detail: ActivityDetailModel }) {
     return <div className="text-xs text-muted-foreground">No activity recorded.</div>
   }
 
+  const entries = [
+    ...threads.map((thread) => ({ at: thread.review.created_at, thread, run: null })),
+    ...detail.runs.map((run) => ({ at: run.created_at, thread: null, run })),
+  ].sort((a, b) => b.at - a.at)
+
   return (
     <ol>
-      {threads.map((t, i) => {
-        const last = i === threads.length - 1
+      {entries.map(({ thread: t, run }, i) => {
+        const last = i === entries.length - 1
+        if (run) {
+          return (
+            <li key={`run-${run.id}`} className="flex gap-3">
+              <div className="flex flex-col items-center">
+                <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-muted-foreground ring-4 ring-background" />
+                {!last && <span className="w-px grow bg-border" />}
+              </div>
+              <div className={cn("flex-1", last ? "pb-1" : "pb-8")}>
+                <RunEntry run={run} />
+              </div>
+            </li>
+          )
+        }
         return (
           <li key={t.review.id} className="flex gap-3">
             <div className="flex flex-col items-center">
@@ -1076,6 +1096,33 @@ function ConversationTimeline({ detail }: { detail: ActivityDetailModel }) {
         )
       })}
     </ol>
+  )
+}
+
+// How a review ended that has no entry of its own.
+const RUN_ENDS: Record<string, string> = {
+  cancelled: "Review stopped, for a newer commit or a restart",
+  stale: "Review dropped, as the pull request changed in the meantime",
+  failed: "Review failed",
+}
+
+function RunEntry({ run }: { run: ReviewRunModel }) {
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm text-muted-foreground">
+          {RUN_ENDS[run.status] ?? "Review not saved"}
+        </span>
+        <span
+          className="shrink-0 text-xs text-muted-foreground"
+          title={formatTimestamp(run.created_at)}
+        >
+          {relativeTime(run.created_at)}
+        </span>
+      </div>
+      {run.error && <div className="mt-1 text-xs text-destructive">{run.error}</div>}
+      <ReviewSteps steps={run.steps} />
+    </>
   )
 }
 
@@ -1169,6 +1216,8 @@ function ReviewEntry({
           </div>
         </details>
       )}
+
+      <ReviewSteps steps={review.steps} />
 
       <div className="mt-2 text-xs text-muted-foreground">
         {plural(review.comments_posted, "recorded finding")} · {review.lines_changed.toLocaleString()} lines ·{" "}

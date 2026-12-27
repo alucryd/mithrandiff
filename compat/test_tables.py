@@ -30,7 +30,7 @@ ADDED = {
     "learned_rules": ["status", "created_by"],
     "package_manifests": ["scan_eligible"],
 }
-OURS = {"relationship_overrides", "custom_edges", "rules", "_sqlx_migrations"}
+OURS = {"relationship_overrides", "custom_edges", "rules", "review_runs", "_sqlx_migrations"}
 ROW = "INSERT INTO repos (owner, repo, status) VALUES ('demo', 'kept', 'ready')"
 
 
@@ -181,6 +181,7 @@ def test_servers_can_start_together(mira, tmp_path, python):
             (1, True),
             (2, True),
             (3, True),
+            (4, True),
         ]
 
 

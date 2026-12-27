@@ -176,7 +176,9 @@ pub(crate) struct Work {
     repo: String,
     number: Option<u64>,
     pub title: OnceLock<String>,
-    begun: Instant,
+    pub begun: Instant,
+    /// The ID of the stored review.
+    pub review: OnceLock<i32>,
     pub usage: Usage,
     /// Files, only for an index run.
     pub done: AtomicUsize,
@@ -199,6 +201,7 @@ impl Board {
             number,
             title: OnceLock::new(),
             begun: Instant::now(),
+            review: OnceLock::new(),
             usage: Usage::default(),
             done: AtomicUsize::new(0),
             total: AtomicUsize::new(0),

@@ -444,6 +444,9 @@ def test_read_only_pages_answer_like_python(serve, history, pages):  # noqa: F81
             else:
                 for point in body:  # Shared with the totals, and ignored by the page.
                     point.pop("duration_ms", None), point.pop("files_reviewed", None)
+        if path.startswith("/api/activity/demo") and "runs" in body:
+            assert body.pop("runs") == []  # Python does not keep how a review went.
+            assert all(review.pop("steps") == [] for review in body["reviews"])
         for row in body if isinstance(body, list) else [body]:
             if row.get("last_indexed"):
                 row["last_indexed"] = row["last_indexed"][:26].ljust(26, "0")
@@ -622,6 +625,45 @@ def test_shows_what_is_running(serve, clean, pages):  # noqa: F811
         second.reply(CLEAN)
         sim.result()
         running(admin)
+
+
+def test_shows_how_each_review_went(serve, clean, pages):  # noqa: F811
+    url, app = clean
+    app.register_repo("demo", "repo")
+    llm = {"max_retries": 1, "review_reasoning_effort": "high"}
+    review = {"walkthrough": False}
+    options = {"publish": True, "database": url, "pages": pages, "review": review, "llm": llm}
+    with serve(**options) as sim, rust_client(sim)() as admin, rust_client(sim)() as member:
+        sign_in(admin)
+        app.create_user("member", PASSWORD, is_admin=False)
+        sign_in(member, "member")
+
+        def shown(client):
+            return client.get("/api/activity/demo/repo/61").json()
+
+        sim.webhook(61)
+        old = sim.call()
+        sim.sha = "b" * 40
+        sim.webhook(61, "synchronize")  # Replaces the first review.
+        assert old.disconnected.wait(3)
+        sim.call().reply(CLEAN)
+        assert sim.result()["result"]["status"] == "completed"
+        (review,), (run,) = shown(admin)["reviews"], shown(admin)["runs"]
+        assert [step["name"] for step in review["steps"]] == ["reading", "review", "posting"]
+        step = review["steps"][1]
+        assert (step["model"], step["effort"], step["requests"]) == ("reviewer", "high", 1)
+        assert not step["active"] and step["tokens"] > 0
+        assert run["status"] == "cancelled" and run["steps"][-1]["name"] == "review"
+
+        sim.sha = "c" * 40
+        sim.webhook(61, "synchronize")
+        sim.call().reply(status=400)
+        sim.result()
+        assert shown(admin)["reviews"][0]["steps"][1]["error"] == "model HTTP 400"
+        for view in (shown(member)["reviews"][0], shown(member)["runs"][0]):
+            assert view["steps"] and "error" not in view
+            assert not any({"notes", "error"} & step.keys() for step in view["steps"])
+        assert shown(member)["reviews"][0]["steps"][1]["failed"]
 
 
 def limits(schema, shared):
