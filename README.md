@@ -47,6 +47,10 @@ posted to GitHub until you add `--publish`.
 
 Commands, settings and the service still use the project's earlier name, `mira`.
 
+## How it fits together
+
+![GitHub sends webhooks to the queue, which starts a review when a slot is free. The review sends the diff and files to your model, looks up package versions on OSV.dev, posts findings and a check to GitHub and stores its history in PostgreSQL. A push also updates the code index, which asks the model for summaries. The browser uses the dashboard API, and coding agents reach the same API through the MCP server. A terminal can run a single review. The queue, review, index, API and MCP server are one program.](docs/diagrams/architecture.svg)
+
 ## Origin
 
 Mithrandiff started as a fork of [Mira](https://github.com/miracodeai/mira) by the Mira

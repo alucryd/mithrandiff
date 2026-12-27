@@ -1,0 +1,33 @@
+{"schema_version":1,"diagram_type":"architecture",
+"meta":{"title":"Mithrandiff · How it fits together","locale":"en","output":"architecture.html","quality_profile":"showcase","legend":{"mode":"hidden"}},
+"components":[
+{"id":"cli","type":"external","icon":"terminal","label":"Terminal","sublabel":"mira review","pos":[42,40],"size":[190,64]},
+{"id":"github","type":"external","icon":"globe","label":"GitHub","sublabel":"Pull requests · pushes","pos":[342,40],"size":[190,64]},
+{"id":"browser","type":"external","icon":"frontend","label":"Browser","sublabel":"Dashboard","pos":[642,40],"size":[190,64]},
+{"id":"agent","type":"external","icon":"bot","label":"Coding agent","sublabel":"Any MCP client","pos":[942,40],"size":[190,64]},
+{"id":"queue","type":"backend","icon":"queue","label":"Webhooks and queue","sublabel":"Filters · limits","pos":[342,206],"size":[190,64]},
+{"id":"api","type":"backend","icon":"gateway","label":"Dashboard API","sublabel":"Accounts · settings","pos":[642,206],"size":[190,64]},
+{"id":"mcp","type":"backend","icon":"tool","label":"MCP server","sublabel":"Read-only by default","pos":[942,206],"size":[190,64]},
+{"id":"review","type":"backend","icon":"search","label":"Review","sublabel":"Passes · self-check","pos":[42,380],"size":[190,64]},
+{"id":"index","type":"backend","icon":"doc","label":"Code index","sublabel":"Files · packages","pos":[342,380],"size":[190,64]},
+{"id":"osv","type":"external","icon":"security","label":"OSV.dev","sublabel":"Known vulnerabilities","pos":[42,570],"size":[190,64]},
+{"id":"model","type":"external","icon":"ai","label":"Your model","sublabel":"OpenAI-compatible","pos":[342,570],"size":[190,64]},
+{"id":"db","type":"database","icon":"database","label":"PostgreSQL","sublabel":"Index · history","pos":[642,570],"size":[190,64]}
+],
+"boundaries":[{"kind":"region","label":"One program","wraps":["queue","api","mcp","review","index"],"pad":26}],
+"connections":[
+{"id":"hooks","from":"github","to":"queue","label":"Webhooks","variant":"emphasis"},
+{"id":"one","from":"cli","to":"review","label":"One review"},
+{"id":"start","from":"queue","to":"review","label":"Free slot","variant":"emphasis"},
+{"id":"update","from":"queue","to":"index","label":"After a push"},
+{"id":"post","from":"review","to":"github","label":"Findings, check","variant":"emphasis"},
+{"id":"ask","from":"review","to":"model","label":"Diff, files","variant":"emphasis"},
+{"id":"scan","from":"review","to":"osv","label":"Package versions"},
+{"id":"summarize","from":"index","to":"model","label":"Summaries"},
+{"id":"store","from":"index","to":"db","label":"Index"},
+{"id":"history","from":"review","to":"db","label":"History"},
+{"id":"browse","from":"browser","to":"api","label":"Browse, change"},
+{"id":"call","from":"agent","to":"mcp","label":"Tool call"},
+{"id":"same","from":"mcp","to":"api","label":"Same API"},
+{"id":"read","from":"api","to":"db","label":"Read, write"}
+]}
