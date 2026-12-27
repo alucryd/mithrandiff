@@ -119,24 +119,6 @@ export interface VulnerabilitySummary {
   unknown: number
 }
 
-export interface LearnedRuleModel {
-  id: number
-  rule_text: string
-  source_signal: string
-  category: string
-  path_pattern: string
-  sample_count: number
-  active: boolean
-  status: "pending" | "approved" | "rejected"
-  created_by: string
-  updated_at: number
-}
-
-export interface OrgLearnedRuleModel extends LearnedRuleModel {
-  owner: string
-  repo: string
-}
-
 export interface RepoEdgeModel {
   source_repo: string
   target_repo: string
@@ -227,6 +209,36 @@ export interface ReviewCommentModel {
   created_at: number
 }
 
+/** One step of a review. Only admins get the error and the notes. */
+export interface StepModel {
+  name: string
+  part: number
+  parts: number
+  active: boolean
+  duration_ms: number
+  model: string
+  effort: string
+  requests: number
+  tokens: number
+  files_read: number
+  failed: boolean
+  error?: string | null
+  notes?: string[]
+}
+
+/** A review, an index run or an answer that is waiting or running. */
+export interface WorkModel {
+  kind: "review" | "index" | "answer" | "learning"
+  owner: string
+  repo: string
+  pr_number: number | null
+  pr_title: string | null
+  duration_ms: number
+  steps: StepModel[]
+  done: number
+  total: number
+}
+
 export interface PRReplyModel {
   id: number
   author: string
@@ -241,6 +253,32 @@ export interface PRReplyModel {
 export interface ActivityReviewModel extends ReviewEventModel {
   reviewed_paths: string[]
   comments: ReviewCommentModel[]
+  /** Empty for reviews from before this was kept. */
+  steps: StepModel[]
+  dropped: DroppedFindingModel[]
+}
+
+/** A finding that was not posted, and why. */
+export interface DroppedFindingModel {
+  path: string
+  line: number
+  severity: string
+  category: string
+  title: string
+  body: string
+  confidence: number
+  by: string
+  reason: string
+}
+
+/** A review that ended without one in the list, as it stopped or failed. */
+export interface ReviewRunModel {
+  id: number
+  status: string
+  error?: string
+  steps: StepModel[]
+  duration_ms: number
+  created_at: number
 }
 
 export interface ActivityDetailModel {
@@ -252,6 +290,7 @@ export interface ActivityDetailModel {
   author_username: string
   author_avatar_url: string
   reviews: ActivityReviewModel[]
+  runs: ReviewRunModel[]
   replies: PRReplyModel[]
 }
 
@@ -277,14 +316,6 @@ export interface OrgStatsModel {
   review_stats: ReviewStatsModel
 }
 
-export interface ReviewContextModel {
-  id: number
-  title: string
-  content: string
-  created_at: number
-  updated_at: number
-}
-
 export interface OverrideModel {
   source_repo: string
   target_repo: string
@@ -302,10 +333,19 @@ export interface CustomEdgeModel {
 
 export interface RuleModel {
   id: number
+  // Both are empty if the rule applies to all repositories.
+  owner: string
+  repo: string
   title: string
   content: string
-  enabled: boolean
-  created_at: number
+  // The title and the content, as the model reads them.
+  text: string
+  state: "suggested" | "active" | "off"
+  source: string
+  category: string
+  path_pattern: string
+  sample_count: number
+  created_by: string
   updated_at: number
 }
 

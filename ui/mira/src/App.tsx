@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { BrowserRouter, Navigate, Route, Routes } from "react-router"
 
 import { DashboardLayout } from "@/components/dashboard/layout"
@@ -11,8 +11,6 @@ import { ActivityPage } from "@/pages/activity"
 import { ContributorDetailPage } from "@/pages/contributor-detail"
 import { ContributorsPage } from "@/pages/contributors"
 import { DashboardPage } from "@/pages/dashboard"
-import { LearnedRulesPage } from "@/pages/learned-rules"
-import { LearningFormPage } from "@/pages/learning-form"
 import { LoginPage } from "@/pages/login"
 import { PackagesPage } from "@/pages/packages"
 import { RepoDetailPage } from "@/pages/repo-detail"
@@ -20,6 +18,7 @@ import { RelationshipsPage } from "@/pages/relationships"
 import { ReposPage } from "@/pages/repos"
 import { SettingsPage } from "@/pages/settings"
 import { SetupPage } from "@/pages/setup"
+import { RuleFormPage } from "@/pages/rule-form"
 import { RulesPage } from "@/pages/rules"
 import { McpKeysPage } from "@/pages/mcp-keys"
 import { ChangePasswordPage } from "@/pages/change-password"
@@ -90,6 +89,7 @@ function SetupGuard({ children }: { children: React.ReactNode }) {
 function AppShell() {
   const { user } = useAuth()
   const [showInstallPopup, setShowInstallPopup] = useState(false)
+  const closeInstallPopup = useCallback(() => setShowInstallPopup(false), [])
   const [pendingUninstall, setPendingUninstall] = useState<{
     installation_id: number
     owner: string
@@ -118,7 +118,13 @@ function AppShell() {
           !cancelled &&
           repos.some((r) => r.status === "pending" && r.index_mode !== "none")
         ) {
-          setShowInstallPopup(true)
+          // A server that cannot index has no estimate. The popup's buttons
+          // would not work there.
+          const canIndex = await api.getCostEstimate().then(
+            () => true,
+            () => false,
+          )
+          if (!cancelled && canIndex) setShowInstallPopup(true)
         }
 
         // Show uninstall popup if any pending uninstalls
@@ -176,7 +182,7 @@ function AppShell() {
       )}
       <SetupModal
         open={showInstallPopup && !pendingUninstall}
-        onComplete={() => setShowInstallPopup(false)}
+        onComplete={closeInstallPopup}
       />
       <DashboardLayout />
     </>
@@ -218,9 +224,9 @@ export function App() {
           <Route path="packages" element={<PackagesPage />} />
           <Route path="relationships" element={<RelationshipsPage />} />
           <Route path="rules" element={<RulesPage />} />
-          <Route path="learnings" element={<LearnedRulesPage />} />
-          <Route path="learnings/new" element={<LearningFormPage />} />
-          <Route path="learnings/edit" element={<LearningFormPage />} />
+          <Route path="rules/new" element={<RuleFormPage />} />
+          <Route path="rules/edit" element={<RuleFormPage />} />
+          <Route path="learnings" element={<Navigate to="/rules" replace />} />
           <Route path="vulnerabilities" element={<VulnerabilitiesPage />} />
           <Route path="users" element={<UsersPage />} />
           <Route path="users/new" element={<UserFormPage />} />

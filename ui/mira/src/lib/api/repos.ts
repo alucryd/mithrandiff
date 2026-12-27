@@ -7,7 +7,6 @@ import type {
   PackageModel,
   RepoDetail,
   RepoListItem,
-  ReviewContextModel,
   ReviewEventModel,
 } from "./types"
 
@@ -81,36 +80,6 @@ export const reposApi = {
     fetchJson<ReviewEventModel[]>(
       `/api/repos/${owner}/${repo}/reviews?limit=${limit}`
     ),
-
-  // Review context
-  listContext: (owner: string, repo: string) =>
-    fetchJson<ReviewContextModel[]>(`/api/repos/${owner}/${repo}/context`),
-
-  createContext: (
-    owner: string,
-    repo: string,
-    title: string,
-    content: string
-  ) =>
-    postJson<ReviewContextModel>(`/api/repos/${owner}/${repo}/context`, {
-      title,
-      content,
-    }),
-
-  updateContext: (
-    owner: string,
-    repo: string,
-    id: number,
-    title: string,
-    content: string
-  ) =>
-    putJson<ReviewContextModel>(`/api/repos/${owner}/${repo}/context/${id}`, {
-      title,
-      content,
-    }),
-
-  deleteContext: (owner: string, repo: string, id: number) =>
-    deleteJson(`/api/repos/${owner}/${repo}/context/${id}`),
 
   // Per-repo auto-review destination-branch policy
   getBranchPolicy: (owner: string, repo: string) =>

@@ -1,16 +1,29 @@
-import { BookOpen, Globe, Pencil, Plus, Power, Trash2 } from "lucide-react"
-import { useEffect, useState } from "react"
-
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { Button } from "@/components/ui/button"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsUpDown,
+  ChevronUp,
+  Clock,
+  Lock,
+  Pencil,
+  Plus,
+  Power,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { useNavigate, useSearchParams } from "react-router"
+
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import { GitHubIcon } from "@/components/ui/github-icon"
 import { Input } from "@/components/ui/input"
+import { UserAvatar } from "@/components/ui/user-avatar"
 import {
   Select,
   SelectContent,
@@ -18,396 +31,720 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Textarea } from "@/components/ui/textarea"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui/tabs"
 import { toast } from "@/components/ui/sonner"
-import { api, type RepoListItem, type RuleModel } from "@/lib/api"
+import { api, type RuleModel } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
-import { splitRepoKey } from "@/lib/repo-key"
+import { cn } from "@/lib/utils"
 
-// ── Types ──
+const ALL_REPOS = "__all__"
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
+// Blue highlight on a filter control when it's narrowing results (matches Activity).
+const ACTIVE_FILTER = "border-blue-500 ring-1 ring-blue-500/30"
 
-interface EditingRule {
-  id?: number
-  title: string
-  content: string
+const SIGNAL_LABEL: Record<string, string> = {
+  reject_pattern: "Rejected pattern",
+  accept_pattern: "Accepted pattern",
+  human_pattern: "Human reviewer style",
+  manual: "Written by a person",
 }
 
-// ── Page ──
+type SortKey = "repo" | "rule" | "status" | "updated"
+type SortDir = "asc" | "desc"
+
+function scope(r: RuleModel) {
+  return r.repo ? `${r.owner}/${r.repo}` : "All repositories"
+}
+
+// Who added a rule: the author's avatar for written rules, a Mira mark for
+// auto-synthesized ones (no single human author).
+function AddedBy({
+  rule,
+  withName = false,
+}: {
+  rule: RuleModel
+  withName?: boolean
+}) {
+  if (rule.created_by) {
+    return (
+      <span className="flex items-center gap-1.5" title={`Added by ${rule.created_by}`}>
+        <UserAvatar seed={rule.created_by} className="h-5 w-5" />
+        {withName && <span className="truncate text-xs">{rule.created_by}</span>}
+      </span>
+    )
+  }
+  // Rules from before the lists were merged have no author.
+  if (rule.source === "manual") {
+    return <span className="text-xs text-muted-foreground">—</span>
+  }
+  return (
+    <span className="flex items-center gap-1.5" title="Synthesized by Mithrandiff">
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 ring-1 ring-primary/20">
+        <img src="/mithrandiff.svg" alt="Mithrandiff" className="brand-mark size-3.5" />
+      </span>
+      {withName && <span className="truncate text-xs text-muted-foreground">Mithrandiff</span>}
+    </span>
+  )
+}
+
+function formatDate(epochSeconds: number) {
+  if (!epochSeconds) return "—"
+  return new Date(epochSeconds * 1000).toLocaleString()
+}
+
+function relativeTime(epochSeconds: number) {
+  if (!epochSeconds) return "—"
+  const s = Math.floor(Date.now() / 1000 - epochSeconds)
+  if (s < 60) return "just now"
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ago`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h}h ago`
+  const d = Math.floor(h / 24)
+  if (d < 30) return `${d}d ago`
+  return new Date(epochSeconds * 1000).toLocaleDateString()
+}
 
 export function RulesPage() {
   useDocumentTitle("Rules")
-  // Rules feed the review prompt, so only admins may change them; everyone
-  // else gets a read-only view (the API rejects their writes with 403).
   const { user } = useAuth()
-  const canEdit = !!user?.is_admin
-  // Global rules
-  const [globalRules, setGlobalRules] = useState<RuleModel[]>([])
-  const [editingGlobal, setEditingGlobal] = useState<EditingRule | null>(null)
+  const isAdmin = !!user?.is_admin
+  const username = user?.username ?? ""
+  // Admins can edit any rule; a creator can edit their own while it's suggested.
+  const canEdit = (r: RuleModel) =>
+    isAdmin || (!!username && r.created_by === username && r.state === "suggested")
+  const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+
+  const [refreshKey, setRefreshKey] = useState(0)
+  const refresh = () => setRefreshKey((k) => k + 1)
+  // Tab lives in the URL (?tab=) so the browser back button moves between tabs.
+  const tab: "rules" | "suggested" =
+    params.get("tab") === "suggested" ? "suggested" : "rules"
+  const setTab = (t: "rules" | "suggested") => {
+    setPanelOpen(false) // switching tabs closes any open detail panel
+    const next = new URLSearchParams(params)
+    next.set("tab", t)
+    setParams(next)
+  }
+  const [query, setQuery] = useState("")
+  const [repoFilter, setRepoFilter] = useState(params.get("repo") ?? ALL_REPOS)
+  const [enabledFilter, setEnabledFilter] = useState<"all" | "active" | "off">("all")
+  const [selected, setSelected] = useState<RuleModel | null>(null)
+
+  const [panelOpen, setPanelOpen] = useState(false)
+
+  const openDetail = (r: RuleModel) => {
+    setSelected(r)
+    setPanelOpen(true)
+  }
+  const closeDetail = () => setPanelOpen(false)
 
   useEffect(() => {
-    api.listGlobalRules().then(setGlobalRules).catch(() => {})
-  }, [])
+    if (!panelOpen) return
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeDetail()
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [panelOpen])
 
-  const saveGlobal = async () => {
-    if (!editingGlobal || !editingGlobal.title.trim()) return
-    try {
-      if (editingGlobal.id) {
-        const updated = await api.updateGlobalRule(
-          editingGlobal.id,
-          editingGlobal.title,
-          editingGlobal.content,
-        )
-        setGlobalRules((prev) =>
-          prev.map((r) => (r.id === updated.id ? updated : r)),
-        )
-      } else {
-        const created = await api.createGlobalRule(
-          editingGlobal.title,
-          editingGlobal.content,
-        )
-        setGlobalRules((prev) => [created, ...prev])
+  const { data: rules, loading, error } = useAsync(
+    () => api.listRules(),
+    [refreshKey],
+  )
+
+  const decided = useMemo(
+    () => (rules ?? []).filter((r) => r.state !== "suggested"),
+    [rules],
+  )
+  const suggested = useMemo(
+    () => (rules ?? []).filter((r) => r.state === "suggested"),
+    [rules],
+  )
+
+  const repoOptions = useMemo(() => {
+    const set = new Set<string>()
+    if (repoFilter !== ALL_REPOS) set.add(repoFilter)
+    for (const r of rules ?? []) if (r.repo) set.add(scope(r))
+    return [...set].sort()
+  }, [rules, repoFilter])
+
+  const applyFilter = (list: RuleModel[]) => {
+    const q = query.trim().toLowerCase()
+    return list.filter((r) => {
+      const slug = scope(r)
+      // Rules for all repositories apply to the chosen one too.
+      if (repoFilter !== ALL_REPOS && r.repo && slug !== repoFilter) return false
+      if (enabledFilter !== "all" && r.state !== "suggested") {
+        if (r.state !== enabledFilter) return false
       }
-      setEditingGlobal(null)
-    } catch (e) {
-      toast.error("Couldn't save rule", {
-        description: e instanceof Error ? e.message : String(e),
+      if (!q) return true
+      return `${r.text} ${r.category} ${r.path_pattern} ${slug}`
+        .toLowerCase()
+        .includes(q)
+    })
+  }
+
+  const act = (fn: () => Promise<unknown>, successMsg?: string) =>
+    fn()
+      .then(() => {
+        refresh()
+        if (successMsg) toast.success(successMsg)
       })
+      .catch((e) =>
+        toast.error("Action failed", {
+          description: e instanceof Error ? e.message : String(e),
+        }),
+      )
+
+  // After approving/rejecting in the queue, advance to the next suggested rule
+  // so the admin can clear the queue without reopening the panel — close only
+  // when none are left. The next rule is computed before the API call (the
+  // list is refreshed by then) and applied once the action resolves.
+  const computeNextSuggested = () => {
+    if (!selected) return () => {}
+    const list = applyFilter(suggested)
+    const idx = list.findIndex((r) => r.id === selected.id)
+    const remaining = list.filter((r) => r.id !== selected.id)
+    const next = remaining.length ? remaining[Math.min(idx, remaining.length - 1)] : null
+    return () => {
+      if (next) setSelected(next)
+      else closeDetail()
     }
   }
 
-  const deleteGlobal = async (id: number) => {
-    await api.deleteGlobalRule(id)
-    setGlobalRules((prev) => prev.filter((r) => r.id !== id))
+  // Panel actions operate on the selected rule.
+  const setState = (state: "active" | "off") => {
+    if (!selected) return
+    const suggested = selected.state === "suggested"
+    const done = suggested
+      ? state === "active"
+        ? "Approved"
+        : "Rejected"
+      : state === "active"
+        ? "Turned on"
+        : "Turned off"
+    const next = suggested
+      ? computeNextSuggested()
+      : () => setSelected({ ...selected, state })
+    act(() => api.setRuleState(selected.id, state).then(next), done)
+  }
+  // Suggested rules are neither active nor off, so only offer it there.
+  const showEnabledFilter = !isAdmin || tab === "rules"
+
+  const filters = (
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="relative flex-1">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          aria-label="Filter rules"
+          placeholder="Filter rules…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className={cn("pl-8", query && ACTIVE_FILTER)}
+        />
+      </div>
+      {showEnabledFilter && (
+        <Select
+          value={enabledFilter}
+          onValueChange={(v) => setEnabledFilter(v as "all" | "active" | "off")}
+        >
+          <SelectTrigger className={cn("sm:w-40", enabledFilter !== "all" && ACTIVE_FILTER)}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="off">Off</SelectItem>
+          </SelectContent>
+        </Select>
+      )}
+      <Select value={repoFilter} onValueChange={setRepoFilter}>
+        <SelectTrigger className={cn("sm:w-64", repoFilter !== ALL_REPOS && ACTIVE_FILTER)}>
+          <SelectValue placeholder="All repos" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ALL_REPOS}>All repos</SelectItem>
+          {repoOptions.map((r) => (
+            <SelectItem key={r} value={r}>
+              <span className="flex items-center gap-1.5">
+                <GitHubIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                {r}
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={refresh}
+        disabled={loading}
+        title="Refresh"
+        aria-label="Refresh rules"
+      >
+        <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
+        Refresh
+      </Button>
+    </div>
+  )
+
+  const firstLoad = loading && !rules
+  const selectedKey = selected ? selected.id : null
+
+  return (
+    // Full-height: only the table body scrolls, not the whole page.
+    <div className="flex h-[calc(100svh-3rem)] flex-col gap-4 overflow-hidden p-6">
+      <div className="flex shrink-0 items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Rules</h1>
+          <p className="text-sm text-muted-foreground">
+            What reviews follow, for all repositories or for one. Mithrandiff suggests
+            more from your team's feedback, and an admin decides which apply.
+          </p>
+        </div>
+        <Button size="sm" onClick={() => 
+            navigate(
+              repoFilter === ALL_REPOS
+                ? "/rules/new"
+                : `/rules/new?repo=${encodeURIComponent(repoFilter)}`,
+            )
+}>
+          <Plus className="mr-1 h-4 w-4" /> Add rule
+        </Button>
+      </div>
+
+      {firstLoad ? (
+        <div className="text-sm text-muted-foreground">Loading…</div>
+      ) : error ? (
+        <div className="text-sm text-destructive">
+          Couldn't load rules: {error}
+        </div>
+      ) : (
+        <Tabs
+          value={tab}
+          onValueChange={(v) => setTab(v as "rules" | "suggested")}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <TabsList className="shrink-0">
+            <TabsTrigger value="rules">
+              Rules
+              <Badge variant="secondary" className="ml-2 tabular-nums">
+                {decided.length}
+              </Badge>
+            </TabsTrigger>
+            <TabsTrigger value="suggested">
+              Suggested
+              <Badge
+                variant={suggested.length ? "default" : "secondary"}
+                className="ml-2 tabular-nums"
+              >
+                {suggested.length}
+              </Badge>
+            </TabsTrigger>
+          </TabsList>
+
+          <div className="mt-4 shrink-0">{filters}</div>
+
+          <TabsContent
+            value="rules"
+            className="mt-3 flex min-h-0 flex-1 flex-col gap-2"
+          >
+            {isAdmin && suggested.length > 0 && (
+              <button
+                onClick={() => setTab("suggested")}
+                className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-400"
+              >
+                <Clock className="h-3 w-3 shrink-0" />
+                <span>
+                  <span className="font-medium">{suggested.length}</span> awaiting
+                  approval
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+              </button>
+            )}
+            <RulesTable
+              rows={applyFilter(decided)}
+              onSelect={openDetail}
+              selectedKey={panelOpen ? selectedKey : null}
+              resetKey={`rules|${query}|${repoFilter}|${enabledFilter}`}
+            />
+          </TabsContent>
+
+          <TabsContent
+            value="suggested"
+            className="mt-3 flex min-h-0 flex-1 flex-col gap-2"
+          >
+            {!isAdmin && (
+              <div className="flex items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
+                <Lock className="h-3 w-3 shrink-0" />
+                Only admins can approve rules.
+              </div>
+            )}
+            <RulesTable
+              rows={applyFilter(suggested)}
+              onSelect={openDetail}
+              selectedKey={panelOpen ? selectedKey : null}
+              resetKey={`suggested|${query}|${repoFilter}|${enabledFilter}`}
+            />
+          </TabsContent>
+        </Tabs>
+      )}
+
+      {/* Detail side panel */}
+      <div
+        aria-hidden={!panelOpen}
+        className={cn(
+          "fixed right-0 top-12 bottom-0 z-30 flex w-full max-w-[560px] flex-col border-l bg-background shadow-2xl transition-transform duration-300 ease-in-out",
+          panelOpen ? "translate-x-0" : "pointer-events-none translate-x-full",
+        )}
+      >
+        {selected && (
+          <>
+            <div className="flex items-center justify-between gap-3 border-b p-6">
+              <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground">
+                <GitHubIcon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {scope(selected)}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <StatusBadge rule={selected} />
+                <Button variant="ghost" size="icon-sm" onClick={closeDetail} aria-label="Close">
+                  <X />
+                </Button>
+              </div>
+            </div>
+
+            {(isAdmin || canEdit(selected)) && (
+              <div className="flex flex-wrap gap-2 border-b bg-muted/30 p-4">
+                {isAdmin && selected.state === "suggested" ? (
+                  <>
+                    <Button onClick={() => setState("active")}>
+                      <Check className="mr-1 h-4 w-4" /> Approve
+                    </Button>
+                    <Button variant="outline" onClick={() => setState("off")}>
+                      <X className="mr-1 h-4 w-4" /> Reject
+                    </Button>
+                  </>
+                ) : isAdmin ? (
+                  <Button
+                    variant={selected.state === "active" ? "outline" : "default"}
+                    onClick={() =>
+                      setState(selected.state === "active" ? "off" : "active")
+                    }
+                  >
+                    <Power className="mr-1 h-4 w-4" />
+                    {selected.state === "active" ? "Turn off" : "Turn on"}
+                  </Button>
+                ) : null}
+                {canEdit(selected) && (
+                  <Button variant="outline" onClick={() => navigate(`/rules/edit?id=${selected.id}`)}>
+                    <Pencil className="mr-1 h-4 w-4" /> Edit
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <div className="flex-1 space-y-6 overflow-y-auto p-6">
+              <div>
+                <h3 className="mb-2 text-xs font-medium uppercase text-muted-foreground">
+                  {selected.title || "Rule"}
+                </h3>
+                <p className="whitespace-pre-wrap text-sm">{selected.content}</p>
+              </div>
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+                <Meta label="Applies to" value={scope(selected)} />
+                <Meta label="Category" value={selected.category || "—"} />
+                <Meta label="Path pattern" value={selected.path_pattern || "Any"} />
+                <Meta
+                  label="Source"
+                  value={SIGNAL_LABEL[selected.source] ?? selected.source}
+                />
+                <Meta label="Samples" value={String(selected.sample_count)} />
+                <Meta label="Updated" value={formatDate(selected.updated_at)} />
+                <div>
+                  <dt className="text-xs text-muted-foreground">Added by</dt>
+                  <dd className="mt-1">
+                    <AddedBy rule={selected} withName />
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Meta({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="text-sm font-medium">{value}</dd>
+    </div>
+  )
+}
+
+function sortValue(r: RuleModel, key: SortKey): string | number {
+  switch (key) {
+    case "repo":
+      return scope(r).toLowerCase()
+    case "rule":
+      return r.text.toLowerCase()
+    case "status":
+      return r.state
+    case "updated":
+      return r.updated_at
+  }
+}
+
+function RulesTable({
+  rows,
+  onSelect,
+  selectedKey,
+  resetKey,
+}: {
+  rows: RuleModel[]
+  onSelect: (r: RuleModel) => void
+  selectedKey: number | null
+  resetKey: string
+}) {
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({
+    key: "updated",
+    dir: "desc",
+  })
+  const [page, setPage] = useState(0)
+  const [pageSize, setPageSize] = useState(20)
+
+  const pageKey = JSON.stringify([resetKey, sort.key, sort.dir, pageSize])
+  const [prevPageKey, setPrevPageKey] = useState(pageKey)
+  if (prevPageKey !== pageKey) {
+    setPrevPageKey(pageKey)
+    setPage(0)
   }
 
-  const toggleGlobal = async (id: number) => {
-    const updated = await api.toggleGlobalRule(id)
-    setGlobalRules((prev) =>
-      prev.map((r) => (r.id === updated.id ? updated : r)),
+  const toggleSort = (key: SortKey) =>
+    setSort((s) =>
+      s.key === key
+        ? { key, dir: s.dir === "asc" ? "desc" : "asc" }
+        : { key, dir: "asc" },
+    )
+
+  const sorted = useMemo(() => {
+    const dir = sort.dir === "asc" ? 1 : -1
+    return [...rows].sort((a, b) => {
+      const av = sortValue(a, sort.key)
+      const bv = sortValue(b, sort.key)
+      if (av < bv) return -1 * dir
+      if (av > bv) return 1 * dir
+      return a.id - b.id // stable tiebreaker
+    })
+  }, [rows, sort])
+
+  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize))
+  const safePage = Math.min(page, totalPages - 1)
+  const paged = sorted.slice(safePage * pageSize, safePage * pageSize + pageSize)
+  const rangeStart = sorted.length === 0 ? 0 : safePage * pageSize + 1
+  const rangeEnd = Math.min(sorted.length, safePage * pageSize + pageSize)
+
+  if (rows.length === 0) {
+    return (
+      <Card className="flex min-h-0 flex-1 flex-col">
+        <CardContent className="flex flex-1 flex-col items-center justify-center gap-2 py-12 text-center">
+          <BookOpen className="h-8 w-8 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">No rules here.</p>
+        </CardContent>
+      </Card>
     )
   }
 
-  // Per-repo rules
-  const { data: repos } = useAsync(api.listRepos, [])
-  const [selectedRepo, setSelectedRepo] = useState<string>("")
-  const [repoRules, setRepoRules] = useState<RuleModel[]>([])
-  const [editingRepo, setEditingRepo] = useState<EditingRule | null>(null)
-  // Drop the previous repo's rules as soon as the selection changes.
-  const [rulesRepo, setRulesRepo] = useState(selectedRepo)
-  if (rulesRepo !== selectedRepo) {
-    setRulesRepo(selectedRepo)
-    setRepoRules([])
-  }
-
-  useEffect(() => {
-    if (!selectedRepo) return
-    const repoKey = splitRepoKey(selectedRepo)
-    if (!repoKey) return
-    const [owner, repo] = repoKey
-    let cancelled = false
-    api
-      .listRepoRules(owner, repo)
-      .then((rules) => {
-        if (!cancelled) setRepoRules(rules)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [selectedRepo])
-
-  const saveRepo = async () => {
-    if (!editingRepo || !editingRepo.title.trim() || !selectedRepo) return
-    const repoKey = splitRepoKey(selectedRepo)
-    if (!repoKey) {
-      toast.error("Invalid repository key")
-      return
-    }
-    const [owner, repo] = repoKey
-    try {
-      if (editingRepo.id) {
-        const updated = await api.updateRepoRule(
-          owner,
-          repo,
-          editingRepo.id,
-          editingRepo.title,
-          editingRepo.content,
-        )
-        setRepoRules((prev) =>
-          prev.map((r) => (r.id === updated.id ? updated : r)),
-        )
-      } else {
-        const created = await api.createRepoRule(
-          owner,
-          repo,
-          editingRepo.title,
-          editingRepo.content,
-        )
-        setRepoRules((prev) => [created, ...prev])
-      }
-      setEditingRepo(null)
-    } catch (e) {
-      toast.error("Couldn't save rule", {
-        description: e instanceof Error ? e.message : String(e),
-      })
-    }
-  }
-
-  const deleteRepo = async (id: number) => {
-    if (!selectedRepo) return
-    const repoKey = splitRepoKey(selectedRepo)
-    if (!repoKey) {
-      toast.error("Invalid repository key")
-      return
-    }
-    const [owner, repo] = repoKey
-    await api.deleteRepoRule(owner, repo, id)
-    setRepoRules((prev) => prev.filter((r) => r.id !== id))
-  }
-
   return (
-    <div className="space-y-6 p-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Custom Rules</h1>
-        <p className="text-sm text-muted-foreground">
-          Define review rules that Mira follows when reviewing code. Global
-          rules apply to all repos. Per-repo rules apply to a single repo.
-          {!canEdit && " Only admins can change them."}
-        </p>
+    <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+      <div className="themed-scrollbar min-h-0 flex-1 overflow-auto">
+        <Table
+          className="table-fixed"
+          containerClassName="overflow-x-visible overflow-y-visible"
+        >
+          <TableHeader className="sticky top-0 z-10 bg-background shadow-[0_1px_0_0_var(--border)]">
+            <TableRow>
+            <SortHead label="Applies to" sortKey="repo" sort={sort} onSort={toggleSort} className="w-56" />
+            <SortHead label="Rule" sortKey="rule" sort={sort} onSort={toggleSort} />
+            <SortHead label="Status" sortKey="status" sort={sort} onSort={toggleSort} className="w-28" />
+            <TableHead className="w-40">Created by</TableHead>
+            <SortHead label="Updated" sortKey="updated" sort={sort} onSort={toggleSort} className="w-28" />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {paged.map((r) => {
+            const disabled = r.state === "off"
+            return (
+              <TableRow
+                key={r.id}
+                data-active={selectedKey === r.id}
+                className="cursor-pointer data-[active=true]:bg-muted/60"
+                onClick={() => onSelect(r)}
+              >
+                <TableCell className="whitespace-nowrap align-top font-mono text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1.5">
+                    <GitHubIcon className="h-3.5 w-3.5 shrink-0" />
+                    {scope(r)}
+                  </span>
+                </TableCell>
+                <TableCell className="align-top">
+                  {/* table-fixed gives this column the leftover width; the text
+                      truncates to it (with an ellipsis) and adapts on resize. */}
+                  <div
+                    className={cn(
+                      "line-clamp-2 break-words text-sm",
+                      disabled && "opacity-50",
+                    )}
+                  >
+                    {r.text}
+                  </div>
+                  {(r.category || r.path_pattern) && (
+                    <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                      {r.category}
+                      {r.path_pattern ? ` · ${r.path_pattern}` : ""}
+                    </div>
+                  )}
+                </TableCell>
+                <TableCell className="align-top">
+                  <StatusBadge rule={r} />
+                </TableCell>
+                <TableCell className="align-top">
+                  <AddedBy rule={r} withName />
+                </TableCell>
+                <TableCell
+                  className="align-top whitespace-nowrap text-xs text-muted-foreground"
+                  title={formatDate(r.updated_at)}
+                >
+                  {relativeTime(r.updated_at)}
+                </TableCell>
+              </TableRow>
+            )
+          })}
+          </TableBody>
+        </Table>
       </div>
 
-      {/* Global Rules */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle>Global Rules</CardTitle>
-              <CardDescription>
-                Apply to all repositories in your organization
-              </CardDescription>
-            </div>
-            {canEdit && (
-              <Button
-                size="sm"
-                onClick={() => setEditingGlobal({ title: "", content: "" })}
-              >
-                <Plus className="mr-1 h-3 w-3" /> Add
-              </Button>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent>
-          <>
-            {editingGlobal && (
-              <RuleForm
-                editing={editingGlobal}
-                setEditing={setEditingGlobal}
-                onSave={saveGlobal}
-              />
-            )}
-            {globalRules.length > 0 ? (
-                <div className="space-y-4">
-                  {globalRules.map((rule) => (
-                    <RuleItem
-                      key={rule.id}
-                      rule={rule}
-                      icon={<Globe className="h-4 w-4" />}
-                      readOnly={!canEdit}
-                      onEdit={() =>
-                        setEditingGlobal({
-                          id: rule.id,
-                          title: rule.title,
-                          content: rule.content,
-                        })
-                      }
-                      onDelete={() => deleteGlobal(rule.id)}
-                      onToggle={() => toggleGlobal(rule.id)}
-                    />
-                  ))}
-                </div>
-            ) : !editingGlobal ? (
-              <p className="text-sm text-muted-foreground">
-                No global rules yet. Add one to enforce standards across all repos.
-              </p>
-            ) : null}
-          </>
-        </CardContent>
-      </Card>
-
-      {/* Per-Repo Rules */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle>Per-Repo Rules</CardTitle>
-              <CardDescription>
-                Rules scoped to a specific repository
-              </CardDescription>
-            </div>
-            {canEdit && (
-              <Button
-                size="sm"
-                disabled={!selectedRepo}
-                onClick={() => setEditingRepo({ title: "", content: "" })}
-              >
-                <Plus className="mr-1 h-3 w-3" /> Add
-              </Button>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="mb-4">
-            <Select value={selectedRepo} onValueChange={setSelectedRepo}>
-              <SelectTrigger className="w-72">
-                <SelectValue placeholder="Select a repository..." />
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-2 text-xs text-muted-foreground">
+        <div className="flex items-center gap-3">
+          <span>
+            {rangeStart}–{rangeEnd} of {sorted.length}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <span>Rows:</span>
+            <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+              <SelectTrigger className="h-7 w-[4.25rem] text-xs">
+                <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {(repos ?? []).map((r: RepoListItem) => (
-                  <SelectItem key={`${r.owner}/${r.repo}`} value={`${r.owner}/${r.repo}`}>
-                    {r.owner}/{r.repo}
+                {PAGE_SIZE_OPTIONS.map((n) => (
+                  <SelectItem key={n} value={String(n)}>
+                    {n}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
-          {selectedRepo && editingRepo && (
-            <RuleForm
-              editing={editingRepo}
-              setEditing={setEditingRepo}
-              onSave={saveRepo}
-            />
-          )}
-          {selectedRepo && repoRules.length > 0 ? (
-            <div className="space-y-4">
-              {repoRules.map((rule) => (
-                <RuleItem
-                  key={rule.id}
-                  rule={rule}
-                  icon={<BookOpen className="h-4 w-4" />}
-                  readOnly={!canEdit}
-                  onEdit={() =>
-                    setEditingRepo({
-                      id: rule.id,
-                      title: rule.title,
-                      content: rule.content,
-                    })
-                  }
-                  onDelete={() => deleteRepo(rule.id)}
-                />
-              ))}
-            </div>
-          ) : selectedRepo && !editingRepo ? (
-            <p className="text-sm text-muted-foreground">
-              No rules for this repo yet.
-            </p>
-          ) : !selectedRepo ? (
-            <p className="text-sm text-muted-foreground">
-              Select a repository to manage its rules.
-            </p>
-          ) : null}
-        </CardContent>
-      </Card>
-    </div>
-  )
-}
-
-// ── Shared components ──
-
-function RuleForm({
-  editing,
-  setEditing,
-  onSave,
-}: {
-  editing: EditingRule
-  setEditing: (e: EditingRule | null) => void
-  onSave: () => void
-}) {
-  return (
-    <div className="mb-6 space-y-3 rounded-lg border p-4">
-      <Input
-        placeholder="Rule title (e.g. No raw SQL queries)"
-        value={editing.title}
-        onChange={(e) => setEditing({ ...editing, title: e.target.value })}
-      />
-      <Textarea
-        className="min-h-[120px] font-mono text-sm"
-        placeholder="Rule description — tell Mira what to look for or avoid..."
-        value={editing.content}
-        onChange={(e) => setEditing({ ...editing, content: e.target.value })}
-      />
-      <div className="flex gap-2">
-        <Button size="sm" onClick={onSave} disabled={!editing.title.trim()}>
-          Save
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>
-          Cancel
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function RuleItem({
-  rule,
-  icon,
-  readOnly,
-  onEdit,
-  onDelete,
-  onToggle,
-}: {
-  rule: RuleModel
-  icon: React.ReactNode
-  readOnly?: boolean
-  onEdit: () => void
-  onDelete: () => void
-  onToggle?: () => void
-}) {
-  return (
-    <div
-      className={`flex items-start ${!rule.enabled ? "opacity-50" : ""}`}
-    >
-      <Avatar className="mt-0.5 h-9 w-9">
-        <AvatarFallback className="text-xs">{icon}</AvatarFallback>
-      </Avatar>
-      <div className="ml-4 min-w-0 flex-1 space-y-1">
-        <p className="text-sm font-medium leading-none">{rule.title}</p>
-        <pre className="whitespace-pre-wrap text-sm text-muted-foreground">
-          {rule.content.slice(0, 200)}
-          {rule.content.length > 200 && "..."}
-        </pre>
-      </div>
-      {!readOnly && (
-        <div className="ml-4 flex gap-1">
-          {onToggle && (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-8 w-8"
-              onClick={onToggle}
-              title={rule.enabled ? "Disable" : "Enable"}
-            >
-              <Power className={`h-3 w-3 ${rule.enabled ? "text-green-500" : "text-muted-foreground"}`} />
-            </Button>
-          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="tabular-nums">
+            Page {safePage + 1} / {totalPages}
+          </span>
           <Button
-            size="icon"
-            variant="ghost"
-            className="h-8 w-8"
-            onClick={onEdit}
+            variant="outline"
+            size="icon-sm"
+            onClick={() => setPage((p) => Math.max(0, p - 1))}
+            disabled={safePage === 0}
+            aria-label="Previous page"
           >
-            <Pencil className="h-3 w-3" />
+            <ChevronLeft />
           </Button>
           <Button
-            size="icon"
-            variant="ghost"
-            className="h-8 w-8"
-            onClick={onDelete}
+            variant="outline"
+            size="icon-sm"
+            onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+            disabled={safePage >= totalPages - 1}
+            aria-label="Next page"
           >
-            <Trash2 className="h-3 w-3" />
+            <ChevronRight />
           </Button>
         </div>
-      )}
-    </div>
+      </div>
+    </Card>
+  )
+}
+
+function StatusBadge({ rule }: { rule: RuleModel }) {
+  const [label, style] = {
+    suggested: [
+      "Suggested",
+      "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+    ],
+    active: [
+      "Active",
+      "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+    ],
+    off: ["Off", "text-muted-foreground"],
+  }[rule.state]
+  return (
+    <Badge variant="outline" className={style}>
+      {label}
+    </Badge>
+  )
+}
+
+function SortHead({
+  label,
+  sortKey,
+  sort,
+  onSort,
+  className,
+}: {
+  label: string
+  sortKey: SortKey
+  sort: { key: SortKey; dir: SortDir }
+  onSort: (key: SortKey) => void
+  className?: string
+}) {
+  const active = sort.key === sortKey
+  const Icon = active ? (sort.dir === "asc" ? ChevronUp : ChevronDown) : ChevronsUpDown
+  return (
+    <TableHead className={className}>
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        aria-label={`Sort by ${label}`}
+        className={cn(
+          "inline-flex items-center gap-1 transition-colors hover:text-foreground",
+          active ? "text-foreground" : "text-muted-foreground",
+        )}
+      >
+        {label}
+        <Icon
+          className={cn(
+            "h-3.5 w-3.5",
+            active ? "text-foreground" : "text-muted-foreground/50",
+          )}
+        />
+      </button>
+    </TableHead>
   )
 }

@@ -1,0 +1,27 @@
+# Trusted deployment config for an isolated test repository. Replace the model ID.
+llm:
+  provider: openai
+  api_style: chat
+  base_url: http://127.0.0.1:8080/v1
+  model: replace-with-your-model-id  # Write local/org/name if the ID is org/name.
+  # fallback_model: other-model  # When the model above stays unavailable.
+  api_key_env: ""  # Or the name of the environment variable holding the key.
+  max_context_tokens: 16384
+  max_tokens: 2048
+  # review_reasoning_effort: medium  # Or low, high, xhigh, max, off. Uses up max_tokens.
+  # security_model: other-model  # For the security pass. Defaults to the review model.
+  # indexing_model: other-model  # For the code index. Defaults to model.
+  request_timeout: 120
+  max_retries: 2
+  retry_min_wait: 2
+  retry_max_wait: 30
+review:
+  max_concurrent_reviews: 1
+  max_concurrent_chunks: 1
+  review_on_synchronize: true
+  min_merge_confidence: 0  # Set to 1–5 for a minimum passing score.
+  # walkthrough: true    # Defaults on for --publish or an enabled gate.
+index:
+  llm_concurrency: 1  # Model requests at once while indexing. Defaults to 8.
+filter:
+  allowed_base_branches: [main]

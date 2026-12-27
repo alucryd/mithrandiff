@@ -7,7 +7,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/lib/auth-context"
@@ -43,40 +42,48 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <Card className="w-full max-w-sm">
+    <div className="valley flex min-h-svh items-center justify-center p-4">
+      <Card className="w-full max-w-sm gap-6 px-3 py-8 shadow-xl shadow-black/10 sm:px-5">
         <CardHeader className="text-center">
-          <img src="/logo.png" alt="Mira" className="mx-auto mb-2 hidden h-10 w-10 dark:block" />
-          <img src="/logo-light.png" alt="Mira" className="mx-auto mb-2 h-10 w-10 dark:hidden" />
-          <CardTitle className="text-xl">Sign in to Mira</CardTitle>
-          <CardDescription>
-            Enter your credentials to continue
+          <img src="/mithrandiff.svg" alt="" className="brand-mark mx-auto mb-2 w-16" />
+          <h1 className="text-3xl font-bold text-primary">
+            <span className="sr-only">Sign in to </span>Mithrandiff
+          </h1>
+          <CardDescription className="flex items-center justify-center gap-3 text-sm before:h-px before:w-8 before:bg-chart-2 after:h-px after:w-8 after:bg-chart-2">
+            Bugs shall not pass.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
+              <label htmlFor="username" className="block text-sm font-medium">Username</label>
               <Input
-                placeholder="Username"
+                id="username"
+                type="text"
+                autoComplete="username"
+                className="h-10 px-3 text-base md:text-sm"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 autoFocus
               />
             </div>
             <div className="space-y-2">
+              <label htmlFor="password" className="block text-sm font-medium">Password</label>
               <Input
+                id="password"
                 type="password"
-                placeholder="Password"
+                autoComplete="current-password"
+                className="h-10 px-3 text-base md:text-sm"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
             </div>
             {error && (
-              <p className="text-sm text-destructive">{error}</p>
+              <p role="alert" className="text-sm text-destructive">{error}</p>
             )}
             <Button
               type="submit"
-              className="w-full"
+              className="mt-2 h-10 w-full text-sm"
               disabled={submitting || !username || !password}
             >
               {submitting ? "Signing in..." : "Sign in"}

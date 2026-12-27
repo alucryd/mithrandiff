@@ -1,0 +1,93 @@
+"""Build the Rust preview once for end-to-end comparisons."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).parent
+
+
+def renamed(answer):
+    """What Python says, with our name in it."""
+    if isinstance(answer, str):
+        return re.sub(r"\bMira\b", "Mithrandiff", answer)
+    if isinstance(answer, dict):
+        return {key: renamed(value) for key, value in answer.items()}
+    if isinstance(answer, (list, tuple)):
+        return type(answer)(map(renamed, answer))
+    return answer
+
+
+@pytest.fixture(scope="session")
+def mira():
+    result = subprocess.run(
+        ["cargo", "build", "--locked", "--message-format=json", "-p", "mira-cli"],
+        cwd=HERE.parent,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    return next(
+        item["executable"]
+        for item in map(json.loads, result.stdout.splitlines())
+        if item.get("executable") and item["target"]["name"] == "mira"
+    )
+
+
+def upgrade(mira, root, url, **env):
+    """Start the server once, which creates or updates the tables. Returns its messages."""
+    config = root / "upgrade.yaml"
+    config.write_text("llm: {base_url: 'http://127.0.0.1:9/v1', model: test}")
+    secrets = {"MIRA_GIT_TOKEN": "x", "MIRA_WEBHOOK_SECRET": "x", "DATABASE_URL": url}
+    lines = []
+    with subprocess.Popen(
+        [mira, "serve", "--port", "0", "--config", str(config)],
+        env=secrets | env,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as run:
+        for line in run.stderr:
+            lines.append(line)
+            if "listening on" in line:
+                run.terminate()
+    return "".join(lines)
+
+
+@pytest.fixture(scope="module")
+def database(mira):
+    """A throwaway PostgreSQL cluster holding Python's tables, taken over by Rust.
+
+    Each file has its own, because the files use the same pull request numbers.
+    """
+    installed = sorted(Path("/usr/lib/postgresql").glob("*/bin/initdb"))
+    initdb = shutil.which("initdb") or (str(installed[-1]) if installed else None)
+    if not initdb:
+        if os.environ.get("CI"):
+            pytest.fail("PostgreSQL is required in CI")
+        pytest.skip("PostgreSQL server binaries are not installed")
+    pg_ctl = str(Path(initdb).with_name("pg_ctl"))
+    # A short path keeps the socket below the 107 byte limit.
+    root = Path(tempfile.mkdtemp(prefix="mira-pg-", dir="/tmp"))
+    data = str(root / "data")
+    subprocess.run([initdb, "-D", data, "-U", "mira", "-A", "trust", "-N"], check=True, stdout=-3)
+    options = f"-c listen_addresses='' -c unix_socket_directories='{root}' -c fsync=off"
+    log = str(root / "log")
+    subprocess.run([pg_ctl, "-D", data, "-l", log, "-o", options, "-w", "start"], check=True)
+    try:
+        url = f"postgresql://mira@localhost/postgres?host={root}"
+        from mira.dashboard.db import AppDatabase
+        from mira.index.pg_store import PgIndexStore
+
+        app = AppDatabase(url, admin_password="synthetic")
+        index = PgIndexStore("demo", "repo", url)
+        assert "listening on" in upgrade(mira, root, url)
+        yield url, app, index
+    finally:
+        subprocess.run([pg_ctl, "-D", data, "-m", "immediate", "stop"], check=True)
+        shutil.rmtree(root)

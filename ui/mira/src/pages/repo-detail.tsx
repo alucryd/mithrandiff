@@ -2,10 +2,7 @@ import {
   ArrowLeft,
   BookOpen,
   Loader2,
-  Pencil,
-  Plus,
   RefreshCw,
-  Trash2,
   X,
 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
@@ -23,10 +20,8 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Textarea } from "@/components/ui/textarea"
 import { DependenciesTable } from "@/components/dashboard/dependencies-table"
-import { api, type BaseBranchPolicy, type ReviewContextModel } from "@/lib/api"
-import { useAuth } from "@/lib/auth-context"
+import { api, type BaseBranchPolicy } from "@/lib/api"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 import { splitRepoKey } from "@/lib/repo-key"
 
@@ -84,56 +79,6 @@ function RepoDetailPageContent({
         .catch(() => [] as never),
     [owner, repo],
   )
-  const [contextEntries, setContextEntries] = useState<ReviewContextModel[]>([])
-  const [contextLoaded, setContextLoaded] = useState(false)
-  // Context goes straight into the review prompt, so only admins may change
-  // it (the API rejects other users' writes with 403).
-  const { user } = useAuth()
-  const canEditContext = !!user?.is_admin
-  const [editingCtx, setEditingCtx] = useState<{
-    id?: number
-    title: string
-    content: string
-  } | null>(null)
-
-  if (!contextLoaded && owner && repo) {
-    api
-      .listContext(owner, repo)
-      .then(setContextEntries)
-      .finally(() => setContextLoaded(true))
-  }
-
-  const saveContext = async () => {
-    if (!editingCtx || !owner || !repo) return
-    if (editingCtx.id) {
-      const updated = await api.updateContext(
-        owner,
-        repo,
-        editingCtx.id,
-        editingCtx.title,
-        editingCtx.content,
-      )
-      setContextEntries((prev) =>
-        prev.map((e) => (e.id === updated.id ? updated : e)),
-      )
-    } else {
-      const created = await api.createContext(
-        owner,
-        repo,
-        editingCtx.title,
-        editingCtx.content,
-      )
-      setContextEntries((prev) => [...prev, created])
-    }
-    setEditingCtx(null)
-  }
-
-  const deleteCtx = async (id: number) => {
-    if (!owner || !repo) return
-    await api.deleteContext(owner, repo, id)
-    setContextEntries((prev) => prev.filter((e) => e.id !== id))
-  }
-
   const [indexing, setIndexing] = useState(false)
   const [indexStatus, setIndexStatus] = useState("")
   const [cancelling, setCancelling] = useState(false)
@@ -312,6 +257,12 @@ function RepoDetailPageContent({
           </p>
         </div>
         <div className="flex gap-2">
+          <Button size="sm" variant="outline" asChild>
+            <Link to={`/rules?repo=${encodeURIComponent(`${owner}/${repo}`)}`}>
+              <BookOpen className="mr-1 h-3 w-3" />
+              Rules
+            </Link>
+          </Button>
           {indexing ? (
             <Button
               size="sm"
@@ -401,7 +352,6 @@ function RepoDetailPageContent({
       <Tabs defaultValue="files">
         <TabsList>
           <TabsTrigger value="files">Files</TabsTrigger>
-          <TabsTrigger value="context">Review Context</TabsTrigger>
           <TabsTrigger value="policy">Review Policy</TabsTrigger>
           <TabsTrigger value="dependencies">Dependencies</TabsTrigger>
           <TabsTrigger value="blast">Blast Radius</TabsTrigger>
@@ -444,126 +394,6 @@ function RepoDetailPageContent({
                   </div>
                 ))}
               </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* Review Context */}
-        <TabsContent value="context">
-          <Card>
-            <CardHeader>
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <CardTitle>Review Context</CardTitle>
-                    <Badge variant="secondary" className="tabular-nums">
-                      {contextEntries.length}
-                    </Badge>
-                  </div>
-                  <CardDescription>
-                    Docs, guidelines, and API contracts injected into PR
-                    reviews for this repo
-                  </CardDescription>
-                </div>
-                {canEditContext && (
-                  <Button
-                    size="sm"
-                    onClick={() => setEditingCtx({ title: "", content: "" })}
-                  >
-                    <Plus className="mr-1 h-3 w-3" /> Add
-                  </Button>
-                )}
-              </div>
-            </CardHeader>
-            <CardContent>
-              {editingCtx && (
-                <div className="mb-6 space-y-3 rounded-lg border p-4">
-                  <Input
-                    placeholder="Title (e.g. Architecture Overview)"
-                    value={editingCtx.title}
-                    onChange={(e) =>
-                      setEditingCtx({ ...editingCtx, title: e.target.value })
-                    }
-                  />
-                  <Textarea
-                    className="min-h-[150px] font-mono text-sm"
-                    placeholder="Markdown content..."
-                    value={editingCtx.content}
-                    onChange={(e) =>
-                      setEditingCtx({ ...editingCtx, content: e.target.value })
-                    }
-                  />
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      onClick={saveContext}
-                      disabled={!editingCtx.title.trim()}
-                    >
-                      Save
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setEditingCtx(null)}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                </div>
-              )}
-              {contextEntries.length > 0 ? (
-                <div className="space-y-6">
-                  {contextEntries.map((entry) => (
-                    <div key={entry.id} className="flex items-start">
-                      <Avatar className="mt-0.5 h-9 w-9">
-                        <AvatarFallback className="text-xs">
-                          <BookOpen className="h-4 w-4" />
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="ml-4 min-w-0 flex-1 space-y-1">
-                        <p className="text-sm font-medium leading-none">
-                          {entry.title}
-                        </p>
-                        <pre className="whitespace-pre-wrap text-sm text-muted-foreground">
-                          {entry.content.slice(0, 200)}
-                          {entry.content.length > 200 && "..."}
-                        </pre>
-                      </div>
-                      {canEditContext && (
-                        <div className="ml-4 flex gap-1">
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() =>
-                              setEditingCtx({
-                                id: entry.id,
-                                title: entry.title,
-                                content: entry.content,
-                              })
-                            }
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </Button>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => deleteCtx(entry.id)}
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ) : !editingCtx ? (
-                <p className="text-sm text-muted-foreground">
-                  No context yet. Add architecture docs or coding guidelines
-                  to improve review quality on this repo.
-                </p>
-              ) : null}
             </CardContent>
           </Card>
         </TabsContent>
@@ -690,7 +520,7 @@ function RepoDetailPageContent({
               <CardTitle>Dependencies</CardTitle>
               <CardDescription>
                 Packages declared in package.json, requirements.txt,
-                pyproject.toml, go.mod, composer.json, and Dockerfile.
+                pyproject.toml, go.mod, Cargo.toml, composer.json, and Dockerfile.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -738,7 +568,7 @@ function BlastRadiusList({ owner, repo }: { owner: string; repo: string }) {
   if (!hasInternal && !hasCrossRepo) {
     return (
       <p className="text-sm text-muted-foreground">
-        No dependencies detected yet. Mira detects dependencies via imports,
+        No dependencies detected yet. Mithrandiff detects dependencies via imports,
         Docker images, API endpoints, Terraform modules, and package references.
       </p>
     )

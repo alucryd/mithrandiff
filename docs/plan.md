@@ -1,0 +1,87 @@
+# Plan
+
+This list comes from the first reviews by the Rust server, after it replaced Python on
+2026-12-26, and from the reviews Python did before. Work from the top.
+
+Mithrandiff has to **take over an installation of the Python version**: its database, configuration,
+webhook URLs and MCP clients. It may change the database, as nobody has to go back.
+[How the port went](port.md) lists every intentional difference.
+
+## Small fixes
+
+1. **Done.** **Files that were not reviewed fail the merge check.** With a minimum confidence of 5,
+   that first review passed at 5/5 after reading only a JSON file, because both Rust files
+   were over `review.max_file_size`. Files left out by `filter.max_files` were not even
+   reported. Python does the same. Without a minimum, the check still passes and gives the
+   number of files.
+2. **Done.** **Waiting reviews show a queued check.** With `max_concurrent_reviews`, nothing on the
+   pull request says that a review is coming. The queued check becomes the review's own. It
+   moves to the new commit on a push, and closes on a merge or shutdown.
+3. **Done.** **Learnings written by a person come first.** Ten reach the prompt, sorted by the
+   number of comments behind them. That is zero for written ones, so approving Mithrandiff's
+   suggestions pushes them out.
+
+## Settings
+
+4. **Done.** **Edit every review setting in the dashboard.** The page takes types and
+   limits from the API. It shows 37 settings and leaves out the ones Rust ignores:
+   `overlap`, `max_chunks_per_review`, `ensemble_runs`, `ensemble_temperature`,
+   `jit_java_go` and `python_call_verification`. A test compares the page with
+   `options.json`. The database, keys, model endpoint and command permissions stay in the
+   file. The page no longer works with the Python server.
+5. **Done.** **[Thinking per step](guide.md#thinking-mode).** The security pass, the
+   self-check and the walkthrough have their own level. By default, nothing changes. The
+   MCP tool `set_models` leaves them as they are.
+
+## One list of rules
+
+6. **Done.** **[Merge rules and learnings](guide.md#guide-reviews).** Global rules,
+   repository rules and learnings were three tables and two pages for text added to the
+   prompt. Now each rule applies to one or all repositories, was written by a person or
+   suggested by Mithrandiff, and is suggested, active or off. Written rules come first and
+   have no limit, where Python stopped at 20 global ones. Suggestions that only said to
+   continue flagging a category are gone, except those somebody approved. Conventions stay
+   separate, since they are read from the repository's own files.
+
+## Seeing what it does
+
+12. **Done.** **[What is running](guide.md#see-what-is-running).** The Activity page starts with the reviews,
+    index runs, answers and lessons from merges that wait or run, with the current step,
+    model requests and duration. Kept in memory only.
+13. **Done.** **[How each review went](guide.md#see-what-is-running).** The timeline of a pull
+    request shows the steps of each review: how long they took, the model and thinking level,
+    requests and tokens, and what failed or had to be repeated. Reviews that were replaced or
+    failed are in there too.
+
+## Better reviews
+
+7. **Done.** **[Keep dropped findings and why](guide.md#check-findings-before-posting).** The
+   last 12 reviews by Python drafted 44 findings and kept 6. Nothing said whether the other
+   38 were wrong. Each one is now stored with what dropped it, and the timeline of the
+   pull request lists them.
+8. **Done.** **[Recognise moved code](guide.md#moved-code).** In that first review, 1,360 of
+   the 1,390 added lines in the new module were also among the removed lines. The prompt now
+   says which lines only moved, so that the model spends its time on what changed.
+9. **Done.** **[A test set from past pull requests](guide.md#compare-models-on-past-reviews).**
+   `mira bench` collects past findings with what people did about them, reviews the same
+   commits again and counts which findings come back. Use it before tuning models, thinking
+   levels or prompts.
+10. **Done.** **[Second look](guide.md#let-the-model-look-around).** Unlike Python, the
+    request keeps the tools for reading and searching, so that a model server can reuse
+    what it already processed of the conversation.
+11. **Done.** **[Large files in several requests](guide.md#controlling-load).** A single file
+    larger than `max_context_tokens` lost its last hunks, yet counted as reviewed. It is now
+    split over several requests, also inside a hunk, as a new file is a single one.
+
+## Embeddings: not now
+
+- Grouping chunks: recent reviews fit in one chunk. For larger ones, the index already
+  knows which files import and call each other.
+- Choosing rules: all of them fit in the prompt.
+- Finding similar rejected findings is the best use. Look at it again after 7, which
+  collects the examples.
+
+## Other Git platforms
+
+GitLab, Forgejo and Bitbucket were not ported. The [record of the port](port.md#7--remaining-git-platforms)
+says what each one needs.

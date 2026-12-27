@@ -158,7 +158,15 @@ function StatusBadge({ status, error }: { status: string; error?: string }) {
         </Badge>
       )
     case "ready":
-      return null
+      return error ? (
+        <Badge
+          variant="outline"
+          className="text-muted-foreground"
+          title={error}
+        >
+          Incomplete
+        </Badge>
+      ) : null
     case "empty":
       return (
         <Badge variant="outline" className="text-muted-foreground" title={error}>

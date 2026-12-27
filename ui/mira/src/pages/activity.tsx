@@ -13,6 +13,8 @@ import {
 import { useEffect, useMemo, useState } from "react"
 import { Area, AreaChart, CartesianGrid, XAxis } from "recharts"
 
+import { ReviewSteps } from "@/components/dashboard/review-steps"
+import { RunningWork } from "@/components/dashboard/running-work"
 import { SkippedWebhooks } from "@/components/dashboard/skipped-webhooks"
 import { Badge } from "@/components/ui/badge"
 import { ReviewDeliveryBadge, ReviewOutcomeSummary } from "@/components/dashboard/review-outcome"
@@ -50,6 +52,7 @@ import {
   type ActivityEventModel,
   type ActivityReviewModel,
   type PRReplyModel,
+  type ReviewRunModel,
 } from "@/lib/api"
 import { filterWebhookSkips } from "@/lib/webhook-skips"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
@@ -280,17 +283,16 @@ function AuthorAvatar({
 
 // Mira's identity mark — mirrors AuthorAvatar so a review pass is visually
 // distinct from a human reply in the timeline.
-function MiraMark({ className }: { className?: string }) {
+function ReviewerMark({ className }: { className?: string }) {
   return (
     <span
-      title="Mira"
+      title="Mithrandiff"
       className={cn(
         "inline-flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 ring-1 ring-primary/20",
         className,
       )}
     >
-      <img src="/logo.png" alt="Mira" className="hidden h-3.5 w-3.5 dark:block" />
-      <img src="/logo-light.png" alt="Mira" className="h-3.5 w-3.5 dark:hidden" />
+      <img src="/mithrandiff.svg" alt="Mithrandiff" className="brand-mark size-3.5" />
     </span>
   )
 }
@@ -495,7 +497,7 @@ export function ActivityPage() {
   const hasFilters = debouncedSearch || repo !== ALL_REPOS || windowSel !== "any"
   const emptyMessage = skipped
     ? "No skipped webhooks recorded yet."
-    : "Mira hasn't reviewed any PRs yet."
+    : "Mithrandiff hasn't reviewed any PRs yet."
   const noMatches = skipped
     ? "No skipped webhooks match your filters."
     : "No PRs match your filters."
@@ -532,7 +534,7 @@ export function ActivityPage() {
           <p className="text-sm text-muted-foreground">
             {skipped
               ? "The latest 500 skipped webhooks and the filters that stopped them."
-              : "Every PR Mira has reviewed, across all repositories."}
+              : "Every PR Mithrandiff has reviewed, across all repositories."}
           </p>
         </div>
         <div className="flex gap-1" hidden={skipped}>
@@ -551,6 +553,8 @@ export function ActivityPage() {
           ))}
         </div>
       </div>
+
+      {!skipped && <RunningWork />}
 
       {/* Top graph: reviews + issues found over time */}
       <Card className="shrink-0" hidden={skipped}>
@@ -1049,10 +1053,28 @@ function ConversationTimeline({ detail }: { detail: ActivityDetailModel }) {
     return <div className="text-xs text-muted-foreground">No activity recorded.</div>
   }
 
+  const entries = [
+    ...threads.map((thread) => ({ at: thread.review.created_at, thread, run: null })),
+    ...detail.runs.map((run) => ({ at: run.created_at, thread: null, run })),
+  ].sort((a, b) => b.at - a.at)
+
   return (
     <ol>
-      {threads.map((t, i) => {
-        const last = i === threads.length - 1
+      {entries.map(({ thread: t, run }, i) => {
+        const last = i === entries.length - 1
+        if (run) {
+          return (
+            <li key={`run-${run.id}`} className="flex gap-3">
+              <div className="flex flex-col items-center">
+                <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-muted-foreground ring-4 ring-background" />
+                {!last && <span className="w-px grow bg-border" />}
+              </div>
+              <div className={cn("flex-1", last ? "pb-1" : "pb-8")}>
+                <RunEntry run={run} />
+              </div>
+            </li>
+          )
+        }
         return (
           <li key={t.review.id} className="flex gap-3">
             <div className="flex flex-col items-center">
@@ -1076,6 +1098,33 @@ function ConversationTimeline({ detail }: { detail: ActivityDetailModel }) {
   )
 }
 
+// How a review ended that has no entry of its own.
+const RUN_ENDS: Record<string, string> = {
+  cancelled: "Review stopped, for a newer commit or a restart",
+  stale: "Review dropped, as the pull request changed in the meantime",
+  failed: "Review failed",
+}
+
+function RunEntry({ run }: { run: ReviewRunModel }) {
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm text-muted-foreground">
+          {RUN_ENDS[run.status] ?? "Review not saved"}
+        </span>
+        <span
+          className="shrink-0 text-xs text-muted-foreground"
+          title={formatTimestamp(run.created_at)}
+        >
+          {relativeTime(run.created_at)}
+        </span>
+      </div>
+      {run.error && <div className="mt-1 text-xs text-destructive">{run.error}</div>}
+      <ReviewSteps steps={run.steps} />
+    </>
+  )
+}
+
 function ReviewEntry({
   review,
   repliesByComment,
@@ -1087,9 +1136,9 @@ function ReviewEntry({
     <>
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <MiraMark />
+          <ReviewerMark />
           <span className="truncate text-sm font-medium">
-            Mira reviewed {plural(review.files_reviewed, "file")}
+            Mithrandiff reviewed {plural(review.files_reviewed, "file")}
           </span>
         </div>
         <span
@@ -1166,6 +1215,28 @@ function ReviewEntry({
           </div>
         </details>
       )}
+
+      {review.dropped.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs text-muted-foreground">
+            {plural(review.dropped.length, "finding")} not posted
+          </summary>
+          <ul className="mt-2 space-y-3 text-xs">
+            {review.dropped.map((c, i) => (
+              <li key={i} className="min-w-0">
+                <div className="truncate font-mono text-[11px] text-muted-foreground">
+                  {c.severity} · {c.path}:{c.line}
+                </div>
+                <div className="font-medium">{c.title}</div>
+                <div className="whitespace-pre-wrap text-muted-foreground">{c.body}</div>
+                <div className="mt-0.5 text-amber-700 dark:text-amber-400">{c.reason}</div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      <ReviewSteps steps={review.steps} />
 
       <div className="mt-2 text-xs text-muted-foreground">
         {plural(review.comments_posted, "recorded finding")} · {review.lines_changed.toLocaleString()} lines ·{" "}

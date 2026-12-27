@@ -1,0 +1,66 @@
+pkgname=mira-rust-git
+pkgver=0.1.0.r1157.g2ddac03
+pkgrel=1
+pkgdesc='Mithrandiff, a self-hosted AI pull request reviewer'
+arch=(x86_64)
+url=https://github.com/alucryd/mira
+license=(Apache-2.0)
+depends=(glibc libgcc)
+makedepends=(cargo git nodejs npm)
+provides=("mira-rust=$pkgver")
+conflicts=(mira-rust)
+backup=(etc/mira-rust/mira.env etc/mira-rust/mira.yaml)
+# makepkg's LTO flags break the C and assembly objects in the TLS dependency.
+options=(!debug !lto)
+
+# Build unpublished fork commits when running in a checkout. A standalone
+# copy of this directory can fetch the same branch from GitHub.
+_repo="$url.git"
+if _checkout=$(git rev-parse --show-toplevel 2>/dev/null) && [[ -f $_checkout/Cargo.toml ]]; then
+  _repo="file://$_checkout"
+fi
+source=("mira::git+${MIRA_REPO_URL:-$_repo}#branch=${MIRA_BRANCH:-rewrite/rust}"
+        mira-rust.service
+        mira-rust.sysusers
+        mira-rust.env)
+b2sums=('SKIP'
+        'c11f00af68efd767d775f7f92f05d0cb0f94715e1b26816f7d1900ae27d240d40a26baf5dceff1aa2ed532b00b6eb4a30b023dac469952e79e52c22a26006658'
+        '6d5579037aafddb49785e5b6dead88d5065ee9eb05aa1dac25041349f287cf0a5d35e12ae50a0cb1c37ef60957732ae11cedb4603e5ab260898551daf6f1d5db'
+        '11342cf2526879c68a6471d4ac04ab18c7899732130f31e13289c56bd2caf0acebbd9ddbb0d882ab621259cec06d9eeda5e6c2af9325620d05dab477f170116c')
+
+pkgver() {
+  cd mira
+  printf '%s.r%s.g%s' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" \
+    "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cargo fetch --locked --manifest-path mira/Cargo.toml
+}
+
+build() {
+  (
+    cd mira/ui/mira
+    npm ci --include=dev --no-audit --no-fund
+    npm run build
+  )
+  CARGO_TARGET_DIR="$srcdir/target" cargo build --release --frozen \
+    --manifest-path mira/Cargo.toml -p mira-cli --features ui
+}
+
+check() {
+  target/release/mira review --stdin --recording mira/compat/example.json \
+    < mira/compat/example.diff | grep -q src/cart.rs
+  # The binary contains the pages.
+  grep -qaF "$(grep -o 'assets/index-[^"]*\.js' mira/ui/mira/dist/index.html)" target/release/mira
+}
+
+package() {
+  # Keep /usr/bin/mira free for the Python package.
+  install -Dm755 target/release/mira "$pkgdir/usr/bin/mira-rust"
+  install -Dm644 mira-rust.service "$pkgdir/usr/lib/systemd/system/mira-rust.service"
+  install -Dm644 mira-rust.sysusers "$pkgdir/usr/lib/sysusers.d/mira-rust.conf"
+  install -Dm600 mira-rust.env "$pkgdir/etc/mira-rust/mira.env"
+  install -Dm600 mira/serve.example.yaml "$pkgdir/etc/mira-rust/mira.yaml"
+  install -Dm644 mira/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

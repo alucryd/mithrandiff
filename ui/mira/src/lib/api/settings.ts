@@ -2,6 +2,29 @@ import { fetchJson, putJson } from "./http"
 
 export type IndexingTemperature = number | "omit"
 
+export type SettingSection = "filter" | "review"
+export type SettingValue =
+  number | boolean | string | string[] | Record<string, number | string>
+type Values = Partial<
+  Record<SettingSection, Record<string, SettingValue | undefined>>
+>
+
+export type SettingLimits = {
+  type: string
+  minimum?: number
+  maximum?: number
+  maxLength?: number
+  enum?: string[]
+}
+
+export type ReviewSettings = {
+  /** What was changed in the dashboard. */
+  overrides: Values
+  /** What applies without those changes. */
+  configured: Values
+  limits: Record<SettingSection, { fields: Record<string, SettingLimits> }>
+}
+
 // Model selection, cost estimate, and admin review-config overrides.
 export const settingsApi = {
   getModels: () =>
@@ -31,6 +54,12 @@ export const settingsApi = {
         recommended?: boolean
       }[]
       review_thinking_mode: string
+      security_thinking_mode: string
+      critique_thinking_mode: string
+      walkthrough_thinking_mode: string
+      config_security_thinking_mode: string
+      config_critique_thinking_mode: string
+      config_walkthrough_thinking_mode: string
       thinking_options: {
         value: string
         label: string
@@ -50,7 +79,8 @@ export const settingsApi = {
     security_model: string,
     review_thinking_mode: string = "off",
     api_style: string = "chat",
-    indexing_temperature?: IndexingTemperature | null
+    indexing_temperature?: IndexingTemperature | null,
+    steps?: { security: string; critique: string; walkthrough: string }
   ) =>
     putJson<{ ok: boolean }>("/api/settings/models", {
       indexing_model,
@@ -58,6 +88,9 @@ export const settingsApi = {
       security_model,
       review_thinking_mode,
       api_style,
+      security_thinking_mode: steps?.security,
+      critique_thinking_mode: steps?.critique,
+      walkthrough_thinking_mode: steps?.walkthrough,
       indexing_temperature,
     }),
 
@@ -70,16 +103,8 @@ export const settingsApi = {
       file_count: number
     }>("/api/indexing/estimate"),
 
-  getGlobalSettings: () =>
-    fetchJson<{
-      overrides: {
-        filter?: Record<string, number | boolean | string | string[]>
-        review?: Record<string, number | boolean | string | string[]>
-      }
-      effective: Record<string, unknown>
-    }>("/api/admin/settings"),
+  getGlobalSettings: () => fetchJson<ReviewSettings>("/api/admin/settings"),
 
-  saveGlobalSettings: (
-    overrides: Record<string, Record<string, number | boolean | string | string[]>>
-  ) => putJson<{ ok: boolean }>("/api/admin/settings", { overrides }),
+  saveGlobalSettings: (overrides: Values) =>
+    putJson<{ ok: boolean }>("/api/admin/settings", { overrides }),
 }
