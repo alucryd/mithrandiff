@@ -12,8 +12,8 @@ use crate::{
 use mira_core::{
     confidence::Severity,
     review::{
-        Comment, Rule,
-        learn::{Decided, Feedback, HumanComment, Suggestion, patterns},
+        Comment,
+        learn::{Decided, HumanComment, Rejection, Suggestion, patterns},
     },
     scheduler::PullRequest,
 };
@@ -208,6 +208,7 @@ impl Store {
                 "missing files",
                 include_str!("../migrations/0002_missing_files.sql"),
             ),
+            (3, "rules", include_str!("../migrations/0003_rules.sql")),
         ];
         let migrations = migrations.map(|(version, name, sql)| {
             let sql = sql.into_sql_str();
@@ -342,47 +343,27 @@ impl Store {
         Ok(names)
     }
 
-    /// Learned rules and the rules admins wrote, in the order Python uses.
-    pub async fn guidance(&self, pr: &PullRequest) -> Result<(Vec<String>, Vec<Rule>)> {
+    /// Every active rule a person wrote, for all repositories and then for this
+    /// one, and the ten suggestions with the most samples.
+    pub async fn guidance(&self, pr: &PullRequest) -> Result<Vec<String>> {
         let (owner, repo, _) = coordinates(pr)?;
-        let load = async {
-            let learned: Vec<String> = sqlx::query_scalar(
-                "SELECT rule_text FROM learned_rules WHERE owner=$1 AND repo=$2 AND active=1 \
-                 AND status='approved' \
-                 ORDER BY source_signal='manual' DESC, sample_count DESC LIMIT 10",
-            )
-            .bind(owner)
-            .bind(repo)
-            .fetch_all(&self.pool)
-            .await?;
-            let mut rules: Vec<(String, String)> = sqlx::query_as(
-                "SELECT title, content FROM global_rules WHERE enabled \
-                 ORDER BY updated_at DESC LIMIT 20",
-            )
-            .fetch_all(&self.pool)
-            .await?;
-            rules.reverse();
-            rules.extend(
-                sqlx::query_as::<_, (String, String)>(
-                    "SELECT title, content FROM review_context WHERE owner=$1 AND repo=$2 \
-                     ORDER BY updated_at DESC",
-                )
-                .bind(owner)
-                .bind(repo)
-                .fetch_all(&self.pool)
-                .await?,
-            );
-            Ok((learned, rules))
-        };
-        let (learned, rules) = tokio::time::timeout(Duration::from_secs(20), load)
+        let query = sqlx::query_scalar(
+            "SELECT text FROM (SELECT *, source='manual' written, row_number() OVER \
+             (PARTITION BY source='manual' ORDER BY sample_count DESC, id) place FROM rules \
+             WHERE state='active' AND ((owner='' AND repo='') OR (owner=$1 AND repo=$2))) r \
+             WHERE written OR place<=10 \
+             ORDER BY written DESC, CASE WHEN written THEN owner<>'' END, place",
+        )
+        .bind(owner)
+        .bind(repo)
+        .fetch_all(&self.pool);
+        let rules: Vec<String> = tokio::time::timeout(Duration::from_secs(20), query)
             .await
             .map_err(|_| "database timed out")?
             .map_err(failed)?;
-        let rules = rules
-            .into_iter()
-            .map(|(title, content)| Rule { title, content })
-            .collect();
-        Ok((learned, rules))
+        // Each becomes one item of a list.
+        let item = |rule: String| rule.trim().replace('\n', "\n  ");
+        Ok(rules.into_iter().map(item).collect())
     }
 
     /// A person's comment on a thread, shown in the dashboard's timeline.
@@ -982,8 +963,9 @@ impl Store {
         .await
         .map_err(failed)?;
         let decided: Vec<(String, String)> = sqlx::query_as(
-            "SELECT status, rule_text FROM learned_rules \
-             WHERE owner=$1 AND repo=$2 AND status<>'pending' ORDER BY updated_at DESC",
+            "SELECT CASE state WHEN 'active' THEN 'approved' ELSE 'rejected' END, text FROM rules \
+             WHERE ((owner='' AND repo='') OR (owner=$1 AND repo=$2)) AND state<>'suggested' \
+             ORDER BY updated_at DESC, id",
         )
         .bind(owner)
         .bind(repo)
@@ -1011,8 +993,8 @@ impl Store {
         let (owner, repo, _) = coordinates(pr)?;
         let mut tx = self.rules(pr).await?;
         let decided: Vec<String> = sqlx::query_scalar(
-            "SELECT path_pattern FROM learned_rules WHERE owner=$1 AND repo=$2 \
-             AND source_signal='human_pattern' AND status<>'pending'",
+            "SELECT path_pattern FROM rules WHERE owner=$1 AND repo=$2 \
+             AND source='human_pattern' AND state<>'suggested'",
         )
         .bind(owner)
         .bind(repo)
@@ -1028,8 +1010,8 @@ impl Store {
         }
         let patterns: Vec<_> = rules.into_iter().map(|rule| rule.pattern).collect();
         sqlx::query(
-            "DELETE FROM learned_rules WHERE owner=$1 AND repo=$2 AND status='pending' \
-             AND source_signal='human_pattern' AND path_pattern<>ALL($3)",
+            "DELETE FROM rules WHERE owner=$1 AND repo=$2 AND state='suggested' \
+             AND source='human_pattern' AND path_pattern<>ALL($3)",
         )
         .bind(owner)
         .bind(repo)
@@ -1165,10 +1147,10 @@ impl Store {
 }
 
 async fn count_patterns(tx: &mut Transaction<'_, Postgres>, owner: &str, repo: &str) -> Result<()> {
-    let events: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT comment_category, comment_path, signal FROM \
+    let events: Vec<(String, String)> = sqlx::query_as(
+        "SELECT comment_category, comment_path FROM \
          (SELECT * FROM feedback_events WHERE owner=$1 AND repo=$2 \
-         ORDER BY created_at DESC LIMIT 2000) recent WHERE signal IN ('accepted', 'rejected')",
+         ORDER BY created_at DESC LIMIT 2000) recent WHERE signal='rejected'",
     )
     .bind(owner)
     .bind(repo)
@@ -1177,11 +1159,7 @@ async fn count_patterns(tx: &mut Transaction<'_, Postgres>, owner: &str, repo: &
     .map_err(failed)?;
     let events: Vec<_> = events
         .into_iter()
-        .map(|(category, path, signal)| Feedback {
-            category,
-            path,
-            accepted: signal == "accepted",
-        })
+        .map(|(category, path)| Rejection { category, path })
         .collect();
     for rule in patterns(&events) {
         upsert(tx, owner, repo, &rule).await?;
@@ -1189,8 +1167,8 @@ async fn count_patterns(tx: &mut Transaction<'_, Postgres>, owner: &str, repo: &
     Ok(())
 }
 
-/// New rules wait for an admin. Existing ones keep their status, and rejected
-/// ones also keep the text that was rejected.
+/// New rules wait for an admin, and existing ones keep their state. Once somebody
+/// decided on a rule, its text no longer changes.
 async fn upsert(
     tx: &mut Transaction<'_, Postgres>,
     owner: &str,
@@ -1199,12 +1177,11 @@ async fn upsert(
 ) -> Result<()> {
     let now = now()?;
     let known = sqlx::query(
-        "UPDATE learned_rules SET \
-         rule_text=CASE WHEN status='rejected' THEN rule_text ELSE $5 END, \
-         source_signal=CASE WHEN status='rejected' THEN source_signal ELSE $6 END, \
-         sample_count=CASE WHEN status='rejected' THEN sample_count ELSE $7 END, \
-         updated_at=CASE WHEN status='rejected' THEN updated_at ELSE $8 END \
-         WHERE owner=$1 AND repo=$2 AND category=$3 AND path_pattern=$4",
+        "UPDATE rules SET sample_count=$7, \
+         content=CASE WHEN state='suggested' THEN $5 ELSE content END, \
+         source=CASE WHEN state='suggested' THEN $6 ELSE source END, \
+         updated_at=CASE WHEN state='suggested' THEN $8 ELSE updated_at END \
+         WHERE owner=$1 AND repo=$2 AND category=$3 AND path_pattern=$4 AND source<>'manual'",
     )
     .bind(owner)
     .bind(repo)
@@ -1221,9 +1198,8 @@ async fn upsert(
         return Ok(());
     }
     sqlx::query(
-        "INSERT INTO learned_rules (owner, repo, category, path_pattern, rule_text, \
-         source_signal, sample_count, active, status, created_at, updated_at) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,1,'pending',$8,$8)",
+        "INSERT INTO rules (owner, repo, category, path_pattern, content, source, \
+         sample_count, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)",
     )
     .bind(owner)
     .bind(repo)

@@ -155,9 +155,10 @@ one at a time.
   when it learns rules. Only Mira's own open findings can be rejected, model
   calls for comments run one at a time, and long diffs are cut to the context.
 - Done. [Rules and custom instructions](guide.md#guide-reviews) from the YAML
-  and the dashboard reach the same prompts as in Python.
+  and the dashboard reach the same prompts as in Python. Later, rules and learnings
+  became [one list](guide.md#guide-reviews) and one section of the prompt.
 - Done. [Learning](guide.md#learn-from-feedback) produces the same rules as
-  Python. Intentional differences: comments by bots and commands to Mira do not
+  Python. Intentional differences: accepted findings lead to no rule, comments by bots and commands to Mira do not
   count as human reviews, a rejected finding stays rejected if a push moves its
   line, old comments are cut to the context, and a merge whose threads cannot be
   read is not half recorded. It uses the review model, not `indexing_model`, and
@@ -238,8 +239,9 @@ answered within 10 ms, and a push stopped the old request in 11 ms. Repeat it wi
 - Done. Reviewers, review health and contributor details, for admins. Not ported,
   because no page asks for them: `/api/contributors`, its `/summary` and
   `/backfill/status`, and `/api/review-insights/open-prs`.
-- Done. Settings, models, global and repository rules, learned rules and branch
-  policies, compared with Python. Rust checks settings against
+- Done. Settings, models, rules and branch policies, compared with Python. Later,
+  `/api/rules` replaced the routes for global and repository rules, and the learning
+  routes only kept what MCP clients use. Rust checks settings against
   [a copy](../mira-server/src/options.json) of Python's defaults and limits, and a test
   fails when they differ. Not ported, because no page asks for it:
   `/api/repos/{owner}/{repo}/learned-rules`. Outgoing webhooks followed in

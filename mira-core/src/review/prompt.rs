@@ -170,8 +170,7 @@ fn review(
             pr_title=>config.title,
             pr_description=>config.description,
             footguns=>footguns(files),
-            learned_rules=>config.learned_rules,
-            custom_rules=>config.custom_rules,
+            rules=>config.rules,
         ))
         .map_err(|_| "could not render review prompt")?;
     let mut messages = assemble(&rendered, files, config);

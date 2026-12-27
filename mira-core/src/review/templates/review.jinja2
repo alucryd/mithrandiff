@@ -168,27 +168,16 @@ These issues have already been flagged in previous reviews on this PR and are st
 {% endfor %}
 {% endif %}
 
-{% if custom_rules %}
-## Custom Review Rules
+{% if rules %}
+## Team Rules
 
-Follow these rules when reviewing code. They take priority over your default behavior:
+This team wrote or approved these rules. Follow them when reviewing code — they take priority over your default behavior, and ignoring them wastes the developer's time:
 
-{% for rule in custom_rules %}
-### {{ rule.title }}
-{{ rule.content }}
-
-{% endfor %}
-{% endif %}
-
-{% if learned_rules %}
-## Team Preferences (Learned from Feedback)
-
-The following patterns were learned from this team's feedback on previous reviews. Respect these preferences — violating them wastes the developer's time:
-
-{% for rule in learned_rules %}
+{% for rule in rules %}
 - {{ rule }}
 {% endfor %}
 {% endif %}
+
 
 {% if file_history %}
 ## File History — Why Does This Code Exist?

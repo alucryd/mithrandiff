@@ -454,12 +454,13 @@ def test_renamed_repository_keeps_everything(connect, repo):  # noqa: F811
         for table, column, kind in conn.execute(
             "SELECT c.table_name, c.column_name, c.data_type FROM information_schema.columns c "
             "WHERE c.table_schema='public' AND c.is_nullable='NO' AND c.column_default IS NULL "
+            "AND c.is_generated='NEVER' "
             "AND EXISTS (SELECT 1 FROM information_schema.columns o WHERE "
             "o.table_name=c.table_name AND o.column_name='owner') AND EXISTS (SELECT 1 FROM "
             "information_schema.columns r WHERE r.table_name=c.table_name AND r.column_name='repo')"
         ):
             tables.setdefault(table, []).append((column, kind))
-        assert len(tables) == 21
+        assert len(tables) == 22
         try:
             fill("repo")
             before = counts("repo")

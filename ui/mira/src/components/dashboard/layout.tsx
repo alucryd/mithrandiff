@@ -1,7 +1,6 @@
 import {
   Activity,
   BookOpen,
-  Brain,
   ChevronRight,
   ChevronsUpDown,
   Database,
@@ -78,7 +77,6 @@ const navItems = [
   { to: "/vulnerabilities", icon: ShieldAlert, label: "Vulnerabilities" },
   { to: "/relationships", icon: GitFork, label: "Relationships" },
   { to: "/rules", icon: BookOpen, label: "Rules" },
-  { to: "/learnings", icon: Brain, label: "Learnings" },
   { to: "/users", icon: Users, label: "Users", adminOnly: true },
 ]
 
@@ -98,7 +96,6 @@ const PAGE_LABELS: Record<string, string> = {
   vulnerabilities: "Vulnerabilities",
   relationships: "Relationships",
   rules: "Rules",
-  learnings: "Learnings",
   settings: "Settings",
   users: "Users",
   new: "New",

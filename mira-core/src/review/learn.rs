@@ -11,16 +11,13 @@ use std::collections::BTreeMap;
 
 const MIN_REJECTS_PER_DIR: usize = 3;
 const MIN_REJECTS: usize = 5;
-const MIN_EVENTS_FOR_ACCEPT: usize = 5;
-const ACCEPT_RATE: f64 = 0.8;
 const MAX_COMMENTS: usize = 50;
 const MAX_RULES: usize = 5;
 
-pub struct Feedback {
+/// A finding that somebody rejected.
+pub struct Rejection {
     pub category: String,
     pub path: String,
-    /// Otherwise it was rejected.
-    pub accepted: bool,
 }
 
 pub struct Suggestion {
@@ -31,78 +28,52 @@ pub struct Suggestion {
     pub samples: usize,
 }
 
-/// Rules that follow from counting accepted and rejected findings.
-pub fn patterns(events: &[Feedback]) -> Vec<Suggestion> {
-    #[derive(Default)]
-    struct Count<'a> {
-        accepted: usize,
-        rejected: usize,
-        by_dir: BTreeMap<&'a str, usize>,
-    }
-    let mut counts: BTreeMap<&str, Count> = BTreeMap::new();
+/// Rules that follow from counting rejected findings. Unlike Python, accepted
+/// ones lead to none: "continue flagging this" tells the model nothing new.
+pub fn patterns(events: &[Rejection]) -> Vec<Suggestion> {
+    let mut counts: BTreeMap<&str, (usize, BTreeMap<&str, usize>)> = BTreeMap::new();
     for event in events
         .iter()
         .filter(|e| !matches!(e.category.as_str(), "" | "unknown"))
     {
-        let count = counts.entry(&event.category).or_default();
-        if event.accepted {
-            count.accepted += 1;
-        } else {
-            count.rejected += 1;
-            if let Some((dir, _)) = event.path.split_once('/') {
-                *count.by_dir.entry(dir).or_default() += 1;
-            }
+        let (rejected, by_dir) = counts.entry(&event.category).or_default();
+        *rejected += 1;
+        if let Some((dir, _)) = event.path.split_once('/') {
+            *by_dir.entry(dir).or_default() += 1;
         }
     }
     let mut rules = vec![];
-    for (category, count) in counts {
-        let mut suggest = |text, source, pattern, samples| {
+    for (category, (rejected, by_dir)) in counts {
+        let mut suggest = |text, pattern, samples| {
             rules.push(Suggestion {
                 text,
-                source,
+                source: "reject_pattern",
                 category: category.into(),
                 pattern,
                 samples,
             });
         };
-        let rejected = count.rejected;
-        // A category-wide rule replaces narrower or contradicting ones.
+        // A category-wide rule replaces narrower ones.
         if rejected >= MIN_REJECTS {
             suggest(
                 format!(
                     "This team frequently rejects '{category}' suggestions ({rejected} rejections). Raise the bar significantly for this category — only flag clear, high-confidence issues."
                 ),
-                "reject_pattern",
                 String::new(),
                 rejected,
             );
             continue;
         }
-        for (dir, n) in count.by_dir {
+        for (dir, n) in by_dir {
             if !dir.is_empty() && n >= MIN_REJECTS_PER_DIR {
                 suggest(
                     format!(
                         "Avoid '{category}' comments on files in {dir}/ — this team has rejected {n} such suggestions."
                     ),
-                    "reject_pattern",
                     format!("{dir}/**"),
                     n,
                 );
             }
-        }
-        let accepted = count.accepted;
-        let total = accepted + rejected;
-        let rate = accepted as f64 / total as f64;
-        if total >= MIN_EVENTS_FOR_ACCEPT && rate >= ACCEPT_RATE {
-            suggest(
-                format!(
-                    "This team consistently values '{category}' feedback ({accepted}/{total} accepted, {:.0}%). Continue flagging issues in this category when you spot them.",
-                    rate * 100.0
-                ),
-                "accept_pattern",
-                String::new(),
-                total,
-            );
         }
     }
     rules

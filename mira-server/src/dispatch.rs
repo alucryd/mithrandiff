@@ -619,10 +619,7 @@ async fn analyze(
     // Like Python, review without the rules if they cannot be read.
     if let Some(store) = &shared.store {
         match store.guidance(pr).await {
-            Ok((learned, custom)) => {
-                cfg.learned_rules = learned;
-                cfg.custom_rules = custom;
-            }
+            Ok(rules) => cfg.rules = rules,
             Err(reason) => {
                 eprintln!(
                     "Mira rules not loaded for {}#{}: {reason}",

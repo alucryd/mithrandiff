@@ -35,7 +35,7 @@ import {
   TableCell,
   TableRow,
 } from "@/components/ui/table"
-import { api, type OrgLearnedRuleModel } from "@/lib/api"
+import { api, type RuleModel } from "@/lib/api"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 
 export function DashboardPage() {
@@ -53,9 +53,9 @@ export function DashboardPage() {
     () => api.getVulnerabilitiesSummary().catch(() => null),
     [],
   )
-  // Pending learnings awaiting admin approval — surfaced as a nudge.
-  const { data: pendingLearnings } = useAsync(
-    () => api.listLearnedRules("pending").catch(() => []),
+  // Suggested rules awaiting admin approval — surfaced as a nudge.
+  const { data: suggestedRules } = useAsync(
+    () => api.listRules("suggested").catch(() => []),
     [],
   )
 
@@ -247,9 +247,9 @@ export function DashboardPage() {
         <SecurityAlertsCard summary={vulnSummary} />
       )}
 
-      {/* Nudge to review learnings waiting on admin approval. */}
-      {pendingLearnings && pendingLearnings.length > 0 && (
-        <PendingLearningsCard rules={pendingLearnings} />
+      {/* Nudge to review rules waiting on admin approval. */}
+      {suggestedRules && suggestedRules.length > 0 && (
+        <SuggestedRulesCard rules={suggestedRules} />
       )}
 
       {/* Period selector */}
@@ -579,18 +579,18 @@ function CategoryBarChart({ categories }: { categories: Record<string, number> }
   )
 }
 
-function PendingLearningsCard({ rules }: { rules: OrgLearnedRuleModel[] }) {
+function SuggestedRulesCard({ rules }: { rules: RuleModel[] }) {
   const navigate = useNavigate()
   const top = rules.slice(0, 3)
   const more = rules.length - top.length
-  const href = "/learnings?tab=pending"
+  const href = "/rules?tab=suggested"
   return (
     <Card className="overflow-hidden">
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between gap-3">
           <div>
             <CardTitle className="text-base">
-              {rules.length} learning{rules.length !== 1 ? "s" : ""} awaiting approval
+              {rules.length} suggested rule{rules.length !== 1 ? "s" : ""} awaiting approval
             </CardTitle>
             <CardDescription>Approve before they affect reviews.</CardDescription>
           </div>
@@ -604,18 +604,18 @@ function PendingLearningsCard({ rules }: { rules: OrgLearnedRuleModel[] }) {
           <TableBody>
             {top.map((r) => (
               <TableRow
-                key={`${r.owner}/${r.repo}#${r.id}`}
+                key={r.id}
                 className="cursor-pointer"
                 onClick={() => navigate(href)}
               >
                 <TableCell className="w-px whitespace-nowrap font-mono text-xs text-muted-foreground">
                   <span className="flex items-center gap-1.5">
                     <GitHubIcon className="h-3.5 w-3.5 shrink-0" />
-                    {r.owner}/{r.repo}
+                    {r.repo ? `${r.owner}/${r.repo}` : "All repositories"}
                   </span>
                 </TableCell>
                 <TableCell className="max-w-0 text-sm text-muted-foreground">
-                  <span className="block truncate">{r.rule_text}</span>
+                  <span className="block truncate">{r.text}</span>
                 </TableCell>
               </TableRow>
             ))}
@@ -626,7 +626,7 @@ function PendingLearningsCard({ rules }: { rules: OrgLearnedRuleModel[] }) {
             href={href}
             className="block border-t px-4 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
           >
-            +{more} more pending
+            +{more} more suggested
           </a>
         )}
       </CardContent>

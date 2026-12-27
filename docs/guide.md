@@ -158,10 +158,9 @@ follows what is set in the dashboard, served by either server.
 
 - Custom instructions on the [Settings page](#change-settings-in-the-dashboard)
   replace the ones in the YAML.
-- Enabled global rules (the 20 most recently updated) and all rules of the
-  repository are added to the review prompt.
-- [Learned rules](#learn-from-feedback) apply once approved. Ten are used:
-  the ones a person wrote, then those with the most samples.
+- The active rules on the **Rules** page are added to the review prompt: all those a
+  person wrote, for every repository and then for this one, followed by the ten
+  [suggested by Mithrandiff](#learn-from-feedback) with the most samples.
 - The team conventions in the [code index](#keep-the-index-up-to-date), up to 8,000
   characters.
 
@@ -262,8 +261,10 @@ an admin approves it. Subscribe to **Pull requests** so merges reach the server.
 
 - When a pull request is merged, findings nobody rejected count as accepted.
   Comments people left on the diff are stored too.
-- Counts lead to rules after each merge and each published review. For example,
-  five rejections in one category suggest raising the bar for it.
+- Counting rejections leads to rules after each merge and each published review. For
+  example, five in one category suggest raising the bar for it. Unlike Python,
+  accepted findings lead to no rule.
+- Once an admin approved or rejected a suggestion, new feedback does not change its text.
 - If the merge added human comments, the review model looks for patterns in the
   50 most recent ones. This is one request, queued with
   [questions and replies](#reply-to-findings). Older comments are left out if they
@@ -459,9 +460,8 @@ DATABASE_URL=... target/release/mira serve --config /path/to/mira.yaml
   if both use the same host name.
 - The overview, the activity page, the list of repositories and each repository's
   details read the database.
-- Settings, models, global and repository rules, learned rules and branch policies
-  can be changed by admins. Anyone signed in can suggest a learned rule, which waits
-  for an admin. Give both servers the same `filter`, `review` and `llm` settings in
+- Settings, models, rules and branch policies can be changed by admins. Anyone signed
+  in can suggest a rule, which waits for an admin. Give both servers the same `filter`, `review` and `llm` settings in
   their YAML, or each shows its own defaults.
 - Saving settings or a branch policy fails if Rust could not use the value in a
   review, for example an invalid branch pattern. Python accepts some of these.
@@ -501,6 +501,8 @@ It needs `DATABASE_URL`, but not the dashboard pages.
   admin's read-write key, and write to the database even without `--publish`.
 - Behind HTTPS, have the proxy keep `Host` and set `X-Forwarded-Proto`. Only clients
   that send an `Origin` header need this.
+- A learning is a [rule](#guide-reviews) of one repository. Rules for all repositories
+  are only in the dashboard. Rejecting a learning and disabling it are the same.
 - `list_review_logs` shows no hops for reviews made by Rust, because it does not
   record them.
 
@@ -533,6 +535,8 @@ existing database first.
 - For a new database, also set `ADMIN_PASSWORD`. It creates the user `admin`. Once there
   is an admin, it is ignored and you can remove it.
 - The database user must own the tables, and be allowed to create more.
+- Python's global rules, repository rules (also called review context) and learnings
+  become one list of rules. Python's tables stay, but nothing reads them anymore.
 - If an update fails, nothing changes and the server does not start. It also refuses a
   database that a newer version has updated.
 - `mira review` never changes the tables. Start the server on the database first.

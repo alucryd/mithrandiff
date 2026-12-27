@@ -270,7 +270,7 @@
   },
   {
     "name": "review_learning",
-    "description": "Approve or reject a learning, or toggle its active flag without changing approval (admin).",
+    "description": "Approve or reject a learning (admin). Enable is the same as approve, and disable as reject.",
     "inputSchema": {
       "properties": {
         "owner": {

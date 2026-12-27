@@ -30,7 +30,7 @@ ADDED = {
     "learned_rules": ["status", "created_by"],
     "package_manifests": ["scan_eligible"],
 }
-OURS = {"relationship_overrides", "custom_edges", "_sqlx_migrations"}
+OURS = {"relationship_overrides", "custom_edges", "rules", "_sqlx_migrations"}
 ROW = "INSERT INTO repos (owner, repo, status) VALUES ('demo', 'kept', 'ready')"
 
 
@@ -113,6 +113,47 @@ def test_new_and_old_databases_end_up_the_same(mira, tmp_path, create, python):
         ]
 
 
+def test_takes_over_every_kind_of_rule(mira, tmp_path, python):
+    url = python("rules")
+    learned = [
+        # id, text, signal, active, status, and the state to expect
+        (3, "approved", "manual", 1, "approved", "active"),
+        (4, "paused", "human_pattern", 0, "approved", "off"),
+        (5, "rejected", "reject_pattern", 1, "rejected", "off"),
+        (6, "pending", "reject_pattern", 1, "pending", "suggested"),
+        (7, "kept", "accept_pattern", 1, "approved", "active"),
+        (9, "pointless", "accept_pattern", 1, "pending", None),
+    ]
+    with psycopg.connect(url) as conn:
+        for *row, _ in learned:
+            conn.execute(
+                "INSERT INTO learned_rules (id, owner, repo, rule_text, source_signal, active, "
+                "status, sample_count) VALUES (%s, 'demo', 'repo', %s, %s, %s, %s, 8)",
+                row,
+            )
+        conn.execute(
+            "INSERT INTO global_rules (title, content, enabled) VALUES ('On', 'a', true), "
+            "('Off', '', false)"
+        )
+        conn.execute(
+            "INSERT INTO review_context (owner, repo, title, content, updated_at) "
+            "VALUES ('_gitlab/a/b', 'c', 'Docs', E'x\\ny', 5)"
+        )
+    for _ in range(2):  # Starting again copies nothing twice.
+        assert "listening on" in upgrade(mira, tmp_path, url)
+    with psycopg.connect(url) as conn:
+        found = conn.execute(
+            "SELECT id, owner, repo, text, source, state, sample_count FROM rules ORDER BY id"
+        ).fetchall()
+        assert conn.execute("SELECT count(*) FROM learned_rules").fetchone() == (6,)
+    assert found == [
+        *((r[0], "demo", "repo", r[1], r[2], r[5], 8) for r in learned if r[5]),
+        (8, "", "", "On: a", "manual", "active", 0),
+        (9, "", "", "Off", "manual", "off", 0),
+        (10, "_gitlab/a/b", "c", "Docs: x\ny", "manual", "active", 0),
+    ]
+
+
 def test_the_first_admin_needs_a_password(mira, tmp_path, create):
     url = create("admins")
     for env in ({}, {"ADMIN_PASSWORD": ""}):
@@ -139,6 +180,7 @@ def test_servers_can_start_together(mira, tmp_path, python):
         assert conn.execute("SELECT version, success FROM _sqlx_migrations").fetchall() == [
             (1, True),
             (2, True),
+            (3, True),
         ]
 
 

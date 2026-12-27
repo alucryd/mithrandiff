@@ -192,21 +192,12 @@ pub struct Config {
     /// Restrict the pass to files an earlier review left out.
     #[serde(skip)]
     pub only_paths: Option<BTreeSet<String>>,
-    /// Preferences learned from feedback on earlier reviews.
+    /// Written or approved by the team.
     #[serde(skip)]
-    pub learned_rules: Vec<String>,
-    /// Rules written by the team.
-    #[serde(skip)]
-    pub custom_rules: Vec<Rule>,
+    pub rules: Vec<String>,
     /// Taken from the repository's documentation for contributors.
     #[serde(skip)]
     pub conventions: String,
-}
-
-#[derive(Clone, Serialize)]
-pub struct Rule {
-    pub title: String,
-    pub content: String,
 }
 
 impl Default for Config {
@@ -220,8 +211,7 @@ impl Default for Config {
             bot_name: "miracodeai".into(),
             round: 1,
             only_paths: None,
-            learned_rules: vec![],
-            custom_rules: vec![],
+            rules: vec![],
             conventions: String::new(),
         }
     }

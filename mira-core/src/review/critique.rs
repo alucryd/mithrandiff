@@ -113,21 +113,7 @@ pub struct Critic {
 
 impl Critic {
     pub(super) fn new(config: &Config) -> Self {
-        let custom = config.custom_rules.iter().map(|rule| {
-            let (title, content) = (rule.title.trim(), rule.content.trim());
-            if title.is_empty() {
-                content.to_owned()
-            } else {
-                format!("{title}: {content}")
-            }
-        });
-        let rules: Vec<_> = config
-            .learned_rules
-            .iter()
-            .cloned()
-            .chain(custom)
-            .map(|rule| format!("- {rule}\n"))
-            .collect();
+        let rules: Vec<_> = config.rules.iter().map(|r| format!("- {r}\n")).collect();
         Self {
             show_unverified: config.review.show_unverified_findings,
             rules: if rules.is_empty() {

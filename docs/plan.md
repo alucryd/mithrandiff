@@ -35,26 +35,13 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
 
 ## One list of rules
 
-6. **Merge rules and learnings.** Global rules, repository rules and learnings are three
-   tables and two pages for the same thing: text added to the prompt. The self-check
-   already joins them. What differs is where they apply and who wrote them:
-
-   | | All repositories | Title | Suggested by Mithrandiff, needs approval | Limit |
-   | --- | --- | --- | --- | --- |
-   | Global rules | Yes | Yes | No | 20 |
-   | Repository rules | No | Yes | No | None |
-   | Learnings | No | No | Yes | 10 |
-
-   Keep one list, where each rule applies to one or all repositories, was written by a
-   person or suggested by Mithrandiff, and is suggested, active or off. Suggestions still need
-   approval. The prompt gets one section, with written rules first. Consider dropping the
-   suggestions that only say a category is well received ("continue flagging issues in
-   this category"), as they tell the model nothing new. Conventions stay separate, since
-   they are read from the repository's own files.
-
-   This changes the database. Rust now creates and updates its own tables, starting from an
-   empty database or from Python's, so add a migration. Copy the old rows and leave the
-   old tables. Keep the MCP learning tools working.
+6. **Done.** **[Merge rules and learnings](guide.md#guide-reviews).** Global rules,
+   repository rules and learnings were three tables and two pages for text added to the
+   prompt. Now each rule applies to one or all repositories, was written by a person or
+   suggested by Mithrandiff, and is suggested, active or off. Written rules come first and
+   have no limit, where Python stopped at 20 global ones. Suggestions that only said to
+   continue flagging a category are gone, except those somebody approved. Conventions stay
+   separate, since they are read from the repository's own files.
 
 ## Better reviews
 

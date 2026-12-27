@@ -119,24 +119,6 @@ export interface VulnerabilitySummary {
   unknown: number
 }
 
-export interface LearnedRuleModel {
-  id: number
-  rule_text: string
-  source_signal: string
-  category: string
-  path_pattern: string
-  sample_count: number
-  active: boolean
-  status: "pending" | "approved" | "rejected"
-  created_by: string
-  updated_at: number
-}
-
-export interface OrgLearnedRuleModel extends LearnedRuleModel {
-  owner: string
-  repo: string
-}
-
 export interface RepoEdgeModel {
   source_repo: string
   target_repo: string
@@ -277,14 +259,6 @@ export interface OrgStatsModel {
   review_stats: ReviewStatsModel
 }
 
-export interface ReviewContextModel {
-  id: number
-  title: string
-  content: string
-  created_at: number
-  updated_at: number
-}
-
 export interface OverrideModel {
   source_repo: string
   target_repo: string
@@ -302,10 +276,19 @@ export interface CustomEdgeModel {
 
 export interface RuleModel {
   id: number
+  // Both are empty if the rule applies to all repositories.
+  owner: string
+  repo: string
   title: string
   content: string
-  enabled: boolean
-  created_at: number
+  // The title and the content, as the model reads them.
+  text: string
+  state: "suggested" | "active" | "off"
+  source: string
+  category: string
+  path_pattern: string
+  sample_count: number
+  created_by: string
   updated_at: number
 }
 

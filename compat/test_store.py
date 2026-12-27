@@ -19,7 +19,6 @@ from mira.index.indexer import _content_hash, _store_manifest_file
 from mira.index.pg_store import PgIndexStore
 from mira.index.store import DirectorySummary, FileSummary, SymbolInfo
 from mira.llm.prompts.operator import render_operator_instructions
-from mira.llm.prompts.review import build_review_prompt
 from mira.models import ReviewComment, Severity
 from mira.platforms.github import webhook as python_webhook
 from mira.platforms.webhook_skips import SkipReason, _record
@@ -270,41 +269,35 @@ def test_python_learns_from_rejected_findings(serve, database):  # noqa: F811
 
 def rules_section(messages):
     text = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
-    start = text.index("## Custom Review Rules")
-    return text[start : text.index("\n## ", text.index("## Team Preferences", start))].rstrip()
+    start = text.index("## Team Rules")
+    return [line for line in text[start : text.index("\n## ", start)].splitlines() if line][2:]
 
 
-def test_written_learnings_come_before_suggested_ones(serve, database):  # noqa: F811
-    url, _, index = database
-    with index._cursor() as cur:
-        cur.execute("DELETE FROM learned_rules")
-    for n in range(10):
-        rule = index.upsert_learned_rule(f"learned {n}", "human_pattern", f"c{n}", "", n + 1)
-        index.set_learned_rule_status(rule.id, "approved")
-    index.create_learned_rule("WRITTEN", "other", "")
-    with serve(database=url, review={"walkthrough": False}) as sim:
-        sim.webhook(39)
-        call = sim.call()
-        call.reply()
-        sim.result()
-    text = str(call.body["messages"])
-    assert "WRITTEN" in text and text.count("- learned") == 9
-    assert text.index("WRITTEN") < text.index("- learned 9") and "- learned 0" not in text
+def add_rule(app, content, owner="demo", repo="repo", **more):
+    row = {"owner": owner, "repo": repo, "content": content, "state": "active", **more}
+    marks = ", ".join("?" * len(row))
+    app._exec(f"INSERT INTO rules ({', '.join(row)}) VALUES ({marks})", tuple(row.values()))
 
 
 def test_reviews_follow_dashboard_rules_and_instructions(serve, database):  # noqa: F811
-    url, app, index = database
-    with index._cursor() as cur:
-        cur.execute("DELETE FROM learned_rules")
+    url, app, _ = database
+    app._exec("DELETE FROM rules")
     for n in range(12):
-        rule = index.upsert_learned_rule(f"learned {n}", "reject_pattern", f"c{n}", "", n + 1)
-        index.set_learned_rule_status(rule.id, "approved")
-    index.upsert_learned_rule("PENDING", "reject_pattern", "style", "", 99)
-    paused = index.create_learned_rule("PAUSED", "security", "")
-    index.set_learned_rule_active(paused.id, False)
-    globals_ = [app.upsert_global_rule(f"Global {n}", f"Text {n}") for n in range(3)]
-    app.toggle_global_rule(globals_[1].id)
-    contexts = [index.upsert_review_context(f"Repo {n}", f"Text {n}") for n in range(2)]
+        add_rule(app, f"learned {n}", source="reject_pattern", category=f"c{n}", sample_count=n)
+    add_rule(app, "PENDING", state="suggested", sample_count=99)
+    add_rule(app, "PAUSED", state="off")
+    add_rule(app, "ELSEWHERE", repo="repo2")
+    add_rule(app, "Of the repository", title="Titled")
+    for n in range(25):
+        add_rule(app, f"global {n}", owner="", repo="")
+    add_rule(app, "One\nTwo ")
+    expected = [
+        *(f"- global {n}" for n in range(25)),
+        "- Titled: Of the repository",
+        "- One",
+        "  Two",
+        *(f"- learned {n}" for n in range(11, 1, -1)),
+    ]
     app.set_global_review_overrides({"review": {"custom_instructions": "From the dashboard."}})
     yaml = {"custom_instructions": "From the YAML."}
     block = render_operator_instructions("From the dashboard.")
@@ -334,52 +327,31 @@ def test_reviews_follow_dashboard_rules_and_instructions(serve, database):  # no
             system = [m for m in call.body["messages"] if m["role"] == "system"]
             assert system[-1]["content"].endswith(block)
             assert "From the YAML" not in str(call.body["messages"])
-        custom = []
-        for text in app.get_global_rules_text():
-            title, content = text.split(": ", 1)
-            custom.insert(0, {"title": title, "content": content})
-        custom += [{"title": c.title, "content": c.content} for c in index.list_review_context()]
-        assert len(custom) == 4
-        python = build_review_prompt(
-            [],
-            MiraConfig(),
-            learned_rules=index.get_learned_rules_text(),
-            custom_rules=custom,
-        )
-        section = rules_section(review.body["messages"])
-        assert section == rules_section(python)
-        assert section.count("- learned") == 10 and "PENDING" not in section
-        assert "PAUSED" not in section and "Global 1" not in section
+        assert rules_section(review.body["messages"]) == expected
 
         finding = json.loads(REPLY)["comments"][0]
         finding.pop("suggestion")
         finding.update(end_line=None, severity=Severity.WARNING)
-        expected = python_check(
-            [ReviewComment(**finding)], DIFF, index.get_learned_rules_text(), custom
-        )
+        rules = "\n".join(expected)[2:].split("\n- ")
+        expected = python_check([ReviewComment(**finding)], DIFF, rules)
         assert "## Team preferences" in expected
         assert check.body["messages"][0]["content"].startswith(expected)
 
         # A database problem must not stop the review.
         with serve(database=url, review={**yaml, "walkthrough": False}) as sim:
             sim.expected_error = "rules not loaded for demo/repo#41"
-            app._exec("ALTER TABLE global_rules RENAME COLUMN content TO moved")
+            app._exec("ALTER TABLE rules RENAME COLUMN state TO moved")
             try:
                 sim.webhook(41)
                 call = sim.call()
                 call.reply()
                 assert sim.result()["result"]["status"] == "completed"
             finally:
-                app._exec("ALTER TABLE global_rules RENAME COLUMN moved TO content")
+                app._exec("ALTER TABLE rules RENAME COLUMN moved TO state")
             assert call.body["messages"][-2]["content"].endswith(block)
     finally:
         app.set_global_review_overrides({})
-        for rule in globals_:
-            app.delete_global_rule(rule.id)
-        for context in contexts:
-            index.delete_review_context(context.id)
-        with index._cursor() as cur:
-            cur.execute("DELETE FROM learned_rules")
+        app._exec("DELETE FROM rules")
 
 
 @pytest.fixture
@@ -527,7 +499,6 @@ def test_dashboard_limit_admits_waiting_reviews(serve, database, dashboard):  # 
 
 def test_repository_branch_policy(serve, database, dashboard):  # noqa: F811
     url, app, _ = database
-    from mira.config import MiraConfig
     from mira.platforms.base_branch_policy import base_branch_is_filtered
 
     app.register_repo("demo", "repo", 17)
@@ -561,6 +532,7 @@ def test_repository_branch_policy(serve, database, dashboard):  # noqa: F811
 def forget(index):
     with index._cursor() as cur:
         cur.execute("DELETE FROM learned_rules")
+        cur.execute("DELETE FROM rules")
         cur.execute("DELETE FROM feedback_events")
 
 
@@ -572,9 +544,21 @@ def wait_for(check):
 
 
 def learned(index):
+    with index._cursor() as cur:
+        cur.execute(
+            "SELECT content, source, category, path_pattern, sample_count, state FROM rules"
+        )
+        return sorted(
+            tuple(row.values()) if isinstance(row, dict) else row for row in cur.fetchall()
+        )
+
+
+def python_learned(index):
+    """What Python suggests, without the rules that only say to go on."""
     return sorted(
-        (r.id, r.rule_text, r.source_signal, r.category, r.path_pattern, r.sample_count, r.status)
+        (r.rule_text, r.source_signal, r.category, r.path_pattern, r.sample_count, "suggested")
         for r in index.list_learned_rules()
+        if r.source_signal != "accept_pattern" and r.status == "pending"
     )
 
 
@@ -600,7 +584,7 @@ class Recorder:
 
 
 def test_learns_from_a_merge_like_python(serve, database):  # noqa: F811
-    url, _, index = database
+    url, app, index = database
     forget(index)
     base = {"pr_number": 50, "pr_url": "", "comment_severity": "warning", "actor": "dev"}
     for line, title in [(7, ""), (3, "moved")]:
@@ -613,9 +597,13 @@ def test_learns_from_a_merge_like_python(serve, database):  # noqa: F811
             signal="rejected",
         )
     # Decided rules are named in the prompt. Older undecided ones are replaced.
+    human = {"source": "human_pattern", "category": "human_review", "sample_count": 2}
+    add_rule(app, "Kept", **human, path_pattern="kept", state="off")
+    add_rule(app, "Outdated", **human, path_pattern="old", state="suggested")
+    add_rule(app, "Everywhere", owner="", repo="")
+    # Python only knows its own table, and no rules for all repositories.
     kept = index.upsert_learned_rule("Kept", "human_pattern", "human_review", "kept", 2)
     index.set_learned_rule_status(kept.id, "rejected")
-    index.upsert_learned_rule("Outdated", "human_pattern", "human_review", "old", 2)
     answer = json.dumps(
         {
             "rules": [
@@ -663,16 +651,19 @@ def test_learns_from_a_merge_like_python(serve, database):  # noqa: F811
             ("dev", 8, "Use the helper here"),
         ]
 
-        # Python finds the same rules already in place, under the same keys.
+        # Python suggests the same, under the same keys.
         rules = learned(index)
-        assert len(rules) == 4 and "5/5 accepted, 100%" in str(rules)
         assert synthesize_rules(index) == 1
         python = Recorder(answer)
         assert asyncio.run(synthesize_from_human_reviews(index, python)) == 2
-        assert learned(index) == rules
+        found = python_learned(index)
+        assert len(found) == 2 and len(rules) == 4
+        assert [r for r in rules if r[5] == "suggested"] == found
         (sent,), (expected,) = call.body["messages"], python.messages
         assert "[rejected] Kept" in sent["content"] and "by @ann" in sent["content"]
-        assert sorted(sent["content"].split()) == sorted(expected["content"].split())
+        assert "- [approved] Everywhere\n" in sent["content"]
+        sent = sent["content"].replace("- [approved] Everywhere\n", "")
+        assert sorted(sent.split()) == sorted(expected["content"].split())
 
         # GitHub may deliver a merge twice.
         sim.webhook(50, "closed")
@@ -707,7 +698,7 @@ def test_failed_or_read_only_merges_record_nothing(serve, database):  # noqa: F8
 
 
 def test_counts_feedback_like_python_after_a_review(serve, database):  # noqa: F811
-    url, _, index = database
+    url, app, index = database
     forget(index)
     signals = [
         ("bug", "src/a.rs", 4, 0),  # one directory
@@ -720,19 +711,23 @@ def test_counts_feedback_like_python_after_a_review(serve, database):  # noqa: F
         ("unknown", "src/a.rs", 9, 0),
         ("", "src/a.rs", 9, 0),
     ]
+
+    def event(category, path, signal="rejected"):
+        return {
+            "pr_number": 1,
+            "pr_url": "",
+            "comment_path": path,
+            "comment_line": 1,
+            "comment_category": category,
+            "comment_severity": "",
+            "comment_title": "",
+            "signal": signal,
+            "actor": "dev",
+        }
+
     index.record_bulk_feedback(
         [
-            {
-                "pr_number": 1,
-                "pr_url": "",
-                "comment_path": path,
-                "comment_line": 1,
-                "comment_category": category,
-                "comment_severity": "",
-                "comment_title": "",
-                "signal": signal,
-                "actor": "dev",
-            }
+            event(category, path, signal)
             for category, path, rejected, accepted in signals
             for signal in ["rejected"] * rejected + ["accepted"] * accepted
         ]
@@ -742,15 +737,20 @@ def test_counts_feedback_like_python_after_a_review(serve, database):  # noqa: F
         sim.call().reply()
         assert sim.result()["result"]["history_saved"] is True
     rules = learned(index)
-    assert sorted(r[3:5] for r in rules) == [
-        ("bug", ""),
-        ("bug", "src/**"),
-        ("security", ""),
-        ("style", ""),
-    ]
-    assert {r[6] for r in rules} == {"pending"}
+    assert [r[2:4] for r in rules] == [("bug", "src/**"), ("style", "")]
     assert synthesize_rules(index) == 4
-    assert learned(index) == rules
+    assert rules == python_learned(index)
+
+    # More rejections do not change a rule that somebody approved or wrote.
+    app._exec("UPDATE rules SET state='active', content='Edited' WHERE category='style'")
+    add_rule(app, "By hand", category="style")
+    index.record_bulk_feedback([event("style", "lib/a.rs")])
+    with serve(publish=True, database=url, review={"walkthrough": False}) as sim:
+        sim.webhook(54)
+        sim.call().reply()
+        assert sim.result()["result"]["history_saved"] is True
+    rows = [(r[0][:7], r[4], r[5]) for r in learned(index)]
+    assert rows == [("Avoid '", 4, "suggested"), ("By hand", 0, "active"), ("Edited", 6, "active")]
     forget(index)
 
 

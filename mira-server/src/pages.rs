@@ -212,12 +212,12 @@ fn split(path: &str) -> Option<(&str, &str, &str)> {
         "reviews"
             | "packages"
             | "vulnerabilities"
-            | "context"
-            | "rules"
             | "branch-policy"
             | "review-logs"
             | "blast-radius"
-            // Not ported yet.
+            // Not served here.
+            | "context"
+            | "rules"
             | "blast-radius.svg"
             | "dependencies"
             | "external-refs"
@@ -367,19 +367,6 @@ async fn repo(
         "blast-radius" if page.changed_paths.is_none() => {
             let found = links::blast_radius(store, &key, owner, repo).await?;
             return Ok(Json(found).into_response());
-        }
-        "context" | "rules" => {
-            let query = query_scalar(
-                "SELECT jsonb_build_object('id', id, 'title', title, 'content', content, \
-                 'created_at', created_at, 'updated_at', updated_at) FROM review_context \
-                 WHERE owner=$1 AND repo=$2 ORDER BY updated_at DESC",
-            );
-            let mut rows: Vec<Value> =
-                read(query.bind(&key).bind(repo).fetch_all(&store.pool)).await?;
-            if view == "rules" {
-                rows.iter_mut().for_each(|row| row["enabled"] = json!(true));
-            }
-            rows
         }
         _ => return Err(missing().await),
     };

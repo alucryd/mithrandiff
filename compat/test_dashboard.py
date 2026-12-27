@@ -306,9 +306,8 @@ def history(clean, monkeypatch, tmp_path):
         "review_events",
         "review_comments",
         "pr_replies",
-        "review_context",
         "learned_rules",
-        "global_rules",
+        "rules",
         "package_manifests",
         "vulnerabilities",
         "webhook_skips",
@@ -370,7 +369,6 @@ def history(clean, monkeypatch, tmp_path):
             comment = {"path": "src/a.py", "line": 3, "severity": "4", "title": "T", "body": "B"}
             store.add_review_comments(event.id, i // 2 + 1, event.pr_url, [comment])
         store.record_reply(1, "", "bob", "Fixed", comment_path="src/a.py", in_reply_to_id=2**40)
-        store.upsert_review_context("Style", "Use tabs")
         for path, version in [
             ("package.json", "^1"),
             ("package-lock.json", "1.2"),
@@ -416,8 +414,6 @@ def test_read_only_pages_answer_like_python(serve, history, pages):  # noqa: F81
                 "/reviews?limit=2",
                 "/packages",
                 "/vulnerabilities",
-                "/context",
-                "/rules",
                 "/branch-policy",
             )
         ),
@@ -464,7 +460,7 @@ def test_read_only_pages_answer_like_python(serve, history, pages):  # noqa: F81
         assert len(rust.get(f"{repo}/reviews").json()) == len(OUTCOMES)
         assert rust.get(f"{repo}/reviews").json()[0]["outcome"]["delivered"] == 2
         # Views that are not ported must not look like empty repositories.
-        for view in ("files", "blast-radius.svg", "blast-radius?changed_paths=a", "learned-rules"):
+        for view in ("files", "blast-radius.svg", "blast-radius?changed_paths=a", "rules"):
             assert rust.get(f"{repo}/{view}").status_code == 501
         assert rust.post("/api/repos/sync").status_code == 501
 
@@ -640,7 +636,7 @@ def same_errors(status, body):
 
 
 def rules_journey(connect, app):
-    """Every change to rules and policies, as an admin and as two members."""
+    """Every change to learnings and policies, as an admin and as two members."""
     for name in ("ann", "bob"):
         app.create_user(name, PASSWORD)
     seen = []
@@ -652,6 +648,8 @@ def rules_journey(connect, app):
         if not isinstance(value, dict):
             return value
         rest = {k: v for k, v in value.items() if not k.endswith("_at")}
+        if rest.get("status") == "rejected":
+            rest["active"] = False  # In Python it can still say that it is active.
         if "id" in rest:
             rest["id"] = ids.setdefault((table, rest["id"]), len(ids))
         return rest
@@ -662,30 +660,13 @@ def rules_journey(connect, app):
 
         def call(client, method, path, body=None):
             answer = client.request(method, path, json=body)
-            table = next((t for t in ("learned", "global") if t in path), "repository")
+            table = next((t for t in ("learned",) if t in path), "repository")
             found = plain(answer.json(), table)
             step = f"{len(seen)} {method} {body}"
             seen.append((step, answer.status_code, same_errors(answer.status_code, found)))
             return answer.json()
 
-        rule = {"title": "Tabs é", "content": "Use tabs"}
         for repo in ("demo/repo", "group/sub/app"):
-            for kind in ("rules", "context"):
-                base = f"/api/repos/{repo}/{kind}"
-                call(ann, "POST", base, rule)
-                call(admin, "POST", base, {"title": "x"})
-                made = call(admin, "POST", base, rule)
-                changed = {"title": "New", "content": ""}
-                call(ann, "PUT", f"{base}/{made['id']}", changed)
-                call(admin, "PUT", f"{base}/{made['id']}", changed)
-                # A rule belongs to one repository.
-                call(admin, "PUT", f"/api/repos/demo/repo2/{kind}/{made['id']}", rule)
-                call(admin, "DELETE", f"/api/repos/demo/repo2/{kind}/{made['id']}")
-                call(admin, "PUT", f"{base}/999999", rule)
-                call(ann, "GET", base)
-                call(ann, "DELETE", f"{base}/{made['id']}")
-                call(admin, "DELETE", f"{base}/{made['id']}")
-                call(admin, "GET", base)
             base = f"/api/repos/{repo}/branch-policy"
             call(ann, "PUT", base, {"mode": "inherit"})
             for body in (
@@ -700,22 +681,7 @@ def rules_journey(connect, app):
                 call(admin, "GET", base)
             call(admin, "PUT", base, {"mode": "inherit"})
             call(admin, "GET", base)
-        call(admin, "POST", "/api/repos/gone/repo/rules", rule)
         call(admin, "PUT", "/api/repos/gone/repo/branch-policy", {"mode": "inherit"})
-
-        base = "/api/rules/global"
-        call(ann, "POST", base, rule)
-        first = call(admin, "POST", base, rule)["id"]
-        call(admin, "POST", base, {"title": "Second", "content": "b"})
-        for client in (ann, admin):
-            call(client, "PUT", f"{base}/{first}", {"title": "First", "content": "c"})
-            call(client, "PATCH", f"{base}/{first}/toggle")
-            call(client, "GET", base)
-        for method, path in (("PUT", ""), ("PATCH", "/toggle"), ("DELETE", "")):
-            call(admin, method, f"{base}/999999{path}", rule)
-        call(ann, "DELETE", f"{base}/{first}")
-        call(admin, "DELETE", f"{base}/{first}")
-        call(admin, "GET", base)
 
         for repo in ("demo/repo", "group/sub/app"):
             base = f"/api/learned-rules/{repo}"
@@ -725,40 +691,88 @@ def rules_journey(connect, app):
             made = f"{base}/{call(ann, 'POST', base, learned)['id']}"
             for client in (ann, bob, admin):
                 call(client, "GET", made)
-                call(client, "PUT", made, {**learned, "rule_text": "Changed"})
             for path in ("approve", "reject"):
                 call(ann, "POST", f"{made}/{path}")
                 call(admin, "POST", f"{made}/{path}")
-                call(ann, "PUT", made, learned)
                 for client in (ann, bob, admin):
                     call(client, "GET", made)
             call(ann, "PATCH", f"{made}/active", {"active": False})
-            call(admin, "PATCH", f"{made}/active", {"active": False})
             call(admin, "PATCH", f"{made}/active", {})
             for query in ("", "?limit=1", "?status=rejected", "?status=odd", "?limit=-4"):
                 call(bob, "GET", f"/api/learned-rules{query}")
             other = made.replace(repo, "demo/repo2")
-            for method, path in (("GET", ""), ("PUT", ""), ("DELETE", ""), ("POST", "/approve")):
-                call(admin, method, other + path, learned if method == "PUT" else None)
-            call(ann, "DELETE", made)
-            call(admin, "DELETE", made)
-            call(admin, "GET", made)
+            for method, path in (("GET", ""), ("POST", "/approve")):
+                call(admin, method, other + path)
         call(admin, "GET", "/api/learned-rules")
         call(ann, "POST", "/api/learned-rules/gone/repo", {"rule_text": "x"})
     return seen
 
 
-def test_rules_answer_like_python(serve, history, clean, pages):  # noqa: F811
+def test_learnings_and_policies_answer_like_python(serve, history, clean, pages):  # noqa: F811
     url, connect = history
     app = clean[1]
     theirs = rules_journey(connect, app)
     app._exec("DELETE FROM users WHERE username <> 'admin'")
-    for table in ("learned_rules", "global_rules"):
-        app._exec(f"DELETE FROM {table}")
     with serve(database=url, pages=pages) as sim:
         ours = rules_journey(rust_client(sim), app)
     for mine, python in zip(ours, theirs, strict=True):
         assert mine == renamed(python)
+
+
+def test_one_list_of_rules(serve, history, clean, pages):  # noqa: F811
+    url, _ = history
+    app = clean[1]
+    for name in ("ann", "bob"):
+        app.create_user(name, PASSWORD)
+    with serve(database=url, pages=pages) as sim:
+        launch = rust_client(sim)
+        with launch() as admin, launch() as ann, launch() as bob:
+            for client, name in ((admin, "admin"), (ann, "ann"), (bob, "bob")):
+                sign_in(client, name)
+
+            def call(client, method, path="", body=None, status=200):
+                answer = client.request(method, f"/api/rules{path}", json=body)
+                assert answer.status_code == status, answer.text
+                return answer.json()
+
+            everywhere = call(admin, "POST", body={"title": " Tabs é ", "content": "Use tabs"})
+            assert (everywhere["owner"], everywhere["repo"]) == ("", "")
+            assert (everywhere["text"], everywhere["state"]) == ("Tabs é: Use tabs", "active")
+            nested = {"owner": "group/sub", "repo": "app", "content": "Check"}
+            mine = call(ann, "POST", body=nested)
+            assert (mine["owner"], mine["state"], mine["created_by"]) == (
+                "group/sub",
+                "suggested",
+                "ann",
+            )
+            call(admin, "POST", body={"title": " ", "content": "\n"}, status=422)
+            call(admin, "POST", body={"owner": "gone", "repo": "repo", "title": "x"}, status=404)
+            call(admin, "POST", body={"owner": "demo", "title": "x"}, status=404)
+
+            path = f"/{mine['id']}"
+            moved = {"owner": "demo", "repo": "repo", "title": "Moved"}
+            call(bob, "PUT", path, moved, 403)
+            assert call(ann, "PUT", path, moved)["text"] == "Moved"
+            for method, body in (("PATCH", {"state": "active"}), ("DELETE", None)):
+                call(ann, method, path, body, 403)
+            call(admin, "PATCH", path, {"state": "suggested"}, 422)
+            assert call(admin, "PATCH", path, {"state": "active"})["state"] == "active"
+            # Once approved, it is no longer theirs to change.
+            call(ann, "PUT", path, moved, 403)
+            assert call(admin, "PATCH", path, {"state": "off"})["state"] == "off"
+
+            assert {r["id"] for r in call(bob, "GET")} == {everywhere["id"], mine["id"]}
+            assert [r["id"] for r in call(bob, "GET", "?state=off")] == [mine["id"]]
+            # MCP clients see the rules of repositories.
+            (seen,) = bob.get("/api/learned-rules").json()
+            assert (seen["rule_text"], seen["status"], seen["active"]) == (
+                "Moved",
+                "rejected",
+                False,
+            )
+            call(admin, "DELETE", path)
+            for method, body in (("PUT", moved), ("PATCH", {"state": "off"})):
+                call(admin, method, path, body, 404)
 
 
 STEPS = ("security", "critique", "walkthrough")
@@ -1034,6 +1048,9 @@ def test_mcp_answers_like_python(mira, serve, history, clean, pages, monkeypatch
             return result.isError, text, result.structuredContent
 
         listed = (await session.list_tools()).tools
+        for tool in listed:
+            if tool.name == "review_learning":  # Rejected and off are the same here.
+                tool.description = ""
         await session.send_ping()
         return [t.model_dump() for t in listed], [
             (name, args, *shown(await session.call_tool(name, args)))
@@ -1049,6 +1066,12 @@ def test_mcp_answers_like_python(mira, serve, history, clean, pages, monkeypatch
             "path_pattern, sample_count, active, status, created_by, created_at, updated_at) "
             "VALUES (?, 'demo', 'repo', 'Check é', 'manual', 'bug', '', 1, 1, 'pending', "
             "'ann', 5, 5)",
+            (rule,),
+        )
+        app._exec("DELETE FROM rules")
+        app._exec(
+            "INSERT INTO rules (id, owner, repo, content, category, sample_count, created_by, "
+            "created_at, updated_at) VALUES (?, 'demo', 'repo', 'Check é', 'bug', 1, 'ann', 5, 5)",
             (rule,),
         )
 
