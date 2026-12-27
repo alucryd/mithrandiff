@@ -102,6 +102,43 @@ def test_python_reads_a_rust_review(serve, database):  # noqa: F811
     assert app.get_last_reviewed_sha("demo", "repo", 1) == SHA
 
 
+def test_a_later_review_knows_what_is_new(serve, database):  # noqa: F811
+    url, _, _ = database
+    newer = "--- a/src/cart.rs\n+++ b/src/cart.rs\n@@ -9 +9 @@\n-old\n+new\n"
+    clean = '{"comments":[]}'
+    with serve(publish=True, database=url, review={"walkthrough": False}) as sim:
+        sim.newer = newer
+
+        def prompt(event="synchronize", since="ahead", comment=False):
+            sim.since = since
+            if comment:
+                sim.comment(7070, "@miracodeai review")
+            else:
+                sim.webhook(7070, event)
+            call = sim.call()
+            call.reply(clean)
+            assert sim.result()["result"]["status"] == "completed"
+            return call.body["messages"][-1]["content"]
+
+        first = prompt("opened")
+        assert "last review" not in first and not any("/compare/" in p for p, _ in sim.gets)
+        sim.sha = "b" * 40
+        second = prompt()
+        assert second.startswith("You already reviewed this pull request.")
+        assert "New since your last review: changes at new lines 9.\n" in second
+        # The whole diff is still there.
+        assert first.partition("```")[2] in second
+        assert any(f"/compare/{SHA}...{sim.sha}" in p for p, _ in sim.gets)
+        sim.sha = "c" * 40
+        assert prompt(comment=True) == first
+        sim.sha = "d" * 40
+        assert prompt(since="diverged") == first
+        sim.sha = "e" * 40
+        sim.since_status = 404
+        sim.expected_error = "reviews demo/repo#7070 in full"
+        assert prompt() == first
+
+
 def test_failed_chunk_is_retried_by_review_rest_after_a_restart(serve, database):  # noqa: F811
     url, app, index = database
     llm = {"max_context_tokens": 2001, "max_retries": 1}

@@ -21,7 +21,7 @@ use crate::{
     webhook::Trigger,
 };
 use mithrandiff_core::{
-    review::{Earlier, Plan, cap, release_notes, summarize, without_thoughts},
+    review::{Earlier, Plan, Since, cap, release_notes, summarize, without_thoughts},
     scheduler::{Action, Event, PullRequest, RunId, Scheduler},
 };
 use serde_json::{Value, json};
@@ -616,6 +616,24 @@ async fn perform(
     Ok(output)
 }
 
+/// What changed since the last complete review, if there was one.
+async fn since(shared: &Shared, target: &Target<'_>) -> Result<Option<Since>> {
+    let Some(store) = &shared.store else {
+        return Ok(None);
+    };
+    let Some(progress) = store.progress(target.pr).await? else {
+        return Ok(None);
+    };
+    if progress.commit.is_empty() {
+        return Ok(None);
+    }
+    let diff = target.since(&progress.commit).await?;
+    Ok(diff.map(|diff| Since {
+        diff,
+        reviewed: progress.reviewed,
+    }))
+}
+
 /// What the model is told not to raise again. With a personal token, the badge
 /// separates our findings from comments that person wrote.
 fn earlier(threads: Vec<Thread>) -> Vec<Earlier> {
@@ -676,6 +694,19 @@ async fn analyze(
     cfg.description = description.clone();
     cfg.only_paths = only;
     cfg.bot_name = shared.bot.clone();
+    // Who asks for a review gets a full one.
+    if !manual {
+        cfg.since = since(shared, target).await.unwrap_or_else(|reason| {
+            eprintln!(
+                "Mithrandiff reviews {}#{} in full: {reason}",
+                pr.repo, pr.number
+            );
+            None
+        });
+    }
+    if cfg.since.is_some() {
+        reading.note("Marked what is new since the last complete review".into());
+    }
     let mut plan = Plan::prepare(&diff, cfg, |s| s.chars().count() / 4)?;
     // From the base, as the author of the pull request must not change the rules.
     if let Some(sha) = &state.base.sha {

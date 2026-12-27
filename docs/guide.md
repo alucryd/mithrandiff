@@ -109,6 +109,11 @@ without a check. The local `conclusion` describes the intended result.
 - Mithrandiff suppresses a finding matching an open bot thread by path,
   anchor, severity and title. The model also sees the 30 latest open and the 30 latest
   resolved findings of the pull request, and is told not to raise them again.
+- After a push, Mithrandiff reviews the whole diff again, but tells the model which lines are
+  new since the last complete review, so that it looks closely at those and at what they
+  can break. This needs the shared database. After a rebase, or if somebody asks with
+  `@mithrandiff review`, nothing is marked and everything gets the same attention. The step
+  "Reading the pull request" in the timeline says which of the two it was.
 - The model reads the pull request's description, and is told not to report a choice or
   limitation it states. It still reports security problems and code that does something
   else. The security pass and the self-check do not see the description.

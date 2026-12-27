@@ -287,6 +287,31 @@ impl Github {
     }
 }
 
+impl Target<'_> {
+    /// The changes since this commit. None if it is no longer part of the branch, as
+    /// after a rebase.
+    pub async fn since(&self, commit: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Comparison {
+            status: String,
+        }
+        if !valid_sha(commit) || commit == self.sha {
+            return Ok(None);
+        }
+        let path = format!("repos/{}/compare/{commit}...{}", self.pr.repo, self.sha);
+        let read = async |accept| self.github.get(&path, self.token, accept).await;
+        let found = read("application/vnd.github+json").await?;
+        let found: Comparison =
+            serde_json::from_slice(&found).map_err(|_| "invalid comparison response")?;
+        if found.status != "ahead" {
+            return Ok(None);
+        }
+        let diff = read("application/vnd.github.diff").await?;
+        let diff = String::from_utf8(diff).map_err(|_| "invalid diff encoding")?;
+        Ok(Some(diff))
+    }
+}
+
 /// The time in GitHub's format.
 fn now() -> Result<String> {
     time::OffsetDateTime::now_utc()

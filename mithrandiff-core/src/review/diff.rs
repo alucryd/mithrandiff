@@ -40,6 +40,8 @@ pub(super) struct File {
     pub binary: bool,
     /// Lines that came from or went to another place.
     pub moved: Vec<super::moved::Move>,
+    /// Where it changed since the last review, if there was one.
+    pub recent: Option<Vec<super::recent::Lines>>,
     /// Which part of how many this is, if the file does not fit one request.
     pub part: (usize, usize),
 }
@@ -63,6 +65,7 @@ impl File {
             removed: 0,
             binary: false,
             moved: vec![],
+            recent: None,
             part: (1, 1),
         }
     }

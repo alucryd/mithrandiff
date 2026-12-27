@@ -76,6 +76,9 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
 14. **Done.** **[Quality pass](guide.md#quality-pass).** The skill used before Mithrandiff
     also looked for code that is not needed. This is a pass of its own, as it needs other
     questions than a search for bugs, and it cannot hold up a merge.
+15. **Done.** **[Later reviews know what is new](guide.md#publish-github-reviews-and-checks).**
+    Python sent only the new changes after a push, and so missed what they broke in the rest.
+    The whole diff stays in the prompt, with a note on the new lines.
 
 ## Embeddings: not now
 

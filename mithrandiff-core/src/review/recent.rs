@@ -1,0 +1,111 @@
+//! Tells the model what is new since the last review of a pull request, so that it
+//! spends its time there. It still sees the whole diff.
+use super::diff::{File, parse};
+use std::collections::BTreeSet;
+
+/// What changed since a complete review.
+#[derive(Clone)]
+pub struct Since {
+    /// From that commit to this one.
+    pub diff: String,
+    /// Files that were reviewed, as limits can leave some out.
+    pub reviewed: BTreeSet<String>,
+}
+
+/// First and last line, numbered after the change.
+pub(super) type Lines = (u64, u64);
+
+pub(super) const INTRO: &str = "You already reviewed this pull request. Below is its whole diff again, and each file that you know says what is new since then. Read the new lines closely, and use your tools for them and for what they can break elsewhere, also in lines and files that did not change. Do not investigate the known lines again. Only report a problem there if the new lines cause or reveal it, or if you are sure of a real defect. Files without such a note are new to you.";
+
+/// Where a file changed. Lines that are gone count as the line after them.
+fn places(file: &File) -> Vec<Lines> {
+    let mut found: Vec<Lines> = vec![];
+    for hunk in &file.hunks {
+        let mut number = hunk.start;
+        for line in hunk.text.lines().skip(1) {
+            let sign = line.as_bytes().first();
+            if matches!(sign, Some(b'+' | b'-')) {
+                match found.last_mut() {
+                    Some((_, last)) if number <= *last + 1 => *last = number,
+                    _ => found.push((number, number)),
+                }
+            }
+            if !matches!(sign, Some(b'-' | b'\\')) {
+                number += 1;
+            }
+        }
+    }
+    found
+}
+
+pub(super) fn mark(files: &mut [File], since: &Since) {
+    // Without notes, the review is a full one.
+    let Ok(newer) = parse(&since.diff) else {
+        return;
+    };
+    for file in files {
+        if since.reviewed.contains(&file.path) {
+            let same = newer.iter().filter(|f| f.path == file.path);
+            file.recent = Some(same.flat_map(places).collect());
+        }
+    }
+}
+
+/// What the prompt says about a file, or nothing.
+pub(super) fn describe(file: &File) -> Option<String> {
+    // A merge also brings changes that are not part of the pull request.
+    let shown = |&&(first, last): &&Lines| {
+        let mut hunks = file.hunks.iter();
+        hunks.any(|h| first <= h.start + h.length && h.start <= last)
+    };
+    let lines: Vec<_> = file
+        .recent
+        .as_ref()?
+        .iter()
+        .filter(shown)
+        .map(|(first, last)| match first == last {
+            true => first.to_string(),
+            false => format!("{first}-{last}"),
+        })
+        .collect();
+    Some(if lines.is_empty() {
+        "Nothing here is new since your last review.\n".into()
+    } else {
+        format!(
+            "New since your last review: changes at new lines {}.\n",
+            lines.join(", ")
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_names_new_places_in_the_diff() {
+        let patch = |path: &str, hunks: &str| format!("--- a/{path}\n+++ b/{path}\n{hunks}");
+        let whole = [
+            patch(
+                "a.rs",
+                "@@ -1,2 +1,4 @@\n x\n+one\n+two\n y\n@@ -30 +32 @@\n-b\n+c\n",
+            ),
+            patch("b.rs", "@@ -1 +1 @@\n-x\n+y\n"),
+            patch("late.rs", "@@ -1 +1 @@\n-x\n+y\n"),
+        ];
+        let mut files = parse(&whole.concat()).unwrap();
+        let newer = "@@ -1,3 +1,3 @@\n x\n-old\n one\n+two\n@@ -30,2 +32 @@\n-gone\n c\n@@ -90 +91 @@\n-merged\n+in\n";
+        let since = Since {
+            diff: patch("a.rs", newer),
+            reviewed: ["a.rs", "b.rs"].map(String::from).into(),
+        };
+        mark(&mut files, &since);
+        let said: Vec<_> = files.iter().map(describe).collect();
+        assert_eq!(
+            said[0].as_deref(),
+            Some("New since your last review: changes at new lines 2-3, 32.\n")
+        );
+        assert!(said[1].as_ref().unwrap().starts_with("Nothing here"));
+        assert_eq!(said[2], None);
+    }
+}

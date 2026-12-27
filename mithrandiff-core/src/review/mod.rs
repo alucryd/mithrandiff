@@ -10,6 +10,7 @@ mod moved;
 mod operator;
 pub(crate) mod packages;
 mod prompt;
+mod recent;
 mod secrets;
 mod select;
 mod split;
@@ -203,10 +204,15 @@ pub struct Config {
     /// Taken from the repository's documentation for contributors.
     #[serde(skip)]
     pub conventions: String,
+    /// For a review that follows another one.
+    #[serde(skip)]
+    pub since: Option<Since>,
     /// Our findings from earlier reviews of this pull request.
     #[serde(skip)]
     pub earlier: Vec<Earlier>,
 }
+
+pub use recent::Since;
 
 #[derive(Clone)]
 pub struct Earlier {
@@ -229,6 +235,7 @@ impl Default for Config {
             only_paths: None,
             rules: vec![],
             conventions: String::new(),
+            since: None,
             earlier: vec![],
         }
     }
@@ -336,6 +343,9 @@ impl Plan {
         }
         let mut patch = diff::parse(text)?;
         moved::mark(&mut patch);
+        if let Some(since) = &config.since {
+            recent::mark(&mut patch, since);
+        }
         let empty = patch.is_empty();
         let mut skipped = vec![];
         let select::Selection {

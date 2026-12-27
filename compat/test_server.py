@@ -143,6 +143,10 @@ class Services(BaseHTTPRequestHandler):
             return self.send(200, {"repositories": rows[start:][:100]})
         if self.recorded(sim):
             return None
+        if "/compare/" in self.path and not self.headers.get("Accept", "").endswith("diff"):
+            return self.send(sim.since_status, {"status": sim.since})
+        if "/compare/" in self.path and sim.newer:
+            return self.send(200, sim.newer)
         if self.path == "/v1/models":
             return self.send(200, {"data": [{"id": "small"}, {"id": "Big", "name": "a big one"}]})
         if self.path.startswith("/v1/vulns/"):
@@ -309,6 +313,8 @@ class Simulation:
         self.pages_until_failure = 99
         self.files = {}
         self.base = None
+        self.since, self.since_status = "diverged", 200
+        self.newer = ""
         self.base_files = {}
         self.unreadable = set()
         self.branch_status = self.archive_status = 200

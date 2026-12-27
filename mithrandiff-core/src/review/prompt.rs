@@ -3,7 +3,7 @@ use super::{
     context::shorten,
     diff::{Change, File},
     findings::SIMPLIFICATIONS,
-    instruct, moved, verify,
+    instruct, moved, recent, verify,
 };
 use minijinja::{Environment, context, syntax::SyntaxConfig, value::Serde};
 use regex::Regex;
@@ -114,6 +114,7 @@ fn file_context(file: &File) -> String {
         parts.push(format!("Renamed from `{old}`"));
     }
     parts.push(format!("+{} / -{} lines\n", file.added, file.removed));
+    parts.extend(recent::describe(file));
     parts.extend(Some(moved::describe(&file.moved)).filter(|s| !s.is_empty()));
     for h in &file.hunks {
         parts.push(format!(
@@ -266,11 +267,11 @@ fn assemble(rendered: &str, files: &[File], config: &Config) -> Vec<Message> {
             });
         }
     }
-    let body = files
-        .iter()
-        .map(file_context)
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let mut parts: Vec<_> = files.iter().map(file_context).collect();
+    if files.iter().any(|f| f.recent.is_some()) {
+        parts.insert(0, recent::INTRO.into());
+    }
+    let body = parts.join("\n\n");
     messages.push(Message {
         role: "user",
         content: redact(&body),

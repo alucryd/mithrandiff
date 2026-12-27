@@ -40,7 +40,9 @@ pub(crate) struct Store {
 
 #[derive(Default)]
 pub(crate) struct Progress {
-    reviewed: BTreeSet<String>,
+    pub reviewed: BTreeSet<String>,
+    /// Commit of the last complete review, or empty.
+    pub commit: String,
     /// Size-limited or failed files that `review-rest` can retry.
     pub remaining: BTreeSet<String>,
     passes: i32,
@@ -1295,8 +1297,8 @@ impl Progress {
 
 async fn load(tx: &mut Transaction<'_, Postgres>, pr: &PullRequest) -> Result<Option<Progress>> {
     let (owner, repo, number) = coordinates(pr)?;
-    let row: Option<(String, String, i32)> = sqlx::query_as(
-        "SELECT reviewed_paths, skipped_paths, chunk_index FROM pr_review_progress \
+    let row: Option<(String, String, String, i32)> = sqlx::query_as(
+        "SELECT reviewed_paths, skipped_paths, last_reviewed_sha, chunk_index FROM pr_review_progress \
          WHERE platform=$1 AND owner=$2 AND repo=$3 AND pr_number=$4 FOR UPDATE",
     )
     .bind(PLATFORM)
@@ -1306,13 +1308,14 @@ async fn load(tx: &mut Transaction<'_, Postgres>, pr: &PullRequest) -> Result<Op
     .fetch_optional(&mut **tx)
     .await
     .map_err(failed)?;
-    let Some((reviewed, remaining, passes)) = row else {
+    let Some((reviewed, remaining, commit, passes)) = row else {
         return Ok(None);
     };
     let paths = |raw: &str| serde_json::from_str(raw).map_err(|_| "invalid stored progress");
     Ok(Some(Progress {
         reviewed: paths(&reviewed)?,
         remaining: paths(&remaining)?,
+        commit,
         passes,
     }))
 }
