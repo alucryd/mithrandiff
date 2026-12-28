@@ -284,6 +284,7 @@ pub struct Plan {
     skip_reason: Option<&'static str>,
 }
 
+#[derive(Default)]
 pub struct Outcome {
     pub comments: Vec<Comment>,
     /// Findings the self-check could not confirm, or outside the diff. Never posted as comments.

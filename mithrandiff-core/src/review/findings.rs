@@ -86,7 +86,7 @@ struct Draft {
     agent_prompt: Option<String>,
 }
 /// Category of what the quality pass finds.
-const SIMPLIFICATION: &str = "simplification";
+pub(super) const SIMPLIFICATION: &str = "simplification";
 /// How many of them one review posts.
 pub(super) const SIMPLIFICATIONS: usize = 3;
 

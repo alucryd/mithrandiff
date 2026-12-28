@@ -3,7 +3,7 @@
 use super::{
     Comment, Config, Message, Outcome,
     diff::{File, Hunk},
-    findings::{Dropped, minimum},
+    findings::{Dropped, SIMPLIFICATION, minimum},
     prompt::redact,
     review_object,
 };
@@ -211,6 +211,10 @@ impl Critic {
             .as_array()
             .filter(|v| !v.is_empty())
             .ok_or("missing verdicts")?;
+        let minor = |c: &Comment| c.severity < Severity::Warning;
+        // Those without a verdict stay in any case.
+        let sure = outcome.comments.iter().filter(|c| c.certain && minor(c));
+        let mut room = self.most.saturating_sub(sure.count());
         let drafts = outcome.comments.iter_mut().filter(|c| !c.certain);
         let mut drafts: Vec<_> = drafts.collect();
         // Without any index, trust the order only if no verdict is missing.
@@ -235,7 +239,9 @@ impl Critic {
                 && let Some(comment) = drafts.get_mut(i)
             {
                 // Blockers stay, as losing data once is enough.
-                let rare = verdict["rare"] == true && comment.severity == Severity::Warning;
+                let rare = verdict["rare"] == true
+                    && comment.severity == Severity::Warning
+                    && comment.category != SIMPLIFICATION;
                 if rare {
                     comment.severity = Severity::Suggestion;
                 }
@@ -255,12 +261,12 @@ impl Critic {
                 .iter()
                 .enumerate()
                 .filter(|&(i, c)| plausible[i] && !kept[i] && !c.is_simplification())
+                .filter(|(_, c)| c.severity >= self.minimum)
                 .map(|(_, c)| (**c).clone());
             outcome.unverified.extend(plausible);
         }
         let mut verdicts = kept.into_iter().zip(reasons);
         let comments = &mut outcome.comments;
-        let mut minor = 0;
         for comment in std::mem::take(comments) {
             match (!comment.certain).then(|| verdicts.next()).flatten() {
                 Some((false, reason)) => {
@@ -278,12 +284,12 @@ impl Critic {
                     let dropped = Dropped::new(comment, "severity", reason);
                     outcome.dropped.push(dropped);
                 }
-                Some((true, _)) if comment.severity < Severity::Warning && minor == self.most => {
+                Some((true, _)) if minor(&comment) && room == 0 => {
                     let reason = "Over the maximum of comments";
                     outcome.dropped.push(Dropped::new(comment, "limit", reason));
                 }
                 _ => {
-                    minor += usize::from(comment.severity < Severity::Warning);
+                    room -= usize::from(!comment.certain && minor(&comment));
                     comments.push(comment);
                 }
             }
@@ -292,5 +298,76 @@ impl Critic {
             outcome.summary = super::CLEAN.into();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn comment(title: &str, category: &str, severity: Severity, certain: bool) -> Comment {
+        Comment {
+            path: "a.rs".into(),
+            line: 1,
+            end_line: None,
+            severity,
+            category: category.into(),
+            title: title.into(),
+            body: String::new(),
+            confidence: 0.9,
+            suggestion: None,
+            agent_prompt: None,
+            evidence: String::new(),
+            certain,
+        }
+    }
+
+    /// The titles posted and unverified if the self-check calls all of them rare.
+    fn rare(change: impl Fn(&mut Config), grade: &str, comments: Vec<Comment>) -> [String; 2] {
+        let mut config = Config::default();
+        change(&mut config);
+        config.review.show_unverified_findings = true;
+        let judged = comments.iter().filter(|c| !c.certain).count();
+        let verdicts: Vec<_> = (0..judged)
+            .map(|i| serde_json::json!({"index":i,"evidence":grade,"rare":true,"reason":"R"}))
+            .collect();
+        let reply = serde_json::json!({"verdicts":verdicts}).to_string();
+        let mut outcome = Outcome {
+            comments,
+            ..Outcome::default()
+        };
+        Critic::new(&config).apply(&reply, &mut outcome).unwrap();
+        [outcome.comments, outcome.unverified].map(|found| {
+            let titles: Vec<_> = found.into_iter().map(|c| c.title).collect();
+            titles.join(" ")
+        })
+    }
+
+    #[test]
+    fn rare_problems_keep_to_the_limits_of_suggestions() {
+        let warning = |title| comment(title, "bug", Severity::Warning, false);
+        // What was found without a model takes the only place.
+        let sure = comment("sure", "security", Severity::Suggestion, true);
+        let found = rare(
+            |c| c.filter.max_comments = 1,
+            "proven",
+            vec![warning("a"), sure],
+        );
+        assert_eq!(found, ["sure", ""]);
+        let found = rare(
+            |c| c.filter.max_comments = 1,
+            "proven",
+            vec![warning("a"), warning("b")],
+        );
+        assert_eq!(found, ["a", ""]);
+
+        let found = rare(|_| (), "plausible", vec![warning("a")]);
+        assert_eq!(found, ["", "a"]);
+        let strict = |c: &mut Config| c.filter.min_severity = "warning".into();
+        assert_eq!(rare(strict, "plausible", vec![warning("a")]), ["", ""]);
+
+        // Those have a limit of their own, and are not about what can go wrong.
+        let simpler = comment("s", SIMPLIFICATION, Severity::Warning, false);
+        assert_eq!(rare(strict, "proven", vec![simpler]), ["s", ""]);
     }
 }
