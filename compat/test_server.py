@@ -161,8 +161,10 @@ class Services(BaseHTTPRequestHandler):
             return self.send(sim.branch_status, {"commit": commit})
         if self.path.endswith("/check-runs?check_name=Mithrandiff&per_page=100"):
             return self.send(200, {"check_runs": sim.own_checks})
-        if self.path.endswith("/check-runs?per_page=100"):
-            return self.send(sim.checks_status, {"check_runs": sim.checks})
+        if "/check-runs?per_page=100&page=" in self.path:
+            page = int(self.path.rsplit("page=", 1)[1]) - 1
+            found = sim.checks[page * 100 :][:100]
+            return self.send(sim.checks_status, {"check_runs": found})
         if "/check-runs/" in self.path:
             return self.send(200, {"status": sim.check_state})
         if "/git/trees/" in self.path:
@@ -1912,6 +1914,7 @@ def test_self_check_sees_ci_results(serve):
         draft = sim.call()
         assert not any("/check-runs?" in path for path, _ in sim.gets)
         sim.checks = [
+            *({"name": f"{n}", "status": "completed", "conclusion": "success"} for n in range(99)),
             {"name": "Test", "status": "completed", "conclusion": "success"},
             {"name": "Lint", "status": "in_progress", "conclusion": None},
             {"name": "Mithrandiff", "status": "in_progress", "conclusion": None},
@@ -1921,7 +1924,8 @@ def test_self_check_sees_ci_results(serve):
         prompt = check.body["messages"][0]["content"]
         assert "\n- Test: success\n- Lint: in_progress\n\n## Draft comments" in prompt
         paths = [path for path, _ in sim.gets if "/check-runs?" in path]
-        assert paths == [f"/repos/demo/repo/commits/{sim.sha}/check-runs?per_page=100"]
+        runs = f"/repos/demo/repo/commits/{sim.sha}/check-runs?per_page=100&page="
+        assert paths == [runs + "1", runs + "2"]
         check.reply('{"verdicts":[{"index":0,"evidence":"unsupported","reason":"Tests pass."}]}')
         walkthrough(sim)
         assert sim.result()["result"]["findings"] == 0
