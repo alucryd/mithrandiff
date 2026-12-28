@@ -461,7 +461,6 @@ pub(super) fn duplicate(a: &Comment, b: &Comment) -> bool {
     title >= 0.6 || (title >= 0.2 && a.line <= end_b && b.line <= end_a)
 }
 
-/// What to post, and the rest.
 /// The least severe findings a review posts.
 pub(super) fn minimum(config: &Config) -> Severity {
     let minimum = severity(&config.filter.min_severity);
@@ -471,6 +470,7 @@ pub(super) fn minimum(config: &Config) -> Severity {
     }
 }
 
+/// What to post, and the rest.
 pub(super) fn filter(comments: Vec<Comment>, config: &Config) -> (Vec<Comment>, Vec<Dropped>) {
     let filter = &config.filter;
     let mut floor = filter.confidence_threshold;
