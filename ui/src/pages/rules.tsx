@@ -46,7 +46,7 @@ import {
   TabsTrigger,
 } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/sonner"
-import { api, type RuleModel } from "@/lib/api"
+import { api, TECHNOLOGIES, type RuleModel } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
@@ -68,6 +68,12 @@ type SortDir = "asc" | "desc"
 
 function scope(r: RuleModel) {
   return r.repo ? `${r.owner}/${r.repo}` : "All repositories"
+}
+
+function technologies(r: RuleModel) {
+  return TECHNOLOGIES.filter(({ name }) => r.technologies.split(",").includes(name))
+    .map(({ label }) => label)
+    .join(", ")
 }
 
 // Who added a rule: the author's avatar for written rules, a Mithrandiff mark for
@@ -192,7 +198,7 @@ export function RulesPage() {
         if (r.state !== enabledFilter) return false
       }
       if (!q) return true
-      return `${r.text} ${r.category} ${r.path_pattern} ${slug}`
+      return `${r.text} ${technologies(r)} ${r.category} ${r.path_pattern} ${slug}`
         .toLowerCase()
         .includes(q)
     })
@@ -468,6 +474,7 @@ export function RulesPage() {
               </div>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
                 <Meta label="Applies to" value={scope(selected)} />
+                <Meta label="Only for" value={technologies(selected) || "Any file"} />
                 <Meta label="Category" value={selected.category || "—"} />
                 <Meta label="Path pattern" value={selected.path_pattern || "Any"} />
                 <Meta
@@ -617,10 +624,11 @@ function RulesTable({
                   >
                     {r.text}
                   </div>
-                  {(r.category || r.path_pattern) && (
+                  {(r.technologies || r.category || r.path_pattern) && (
                     <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                      {r.category}
-                      {r.path_pattern ? ` · ${r.path_pattern}` : ""}
+                      {[technologies(r), r.category, r.path_pattern]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </div>
                   )}
                 </TableCell>

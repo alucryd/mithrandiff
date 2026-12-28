@@ -111,7 +111,11 @@ def test_new_and_old_databases_end_up_the_same(mithrandiff, tmp_path, create, py
 
     ours = schema(new)
     assert ours == schema(current) == schema(old)
-    added = {("index_runs", "missing")}
+    added = {
+        ("index_runs", "missing"),
+        ("repos", "exclude_patterns"),
+        ("repos", "technologies"),
+    }
     kept = {row for row in ours if row[0] not in OURS and row[:2] not in added}
     assert kept == reference
     with psycopg.connect(old) as conn:
@@ -191,6 +195,7 @@ def test_servers_can_start_together(mithrandiff, tmp_path, python):
             (4, True),
             (5, True),
             (6, True),
+            (7, True),
         ]
 
 

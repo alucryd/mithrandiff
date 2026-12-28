@@ -7,6 +7,7 @@ import type {
   PackageModel,
   RepoDetail,
   RepoListItem,
+  RepoScope,
   ReviewEventModel,
 } from "./types"
 
@@ -96,5 +97,19 @@ export const reposApi = {
     putJson<BaseBranchPolicy>(
       `/api/repos/${owner}/${repo}/branch-policy`,
       { mode, branches }
+    ),
+
+  // Per-repo excluded files and technologies
+  getRepoScope: (owner: string, repo: string) =>
+    fetchJson<RepoScope>(`/api/repos/${owner}/${repo}/scope`),
+
+  saveRepoScope: (
+    owner: string,
+    repo: string,
+    scope: Omit<RepoScope, "detected">
+  ) =>
+    putJson<Omit<RepoScope, "detected">>(
+      `/api/repos/${owner}/${repo}/scope`,
+      scope
     ),
 }

@@ -146,14 +146,17 @@ impl Shared {
                 self.publish,
                 self.local.as_ref(),
             )?;
-            Ok((settings, dashboard.branches))
+            Ok((settings, dashboard))
         });
         match loaded {
-            Ok((mut settings, branches)) => {
+            Ok((mut settings, dashboard)) => {
                 settings.model.slots.resize(settings.slots);
                 *self.current.lock().unwrap() = settings.clone();
-                if let Err(reason) = settings.policy.apply(repo, branches.as_deref()) {
+                if let Err(reason) = settings.policy.apply(repo, dashboard.branches.as_deref()) {
                     eprintln!("Mithrandiff branch policy ignored for {repo}: {reason}");
+                }
+                if let Err(reason) = settings.narrow(&dashboard) {
+                    eprintln!("Mithrandiff scope ignored for {repo}: {reason}");
                 }
                 settings
             }

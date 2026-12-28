@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import { ConfirmButton } from "@/components/ui/confirm-button"
 import { Input } from "@/components/ui/input"
 import {
@@ -16,7 +17,7 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/sonner"
 import { useDocumentTitle } from "@/lib/hooks"
-import { api } from "@/lib/api"
+import { api, TECHNOLOGIES } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { splitRepoKey } from "@/lib/repo-key"
 
@@ -55,6 +56,7 @@ export function RuleFormPage() {
 
   const [repos, setRepos] = useState<string[]>([])
   const [repoKey, setRepoKey] = useState(params.get("repo") ?? ALL_REPOS)
+  const [technologies, setTechnologies] = useState<string[]>([])
   const [title, setTitle] = useState("")
   const [content, setContent] = useState("")
 
@@ -71,6 +73,7 @@ export function RuleFormPage() {
           // Its repository may have been removed since.
           if (rule.repo && !slugs.includes(key)) slugs.push(key)
           setRepoKey(key)
+          setTechnologies(rule.technologies.split(",").filter(Boolean))
           setTitle(rule.title)
           setContent(rule.content)
           setCanEdit(
@@ -102,7 +105,13 @@ export function RuleFormPage() {
       return
     }
     const [owner, repo] = repoParts
-    const body = { owner, repo, title: title.trim(), content: content.trim() }
+    const body = {
+      owner,
+      repo,
+      title: title.trim(),
+      content: content.trim(),
+      technologies,
+    }
     setSaving(true)
     setError(null)
     try {
@@ -188,6 +197,31 @@ export function RuleFormPage() {
                     ))}
                   </SelectContent>
                 </Select>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Only for (optional)</p>
+                <div className="flex flex-wrap gap-4">
+                  {TECHNOLOGIES.map(({ name, label }) => (
+                    <label key={name} className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={technologies.includes(name)}
+                        onCheckedChange={(on) =>
+                          setTechnologies((all) =>
+                            on === true
+                              ? [...all, name]
+                              : all.filter((one) => one !== name),
+                          )
+                        }
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Reviews that change none of these leave the rule out. Without a
+                  choice, it applies to any file.
+                </p>
               </div>
 
               <div className="space-y-2">

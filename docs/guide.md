@@ -229,6 +229,7 @@ follows what is set in the dashboard, served by either server.
 - The active rules on the **Rules** page are added to the review prompt: all those a
   person wrote, for every repository and then for this one, followed by the ten
   [suggested by Mithrandiff](#learn-from-feedback) with the most samples.
+  A rule can be limited to [technologies](#rules-for-a-technology).
 - The team conventions in the [code index](#keep-the-index-up-to-date), up to 16,000
   characters of each file and 24,000 in total.
 - The `AGENTS.md` of every folder above a changed file, the closest first, with the same
@@ -238,6 +239,24 @@ follows what is set in the dashboard, served by either server.
 Changes take effect on the next review without a restart. If the rules cannot be
 read, the review runs without them and stderr says so.
 Rules and conventions come on top of `llm.max_context_tokens`, so leave room for long ones.
+
+### Rules for a technology
+
+A rule can be only for DataWeave, dbt, MuleSoft or Rust, in every repository or in one. A
+review gets it if it changes a file of that technology:
+
+| Technology | Files |
+|---|---|
+| dbt | Everything in a folder with `dbt_project.yml`, and below |
+| MuleSoft | Everything in a folder with `mule-artifact.json`, and below |
+| DataWeave | `.dwl` files, and XML files of a MuleSoft project |
+| Rust | `.rs` files and `Cargo.toml` |
+
+Mithrandiff looks for these folders in the base branch and in the pull request itself. The
+**Scope** tab of a repository shows what it found in the default branch, where an admin can
+also turn a technology on for every review or off for all of them. If the files cannot be
+listed, stderr says so, and only `.dwl` files, Rust files, projects the pull request changes
+and technologies an admin turned on get their rules.
 
 ## Change settings in the dashboard
 
@@ -251,6 +270,9 @@ dashboard replace those in the deployment YAML. Either server can save them.
   [thinking modes](#thinking-mode). The API style is ignored.
 - **Review Policy tab of a repository:** its destination branches for automatic
   reviews.
+- **Scope tab of a repository:** files that its reviews and index leave out, on top of
+  `filter.exclude_patterns`, and its [technologies](#rules-for-a-technology). Use **Update
+  Index** to remove files that are already indexed.
 
 Changes apply to the next webhook or review. A new `max_concurrent_reviews`
 or `model_slots` applies to reviews already waiting once the next webhook arrives. If the database

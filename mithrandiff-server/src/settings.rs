@@ -9,10 +9,12 @@ use crate::{
 };
 use mithrandiff_core::{
     confidence::Score,
+    index::Scope,
     review::{Config, Plan},
 };
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// What the dashboard stores for a repository.
 pub(crate) struct Dashboard {
@@ -27,6 +29,9 @@ pub(crate) struct Dashboard {
     pub temperature: Option<String>,
     /// The repository's Review Policy tab.
     pub branches: Option<String>,
+    /// Its Scope tab, as JSON.
+    pub excluded: Option<String>,
+    pub technologies: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -73,6 +78,8 @@ pub(crate) struct Settings {
     pub walkthrough: bool,
     pub pr_summary: Mode,
     pub auto_resolve: bool,
+    /// Whether the repository uses a technology, where an admin decided it.
+    pub technologies: BTreeMap<String, bool>,
 }
 
 /// Maps merge key by key. Anything else is replaced.
@@ -129,7 +136,24 @@ impl Settings {
             walkthrough: review.walkthrough.unwrap_or(publish || minimum.is_some()),
             pr_summary: review.pr_summary,
             auto_resolve: review.auto_resolve_conversations.unwrap_or(true),
+            technologies: BTreeMap::new(),
         })
+    }
+
+    /// Add what was set for one repository. Never keep the result for another one.
+    pub fn narrow(&mut self, dashboard: &Dashboard) -> Result<()> {
+        let set = |value: &Option<String>| value.clone().filter(|text| !text.is_empty());
+        if let Some(raw) = set(&dashboard.excluded) {
+            let patterns: Vec<String> =
+                serde_json::from_str(&raw).map_err(|_| "invalid stored exclusions")?;
+            Scope::new(&patterns)?;
+            self.config.filter.exclude_patterns.extend(patterns);
+        }
+        if let Some(raw) = set(&dashboard.technologies) {
+            self.technologies =
+                serde_json::from_str(&raw).map_err(|_| "invalid stored technologies")?;
+        }
+        Ok(())
     }
 
     /// The deployment's settings with the dashboard's on top. On the command line,

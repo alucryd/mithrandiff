@@ -445,6 +445,10 @@ impl Plan {
         known.push_str(text);
     }
 
+    pub fn set_rules(&mut self, rules: Vec<String>) {
+        self.config.rules = rules;
+    }
+
     pub fn set_earlier(&mut self, earlier: Vec<Earlier>) {
         self.config.earlier = earlier;
     }

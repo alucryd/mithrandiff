@@ -566,6 +566,62 @@ def test_repository_branch_policy(serve, database, dashboard):  # noqa: F811
                 assert (status == "ignored") == expected, (policy, branch)
 
 
+def test_scope_applies_to_its_repository_only(serve, database, dashboard):  # noqa: F811
+    url, app, _ = database
+    app.register_repo("demo", "repo", 17)
+    rules = [
+        ("Any file rule", ""),
+        ("Grain rule", "dbt"),
+        ("Flow rule", "mulesoft"),
+        ("Crate rule", "dbt,rust"),
+    ]
+    for text, only in rules:
+        app._exec(
+            "INSERT INTO rules (owner, repo, content, state, technologies) "
+            f"VALUES ('', '', '{text}', 'active', '{only}')"
+        )
+    sql = DIFF.replace("src/cart.rs", "finance/models/sales.sql")
+    project = DIFF.replace("src/cart.rs", "finance/dbt_project.yml")
+    grain = "Only for dbt files: Grain rule"
+    crate = "Only for rust files: Crate rule"
+    both = "Only for dbt files: Crate rule"
+    flow = "Only for mulesoft files: Flow rule"
+    cases = [
+        # diff, files of the base, what an admin set, and the rules to expect
+        (DIFF, [], "", [crate]),
+        (sql, [], "", []),
+        (sql, ["finance/dbt_project.yml"], "", [grain, both]),
+        (sql, ["sales/dbt_project.yml"], "", []),
+        (sql + project, [], "", [grain, both]),
+        (sql, ["finance/dbt_project.yml"], '{"dbt": false}', []),
+        (sql, [], '{"mulesoft": true}', [flow]),
+    ]
+    try:
+        with serve(database=url, review={"walkthrough": False}) as sim:
+            for number, (diff, files, decided, expected) in enumerate(cases, 700):
+                app._exec(f"UPDATE repos SET technologies = '{decided}' WHERE repo = 'repo'")
+                sim.diff, sim.base, sim.files = diff, "b" * 40, dict.fromkeys(files, "")
+                sim.webhook(number)
+                call = sim.call()
+                prompt = str(call.body["messages"])
+                found = [r for r in (grain, both, flow, crate) if r in prompt]
+                assert found == expected, (number, prompt)
+                assert "Any file rule" in prompt
+                call.reply('{"comments":[]}')
+                sim.result()
+
+            app._exec("""UPDATE repos SET exclude_patterns = '["*.rs"]' WHERE repo = 'repo'""")
+            sim.diff = DIFF + DIFF.replace("src/cart.rs", "src/cart.py")
+            sim.webhook(720)
+            call = sim.call()
+            prompt = str(call.body["messages"])
+            assert "src/cart.py" in prompt and "src/cart.rs" not in prompt
+            call.reply('{"comments":[]}')
+            sim.result()
+    finally:
+        app._exec("DELETE FROM rules")
+
+
 def forget(index):
     with index._cursor() as cur:
         cur.execute("DELETE FROM learned_rules")

@@ -65,6 +65,24 @@ def test_local_dashboard(mithrandiff, tmp_path, serve, pages):  # noqa: F811
         assert review["steps"] and review["comments"][0]["path"] == "src/cart.rs"
 
 
+def test_an_older_database_is_updated(mithrandiff, tmp_path):
+    root = tmp_path / "indexes"
+    env = {"MIRA_INDEX_DIR": str(root)}
+    assert "listening on" in upgrade(mithrandiff, tmp_path, "", **env)
+    with sqlite3.connect(root / "_app.db") as db:
+        db.execute("INSERT INTO rules(owner,repo,content) VALUES ('','','Kept')")
+        db.execute("ALTER TABLE rules DROP COLUMN technologies")
+        db.execute("ALTER TABLE repos DROP COLUMN technologies")
+        db.execute("ALTER TABLE repos DROP COLUMN exclude_patterns")
+        db.execute("PRAGMA user_version=1")
+    for _ in range(2):
+        assert "listening on" in upgrade(mithrandiff, tmp_path, "", **env)
+    with sqlite3.connect(root / "_app.db") as db:
+        assert db.execute("SELECT content, technologies FROM rules").fetchall() == [("Kept", "")]
+        assert db.execute("SELECT exclude_patterns, technologies FROM repos").fetchall() == []
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+
+
 def test_python_sqlite_import(mithrandiff, tmp_path, serve, pages):  # noqa: F811
     root = tmp_path / "indexes"
     root.mkdir()

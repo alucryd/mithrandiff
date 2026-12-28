@@ -21,6 +21,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DependenciesTable } from "@/components/dashboard/dependencies-table"
+import { RepoScopeForm } from "@/components/dashboard/repo-scope"
 import { api, type BaseBranchPolicy } from "@/lib/api"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 import { splitRepoKey } from "@/lib/repo-key"
@@ -353,6 +354,7 @@ function RepoDetailPageContent({
         <TabsList>
           <TabsTrigger value="files">Files</TabsTrigger>
           <TabsTrigger value="policy">Review Policy</TabsTrigger>
+          <TabsTrigger value="scope">Scope</TabsTrigger>
           <TabsTrigger value="dependencies">Dependencies</TabsTrigger>
           <TabsTrigger value="blast">Blast Radius</TabsTrigger>
         </TabsList>
@@ -509,6 +511,21 @@ function RepoDetailPageContent({
                   </div>
                 </>
               )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="scope">
+          <Card>
+            <CardHeader>
+              <CardTitle>Scope</CardTitle>
+              <CardDescription>
+                Which files Mithrandiff reads in this repository, and which
+                technology rules apply to it.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <RepoScopeForm owner={owner} repo={repo} />
             </CardContent>
           </Card>
         </TabsContent>

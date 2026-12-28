@@ -260,6 +260,7 @@ fn split(path: &str) -> Option<(&str, &str, &str)> {
             | "packages"
             | "vulnerabilities"
             | "branch-policy"
+            | "scope"
             | "review-logs"
             | "blast-radius"
             // Not served here.
@@ -376,6 +377,9 @@ async fn repo(
     let Some((key, branches, indexed)) = found else {
         return not_found(format!("Repo {owner}/{repo} not found"));
     };
+    if view == "scope" {
+        return rules::scope(&app, owner, repo).await;
+    }
     let rows = match view {
         "" => {
             let (files, refs) = files(store, &key, repo).await?;
