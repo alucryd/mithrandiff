@@ -178,8 +178,18 @@ def test_analysis_keeps_what_it_found(server):
         assert waiting.disconnected.wait(3)
         assert admin.delete(API).json() == {"status": "not_running"}
 
+        # Excluded conventions do not reach the model either.
+        execute("UPDATE repos SET exclude_patterns = '[\"src/AGENTS.md\"]'")
+        sim.files = {"src/a.rs": "one\n", "src/AGENTS.md": "excluded-canary"}
+        assert admin.post(API, json={}).status_code == 200
+        call = sim.call()
+        assert "excluded-canary" not in str(call.body["messages"])
+        answer(call)
+        ended(admin)
+
         # Stop when the model is gone, not after every file.
         sim.expected_error = "analysis of demo/repo failed"
+        sim.files = {f"{name}.rs": "x = 1\n" * 13_000 for name in "abcde"}
         assert admin.post(API, json={}).status_code == 200
         for _ in range(3):
             sim.call().reply("private-canary", 400)

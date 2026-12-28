@@ -228,9 +228,9 @@ async fn analyze(shared: &Shared, request: &Request, job: &Job) -> Result<usize>
     work.total.store(total, Relaxed);
     store.begin_analysis(request, &at.commit, &selected).await?;
 
-    // The model may read all of them, but no excluded ones. As in reviews, the conventions
-    // for the files to analyze always apply.
-    let readable = |path: &str| scope.contains(path) || selected.has_rules(path);
+    // The model may read all of them, but no excluded ones.
+    let rules = |path: &str| selected.has_rules(path) && !scope.excludes(path);
+    let readable = |path: &str| scope.contains(path) || rules(path);
     let wanted = all.keys().filter(|path| readable(path));
     let wanted: BTreeMap<_, _> = wanted.map(|path| (path.clone(), limit)).collect();
     let mut contents = shared.github.archive(repo, &at, wanted, &token).await?;
@@ -529,7 +529,8 @@ fn similar(a: &Value, b: &Value) -> bool {
 
 fn sensitive(finding: &Value) -> bool {
     let said = |key: &str| finding[key].as_str().unwrap_or_default();
-    let text = format!("{} {}", said("title"), said("body"));
+    // All that the issue would show.
+    let text = ["title", "body", "suggestion"].map(said).join(" ");
     review::sensitive(said("category"), &text)
 }
 
@@ -766,11 +767,14 @@ mod tests {
 
     #[test]
     fn attacks_are_sensitive_whatever_the_category() {
-        let found = |category: &str, body: &str| {
-            sensitive(&json!({"category":category,"title":"Input","body":body}))
+        let found = |category: &str, key: &str, text: &str| {
+            sensitive(&json!({"category":category,key:text}))
         };
-        assert!(found("Security", "x") && found("bug", "Allows SQL injection"));
-        assert!(!found("bug", "Panics on empty input"));
+        assert!(found(" Security", "title", "x"));
+        assert!(found("bug", "title", "Hardcoded API key"));
+        assert!(found("bug", "body", "Allows SQL injection"));
+        assert!(found("bug", "suggestion", "// Prevents SQL injection"));
+        assert!(!found("bug", "body", "Panics on empty input"));
     }
 
     #[test]

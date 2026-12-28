@@ -39,9 +39,12 @@ fn is_security(category: &str, text: &str) -> bool {
         || mentions(&text, &DATA.security)
 }
 
-/// Whether others should not read this before it is fixed. The model may call an attack a bug.
+/// Whether others should not read this before it is fixed. The model may call a hole a bug.
 pub fn sensitive(category: &str, text: &str) -> bool {
-    category.eq_ignore_ascii_case("security") || exploitable(&text.to_lowercase())
+    let text = text.to_lowercase();
+    category.trim().eq_ignore_ascii_case("security")
+        || exploitable(&text)
+        || mentions(&text, &DATA.security)
 }
 
 fn classify(level: Severity, category: &str, text: &str) -> Severity {
