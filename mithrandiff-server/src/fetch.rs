@@ -158,8 +158,7 @@ impl Github {
         struct Entry {
             path: String,
             mode: String,
-            #[serde(default)]
-            size: usize,
+            size: Option<usize>,
             #[serde(rename = "type")]
             kind: String,
         }
@@ -172,7 +171,8 @@ impl Github {
         Ok(tree
             .into_iter()
             .filter(|entry| entry.kind == "blob" && entry.mode != "120000")
-            .map(|entry| (entry.path, entry.size))
+            // An unknown size counts as too large.
+            .map(|entry| (entry.path, entry.size.unwrap_or(usize::MAX)))
             .collect())
     }
 

@@ -346,6 +346,19 @@ impl Store {
     ) -> Result<()> {
         let (owner, repo) = self.analyzed(&on.repo)?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
+        let known = tx
+            .query("UPDATE analyses SET done=$4, tokens=$5 WHERE owner=$1 AND repo=$2 AND id=$3")
+            .bind(&owner)
+            .bind(repo)
+            .bind(on.id)
+            .bind(int(done))
+            .bind(i64::try_from(tokens).unwrap_or(i64::MAX))
+            .execute()
+            .await
+            .map_err(failed)?;
+        if known == 0 {
+            return Err("the repository was renamed or removed meanwhile");
+        }
         for (index, comment) in found.iter().enumerate() {
             tx.query(
                 "INSERT INTO analysis_findings (owner, repo, analysis, number, finding) \
@@ -360,15 +373,6 @@ impl Store {
             .await
             .map_err(failed)?;
         }
-        tx.query("UPDATE analyses SET done=$4, tokens=$5 WHERE owner=$1 AND repo=$2 AND id=$3")
-            .bind(&owner)
-            .bind(repo)
-            .bind(on.id)
-            .bind(int(done))
-            .bind(i64::try_from(tokens).unwrap_or(i64::MAX))
-            .execute()
-            .await
-            .map_err(failed)?;
         tx.commit().await.map_err(failed)
     }
 
