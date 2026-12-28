@@ -10,7 +10,7 @@ use crate::{
 };
 use mithrandiff_core::{
     confidence::Score,
-    review::{Message, review_object, talk, without_thoughts},
+    review::{Message, review_object, talk, without_excluded, without_thoughts},
     scheduler::PullRequest,
 };
 use regex::{Captures, Regex};
@@ -406,8 +406,9 @@ async fn execute(
         }
         Verb::Ask(question) => {
             let state = github.state(pr, &token).await?;
-            let diff = github.diff(pr, &token).await?;
             let settings = shared.settings(&pr.repo).await;
+            let diff = github.diff(pr, &token).await?;
+            let diff = without_excluded(&diff, settings.excluded()?)?;
             let messages = talk::question(
                 question,
                 &diff,

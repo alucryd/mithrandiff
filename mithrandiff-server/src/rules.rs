@@ -67,7 +67,7 @@ macro_rules! learned {
          'category', category, 'path_pattern', path_pattern, 'sample_count', sample_count, \
          'active', ", $active, ", 'status', CASE state WHEN 'suggested' THEN 'pending' \
          WHEN 'active' THEN 'approved' ELSE 'rejected' END, 'created_by', created_by, \
-         'updated_at', updated_at", $($extra,)? ")")
+         'updated_at', updated_at, 'technologies', technologies", $($extra,)? ")")
     };
 }
 
@@ -319,15 +319,16 @@ struct Rule {
     technologies: BTreeSet<String>,
 }
 
-impl Rule {
-    fn technologies(&self) -> Checked<String> {
-        for name in &self.technologies {
-            known(name)?;
-        }
-        let names: Vec<_> = self.technologies.iter().map(String::as_str).collect();
-        Ok(names.join(","))
+/// As stored for a rule.
+fn joined(technologies: &BTreeSet<String>) -> Checked<String> {
+    for name in technologies {
+        known(name)?;
     }
+    let names: Vec<_> = technologies.iter().map(String::as_str).collect();
+    Ok(names.join(","))
+}
 
+impl Rule {
     /// The owner to store it under.
     async fn key(&self, store: &Store) -> Checked<String> {
         if self.title.trim().is_empty() && self.content.trim().is_empty() {
@@ -362,7 +363,7 @@ async fn create_rule(
         .bind(first_state(&user))
         .bind(&user.name)
         .bind(now()?)
-        .bind(rule.technologies()?);
+        .bind(joined(&rule.technologies)?);
     Ok(Json(read(query.fetch_one()).await?).into_response())
 }
 
@@ -403,7 +404,7 @@ async fn update_rule(
         .bind(now()?)
         .bind(user.admin)
         .bind(&user.name)
-        .bind(rule.technologies()?);
+        .bind(joined(&rule.technologies)?);
     let row = read(query.fetch_optional()).await?;
     if row.is_none() {
         admin(&user)?;
@@ -578,6 +579,9 @@ struct Learned {
     category: String,
     #[serde(default)]
     path_pattern: String,
+    /// Not in Python.
+    #[serde(default)]
+    technologies: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -620,7 +624,8 @@ async fn post_learning(
         .pool
         .query_scalar::<Value>(sql!(
             "INSERT INTO rules (owner, repo, content, category, path_pattern, state, created_by, \
-         created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING ",
+         created_at, updated_at, technologies) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9) RETURNING ",
             object,
             [
                 learned!("state<>'off'"),
@@ -634,7 +639,8 @@ async fn post_learning(
         .bind(text(&body.path_pattern))
         .bind(first_state(&user))
         .bind(&user.name)
-        .bind(now()?);
+        .bind(now()?)
+        .bind(joined(&body.technologies)?);
     Ok(Json(read(query.fetch_one()).await?).into_response())
 }
 

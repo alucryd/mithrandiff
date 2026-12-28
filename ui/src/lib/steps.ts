@@ -9,6 +9,7 @@ const NAMES: Record<string, string> = {
   security: "Security pass",
   quality: "Quality pass",
   dependency: "Dependency pass",
+  ci: "Waiting for CI",
   self_critique: "Self-check",
   walkthrough: "Writing the walkthrough",
   summary: "Writing the summary",

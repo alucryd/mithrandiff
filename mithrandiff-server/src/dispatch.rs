@@ -929,12 +929,17 @@ async fn analyze(
             ),
         }
     }
+    // Someone at the command line waits for the answer.
+    let patience = match shared.local {
+        Some(_) => Duration::ZERO,
+        None => settings.patience,
+    };
     let report = settings
         .model
         .review(
             plan,
             tools.as_ref(),
-            Some(target),
+            Some((target, patience)),
             settings.walkthrough,
             settings.minimum.is_some(),
             usage.clone(),

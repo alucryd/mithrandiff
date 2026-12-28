@@ -91,6 +91,15 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
     but left the failed check, and replies without a mention were never read. Who may not
     reject a finding cannot close it by explaining either.
 
+19. **Done.** **[Wait for CI](guide.md#check-findings-before-posting).** A quick review drafted
+    its findings before CI was done, so the self-check had no results to use. It now waits for
+    them, for a limited time and only if there are findings.
+20. **Review a whole repository.** Start it from the repository's page in the dashboard, and get
+    issues for the findings. Reviews only read what a pull request changes, so older problems
+    stay unseen. To decide first: whether a person picks which findings become issues, where
+    security findings of a public repository go, and how much one run may cost. Running it again
+    must not open the same issue twice.
+
 ## Embeddings: not now
 
 - Grouping chunks: recent reviews fit in one chunk. For larger ones, the index already

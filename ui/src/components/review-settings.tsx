@@ -142,6 +142,11 @@ const GROUPS: { title: string; fields: Field[] }[] = [
         "Grade each finding in a second model call and drop unsupported ones."
       ),
       review(
+        "ci_wait_minutes",
+        "Minutes to wait for CI",
+        "The self-check uses its results. Only waits if there are findings. 0 takes them as they are. At most 60."
+      ),
+      review(
         "show_unverified_findings",
         "Show unverified findings",
         "List findings in the walkthrough that the self-check could not confirm, or that are not on a changed line."

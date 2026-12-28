@@ -5,13 +5,14 @@ use crate::{
     Result, base_url,
     command::{Actor, is_reply},
     fetch, limited_body,
+    progress::Usage,
 };
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use mithrandiff_core::scheduler::{Platform, PullRequest};
 use reqwest::{Client, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use time::OffsetDateTime;
 use tokio::sync::{Mutex, OnceCell};
 
@@ -422,6 +423,9 @@ pub(crate) struct Target<'a> {
     pub sha: &'a str,
 }
 
+/// Names and results.
+type Checks = Vec<(String, String)>;
+
 impl Target<'_> {
     async fn request(
         &self,
@@ -438,19 +442,47 @@ impl Target<'_> {
             .timeout(Duration::from_secs(10)))
     }
 
-    /// The name and result of each check on this commit but ours.
-    pub async fn checks(&self) -> Result<Vec<(String, String)>> {
+    /// The results of CI, once it is done or after this long.
+    pub async fn final_checks(&self, patience: Duration, usage: &Usage) -> Result<Checks> {
+        let end = Instant::now() + patience;
+        let mut pause = Duration::from_secs(1);
+        let mut step: Option<Usage> = None;
+        // The review took a while, so what is done by now counts as done.
+        let mut calm = true;
+        loop {
+            let (found, running) = self.checks().await?;
+            // A job that needs another one shows up only after that one, so look twice
+            // if we saw something running.
+            if !running && calm {
+                return Ok(found);
+            }
+            calm = !running;
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                if let Some(step) = step.filter(|_| running) {
+                    step.note("CI was not done in time".into());
+                }
+                return Ok(found);
+            }
+            step.get_or_insert_with(|| usage.open("ci"));
+            let next = if calm { Duration::from_secs(3) } else { pause };
+            tokio::time::sleep(next.min(left)).await;
+            pause = (pause * 2).min(Duration::from_secs(30));
+        }
+    }
+
+    /// The name and result of each check on this commit but ours, and whether one
+    /// still runs. One that waits for a person does not count as running.
+    async fn checks(&self) -> Result<(Checks, bool)> {
         if self.github.is_forgejo() {
-            return Ok(self
-                .forgejo_statuses()
-                .await?
-                .into_iter()
-                .filter(|s| s.context != CHECK)
-                .map(|s| (s.context, s.status))
-                .collect());
+            let mut others = self.forgejo_statuses().await?;
+            others.retain(|s| s.context != CHECK);
+            let running = others.iter().any(|s| s.status == "pending");
+            let others = others.into_iter().map(|s| (s.context, s.status));
+            return Ok((others.collect(), running));
         }
         #[derive(Deserialize)]
-        struct Checks {
+        struct Found {
             check_runs: Vec<Run>,
         }
         #[derive(Deserialize)]
@@ -459,18 +491,30 @@ impl Target<'_> {
             status: String,
             conclusion: Option<String>,
         }
-        let path = format!(
-            "repos/{}/commits/{}/check-runs?per_page=100",
-            self.pr.repo, self.sha
-        );
         let accept = "application/vnd.github+json";
-        let found = self.github.get(&path, self.token, accept).await?;
-        let found: Checks =
-            serde_json::from_slice(&found).map_err(|_| "invalid checks response")?;
-        let others = found.check_runs.into_iter().filter(|r| r.name != CHECK);
-        Ok(others
-            .map(|r| (r.name, r.conclusion.unwrap_or(r.status)))
-            .collect())
+        let mut others: Vec<Run> = vec![];
+        for page in 1.. {
+            let path = format!(
+                "repos/{}/commits/{}/check-runs?per_page=100&page={page}",
+                self.pr.repo, self.sha
+            );
+            let found = self.github.get(&path, self.token, accept).await?;
+            let found: Found =
+                serde_json::from_slice(&found).map_err(|_| "invalid checks response")?;
+            let last = found.check_runs.len() < 100;
+            others.extend(found.check_runs);
+            if last {
+                break;
+            }
+        }
+        others.retain(|r| r.name != CHECK);
+        let running = others
+            .iter()
+            .any(|r| !matches!(&*r.status, "completed" | "waiting"));
+        let others = others
+            .into_iter()
+            .map(|r| (r.name, r.conclusion.unwrap_or(r.status)));
+        Ok((others.collect(), running))
     }
 
     /// Our newest check on this commit.

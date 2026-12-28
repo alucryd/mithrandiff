@@ -127,6 +127,7 @@
     ".dockerfile": "dockerfile",
     ".dpr": "pascal",
     ".dtd": "xml",
+    ".dwl": "dataweave",
     ".dyalog": "apl",
     ".ebuild": "bash",
     ".eclass": "bash",

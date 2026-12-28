@@ -259,6 +259,8 @@ technology they are for, and the model decides which files they fit. Off sends t
 If the files cannot be listed, stderr says so, and the review gets the rules of every
 technology that is not turned off, except Rust, which needs no list.
 
+MCP clients can limit a rule too, with `technologies` in `create_learning`.
+
 ## Change settings in the dashboard
 
 With the [shared database](#set-up-the-database), values set in the
@@ -361,7 +363,7 @@ severity and title, so that Mithrandiff can [learn from it](#learn-from-feedback
 Questions and replies need `--publish` and the `ask` permission. They use the
 review model one at a time, so allow for one request on top of the
 [review limits](#controlling-load). A diff that exceeds `max_context_tokens` is
-cut at the end. Everything Mithrandiff posts in answer to a comment carries a hidden
+cut at the end, and excluded files are left out of it. Everything Mithrandiff posts in answer to a comment carries a hidden
 `<!-- mithrandiff:reply -->` marker, which keeps it from answering itself when it runs
 with a personal token.
 
@@ -811,9 +813,13 @@ rules are included, so findings that enforce them are not graded as style.
   comments, a place outside the diff, or an open thread that already says it.
 - Unlike in Python, it also sees the names and results of the commit's GitHub checks, as they
   are once the findings are drafted. If CI builds the code and passes, a finding that says it
-  does not compile, or breaks an existing test, is graded as unsupported. Mithrandiff does not
-  wait for CI. Checks that failed or still run do not count against a finding, and results only
-  reported as commit statuses are not read.
+  does not compile, or breaks an existing test, is graded as unsupported. Checks that failed or
+  still run do not count against a finding, and results only reported as commit statuses are
+  not read.
+- If there are findings and CI still runs, it waits up to `review.ci_wait_minutes`, 15 by
+  default and at most 60. Set 0 to take the results as they are. The review keeps its place
+  among the [reviews at once](#controlling-load) meanwhile. A check that waits for a person
+  is not waited for, nor is anything on the command line.
 - Unlike in Python, reviews do not mention missing tests, as the self-check dropped those
   findings anyway. Add a rule if you want them.
 - If the call fails or returns no grades, Mithrandiff keeps every finding and adds

@@ -61,6 +61,7 @@
       "self_critique": true,
       "security_pass": true,
       "quality_pass": false,
+      "ci_wait_minutes": 15,
       "security_agentic": true,
       "osv_scan": true,
       "secrets_scan": true,
@@ -228,6 +229,11 @@
         },
         "quality_pass": {
           "type": "boolean"
+        },
+        "ci_wait_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60
         },
         "security_pass": {
           "type": "boolean"
