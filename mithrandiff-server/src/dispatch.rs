@@ -765,8 +765,9 @@ async fn applicable(
     // Rust files are known by their names.
     let search = wanted.any(|name| name != "rust" && !decided.contains_key(&name));
     let mut listed = BTreeSet::new();
+    let mut unknown = search && !changed.is_empty();
     // From the base, so that a pull request cannot remove a marker to avoid the rules.
-    if let Some(sha) = base.filter(|_| search && !changed.is_empty()) {
+    if let Some(sha) = base.filter(|_| unknown) {
         // GitHub also accepts the commit as the tree.
         let at = Snapshot {
             commit: sha.into(),
@@ -777,9 +778,12 @@ async fn applicable(
             .files(&target.pr.repo, &at, target.token)
             .await
         {
-            Ok(files) => listed = files,
+            Ok(files) => {
+                listed = files;
+                unknown = false;
+            }
             Err(reason) => eprintln!(
-                "Mithrandiff may miss rules for {}#{}, technologies not detected: {reason}",
+                "Mithrandiff keeps all rules for {}#{}, technologies not detected: {reason}",
                 target.pr.repo, target.pr.number
             ),
         }
@@ -788,7 +792,8 @@ async fn applicable(
     let projects = Projects::find(listed.iter().chain(plan.paths()).map(String::as_str));
     let applies = |name: &String| match decided.get(name) {
         Some(&on) => on,
-        None => changed.iter().any(|path| projects.uses(name, path)),
+        // Better a rule too many, as the model reads what it is for.
+        None => unknown && name != "rust" || changed.iter().any(|path| projects.uses(name, path)),
     };
     let rules = rules.into_iter().filter_map(|(text, only)| {
         if only.is_empty() {

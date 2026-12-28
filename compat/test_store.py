@@ -629,6 +629,18 @@ def test_scope_applies_to_its_repository_only(serve, database, dashboard):  # no
             assert grain in prompt and "dbt_project.yml" not in prompt
             call.reply('{"comments":[]}')
             sim.result()
+
+            # Without the list of files, keep every rule that may apply. Damaged
+            # choices count as none.
+            sim.expected_error = "keeps all rules for demo/repo#722"
+            app._exec("UPDATE repos SET technologies = 'not json' WHERE repo = 'repo'")
+            sim.diff, sim.truncated = sql, True
+            sim.webhook(722)
+            call = sim.call()
+            prompt = str(call.body["messages"])
+            assert [r for r in (grain, both, flow, crate) if r in prompt] == [grain, both, flow]
+            call.reply('{"comments":[]}')
+            assert sim.result()["result"]["status"] == "completed"
     finally:
         app._exec("DELETE FROM rules")
 

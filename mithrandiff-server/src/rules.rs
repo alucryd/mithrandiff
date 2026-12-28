@@ -6,6 +6,7 @@ use crate::{
     dashboard::{App, Body, Failure, Reply, done, missing, store},
     indexing::{self, Extent},
     pages::{not_found, policy, preferred, read, registered},
+    settings::stored,
     store::{Store, User, now, text},
     webhook::patterns,
 };
@@ -207,9 +208,15 @@ pub(crate) async fn scope(app: &App, user: &User, owner: &str, repo: &str) -> Re
     let Some((excluded, technologies, installation)) = read(query.fetch_optional()).await? else {
         return not_found(format!("Repo {owner}/{repo} not found"));
     };
+    // An empty form would hide the damage, and saving it would lose the exclusions.
+    let damaged = |_| {
+        let status = StatusCode::INTERNAL_SERVER_ERROR;
+        let message = "The stored scope of this repository is damaged";
+        Failure(status, "detail", message.into())
+    };
     let choices = Choices {
-        exclude_patterns: serde_json::from_str(&excluded).unwrap_or_default(),
-        technologies: serde_json::from_str(&technologies).unwrap_or_default(),
+        exclude_patterns: stored(Some(&excluded)).map_err(damaged)?,
+        technologies: stored(Some(&technologies)).map_err(damaged)?,
     };
     if !user.admin {
         return Ok(Json(choices).into_response());

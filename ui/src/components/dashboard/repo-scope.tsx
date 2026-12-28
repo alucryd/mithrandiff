@@ -100,8 +100,9 @@ function Form({
         <div>
           <h3 className="text-sm font-medium">Technologies</h3>
           <p className="text-xs text-muted-foreground">
-            Rules for a technology reach a review that changes its files. On applies
-            them to every review here, Off to none.
+            Rules for a technology reach a review that changes its files. On sends them to
+            every review here, and the reviewer decides which files they fit. Off sends
+            them to none.
           </p>
         </div>
         {TECHNOLOGIES.map(({ name, label }) => (

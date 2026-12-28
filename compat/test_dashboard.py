@@ -978,6 +978,12 @@ def test_scope_of_a_repository(serve, history, clean, pages):  # noqa: F811
             assert ann.put(path, json=saved).status_code == 403
             # Only admins make the server ask GitHub.
             assert ann.get(path).json() == saved
+        damage = "UPDATE repos SET {} = 'not json' WHERE repo = 'repo'"
+        for column in ("exclude_patterns", "technologies"):
+            clean[1]._exec(damage.format(column))
+            response = admin.get(path)
+            assert (response.status_code, "damaged" in response.text) == (500, True)
+            assert admin.put(path, json=saved).json() == saved
 
         rule = {"content": "Declare the grain", "technologies": ["rust", "dbt", "dbt"]}
         made = admin.post("/api/rules", json=rule).json()

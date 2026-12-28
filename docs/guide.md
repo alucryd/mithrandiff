@@ -254,9 +254,10 @@ review gets it if it changes a file of that technology:
 
 Mithrandiff looks for these folders in the base branch and in the pull request itself. The
 **Scope** tab of a repository shows what it found in the default branch, where an admin can
-also turn a technology on for every review or off for all of them. If the files cannot be
-listed, stderr says so, and only `.dwl` files, Rust files, projects the pull request changes
-and technologies an admin turned on get their rules.
+also turn a technology on or off. On sends its rules to every review, marked with the
+technology they are for, and the model decides which files they fit. Off sends them to none.
+If the files cannot be listed, stderr says so, and the review gets the rules of every
+technology that is not turned off, except Rust, which needs no list.
 
 ## Change settings in the dashboard
 

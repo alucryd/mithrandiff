@@ -12,7 +12,7 @@ use mithrandiff_core::{
     index::Scope,
     review::{Config, Plan},
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -84,6 +84,14 @@ pub(crate) struct Settings {
     pub unscoped: Option<&'static str>,
 }
 
+/// A value of the Scope tab. Empty if it was never set.
+pub(crate) fn stored<T: Default + DeserializeOwned>(raw: Option<&str>) -> Result<T> {
+    match raw {
+        None | Some("") => Ok(T::default()),
+        Some(raw) => serde_json::from_str(raw).map_err(|_| "invalid stored value"),
+    }
+}
+
 /// Maps merge key by key. Anything else is replaced.
 pub(crate) fn merge(base: &mut Value, over: Value) {
     match (base, over) {
@@ -153,19 +161,17 @@ impl Settings {
     }
 
     /// Add what was set for one repository. Never keep the result for another one.
-    pub fn narrow(&mut self, dashboard: &Dashboard) -> Result<()> {
-        let set = |value: &Option<String>| value.clone().filter(|text| !text.is_empty());
-        if let Some(raw) = set(&dashboard.excluded) {
-            let patterns: Vec<String> =
-                serde_json::from_str(&raw).map_err(|_| "invalid stored exclusions")?;
-            Scope::new(&patterns)?;
-            self.config.filter.exclude_patterns.extend(patterns);
+    pub fn narrow(&mut self, repo: &str, dashboard: &Dashboard) {
+        let patterns = stored::<Vec<String>>(dashboard.excluded.as_deref())
+            .and_then(|patterns| Scope::new(&patterns).map(|_| patterns));
+        match patterns {
+            Ok(patterns) => self.config.filter.exclude_patterns.extend(patterns),
+            Err(_) => self.unscoped = Some("invalid stored exclusions"),
         }
-        if let Some(raw) = set(&dashboard.technologies) {
-            self.technologies =
-                serde_json::from_str(&raw).map_err(|_| "invalid stored technologies")?;
+        match stored(dashboard.technologies.as_deref()) {
+            Ok(technologies) => self.technologies = technologies,
+            Err(reason) => eprintln!("Mithrandiff detects all technologies of {repo}: {reason}"),
         }
-        Ok(())
     }
 
     /// The deployment's settings with the dashboard's on top. On the command line,

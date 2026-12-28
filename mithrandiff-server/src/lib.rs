@@ -176,7 +176,7 @@ impl Shared {
         if let Err(reason) = settings.policy.apply(repo, dashboard.branches.as_deref()) {
             eprintln!("Mithrandiff branch policy ignored for {repo}: {reason}");
         }
-        settings.unscoped = settings.narrow(dashboard).err();
+        settings.narrow(repo, dashboard);
         settings
     }
 
