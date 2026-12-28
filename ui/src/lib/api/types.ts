@@ -44,6 +44,43 @@ export interface RepoScope {
   detected?: string[] | null
 }
 
+export interface AnalysisEstimate {
+  files: number
+  too_large: number
+  tokens: number
+}
+
+export interface AnalysisFinding {
+  number: number
+  path: string
+  line: number
+  severity: string
+  category: string
+  title: string
+  body: string
+  // Its address, "opening" if GitHub did not confirm it, or empty.
+  issue: string
+  // An issue from an earlier analysis that seems to be the same.
+  similar: string | null
+  // A security finding of a repository that is not known to be private.
+  blocked: boolean
+}
+
+export interface Analysis {
+  id: number
+  folder: string
+  sha: string
+  status: "running" | "completed" | "failed" | "cancelled" | "interrupted"
+  error: string
+  files: number
+  done: number
+  too_large: number
+  tokens: number
+  created_by: string
+  finished_at: number | null
+  findings: AnalysisFinding[]
+}
+
 export const TECHNOLOGIES = [
   { name: "dataweave", label: "DataWeave" },
   { name: "dbt", label: "dbt" },
@@ -245,7 +282,7 @@ export interface StepModel {
 
 /** A review, an index run or an answer that is waiting or running. */
 export interface WorkModel {
-  kind: "review" | "index" | "answer" | "learning"
+  kind: "review" | "index" | "answer" | "learning" | "analysis"
   owner: string
   repo: string
   pr_number: number | null

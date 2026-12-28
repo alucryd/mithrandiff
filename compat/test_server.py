@@ -155,7 +155,9 @@ class Services(BaseHTTPRequestHandler):
             advisory = sim.advisories.get(self.path.rsplit("/", 1)[1])
             return self.send(200 if advisory else 500, advisory or "private-canary")
         if re.fullmatch(r"/repos/[^/]+/[^/]+", self.path):
-            return self.send(200, {"default_branch": "main"})
+            home = {"private": bool(sim.private), "has_issues": sim.has_issues}
+            url = f"https://github.com{self.path.removeprefix('/repos')}"
+            return self.send(200, {"default_branch": "main", "html_url": url, **home})
         if self.path.endswith("/branches/main"):
             commit = {"sha": sim.sha, "commit": {"tree": {"sha": "b" * 40}}}
             return self.send(sim.branch_status, {"commit": commit})
@@ -166,7 +168,8 @@ class Services(BaseHTTPRequestHandler):
         if "/check-runs/" in self.path:
             return self.send(200, {"status": sim.check_state})
         if "/git/trees/" in self.path:
-            tree = [{"path": p, "mode": "100644", "type": "blob"} for p in sim.files]
+            entry = {"mode": "100644", "type": "blob"}
+            tree = [entry | {"path": p, "size": len(c)} for p, c in sim.files.items()]
             return self.send(200, {"truncated": sim.truncated, "tree": tree})
         if "/tarball/" in self.path:
             return self.send(sim.archive_status, sim.archive())
@@ -212,6 +215,9 @@ class Services(BaseHTTPRequestHandler):
         sim = self.server.sim
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         sim.writes.append((self.path, body, self.headers.get("Authorization")))
+        if self.path.endswith("/issues"):
+            url = f"https://github.com/demo/repo/issues/{len(sim.writes)}"
+            return self.send(sim.issue_status, {"html_url": url})
         if self.path.startswith("/api/v1/repos/") and "/statuses/" in self.path:
             return self.send(201, {})
         if self.path.endswith("/check-runs"):
@@ -322,6 +328,7 @@ class Simulation:
         self.pages_until_failure = 99
         self.files = {}
         self.truncated = False
+        self.has_issues, self.issue_status = True, 201
         self.base = None
         self.since, self.since_status = "diverged", 200
         self.checks, self.checks_status = [], 200

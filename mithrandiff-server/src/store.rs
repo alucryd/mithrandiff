@@ -272,6 +272,11 @@ impl Store {
                 "technologies",
                 include_str!("../migrations/0007_technologies.sql"),
             ),
+            (
+                8,
+                "analyses",
+                include_str!("../migrations/0008_analyses.sql"),
+            ),
         ];
         let migrations = migrations.map(|(version, name, sql)| {
             let sql = sql.into_sql_str();

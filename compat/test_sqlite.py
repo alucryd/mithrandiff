@@ -74,13 +74,15 @@ def test_an_older_database_is_updated(mithrandiff, tmp_path):
         db.execute("ALTER TABLE rules DROP COLUMN technologies")
         db.execute("ALTER TABLE repos DROP COLUMN technologies")
         db.execute("ALTER TABLE repos DROP COLUMN exclude_patterns")
+        db.execute("DROP TABLE analyses")
+        db.execute("DROP TABLE analysis_findings")
         db.execute("PRAGMA user_version=1")
     for _ in range(2):
         assert "listening on" in upgrade(mithrandiff, tmp_path, "", **env)
     with sqlite3.connect(root / "_app.db") as db:
         assert db.execute("SELECT content, technologies FROM rules").fetchall() == [("Kept", "")]
         assert db.execute("SELECT exclude_patterns, technologies FROM repos").fetchall() == []
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (3,)
 
 
 def test_python_sqlite_import(mithrandiff, tmp_path, serve, pages):  # noqa: F811

@@ -94,11 +94,10 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
 19. **Done.** **[Wait for CI](guide.md#check-findings-before-posting).** A quick review drafted
     its findings before CI was done, so the self-check had no results to use. It now waits for
     them, for a limited time and only if there are findings.
-20. **Review a whole repository.** Start it from the repository's page in the dashboard, and get
-    issues for the findings. Reviews only read what a pull request changes, so older problems
-    stay unseen. To decide first: whether a person picks which findings become issues, where
-    security findings of a public repository go, and how much one run may cost. Running it again
-    must not open the same issue twice.
+20. **Done.** **[Analyze a whole repository](guide.md#analyze-existing-code).** Reviews only read
+    what a pull request changes, so older problems stayed unseen. A person starts it, sees the
+    size first and picks the findings that become issues, as one noisy run could flood a
+    repository. Security findings of public repositories stay in the dashboard.
 
 ## Embeddings: not now
 

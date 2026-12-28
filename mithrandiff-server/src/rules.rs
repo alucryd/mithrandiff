@@ -2,7 +2,7 @@
 //! can read them and suggest rules, and admins change them.
 use crate::db::sql;
 use crate::{
-    Result,
+    Result, analysis,
     dashboard::{App, Body, Failure, Reply, done, missing, store},
     indexing::{self, Extent},
     pages::{not_found, policy, preferred, read, registered},
@@ -94,12 +94,28 @@ async fn owner_key(store: &Store, owner: &str, repo: &str) -> Checked<String> {
     }
 }
 
+/// The owner and repository before this.
+fn under<'a>(path: &'a str, view: &str) -> Option<(&'a str, &'a str)> {
+    path.strip_suffix(view)?.rsplit_once('/')
+}
+
 pub(crate) async fn create(
     State(app): State<App>,
     Extension(user): Extension<User>,
     Path(path): Path<String>,
     Query(extent): Query<Extent>,
+    body: Checked<Body<Value>>,
 ) -> Reply {
+    if let Some((owner, repo)) = under(&path, "/analysis") {
+        admin(&user)?;
+        let Body(body) = body?;
+        return analysis::start(&app, &user, (owner, repo), parse(body)?).await;
+    }
+    if let Some((owner, repo)) = under(&path, "/analysis/issues") {
+        admin(&user)?;
+        let Body(body) = body?;
+        return analysis::issues(&app, owner, repo, parse(body)?).await;
+    }
     let Some((owner, repo)) = indexing::split(&path) else {
         return Err(missing().await);
     };
@@ -138,6 +154,10 @@ pub(crate) async fn remove(
     Extension(user): Extension<User>,
     Path(path): Path<String>,
 ) -> Reply {
+    if let Some((owner, repo)) = under(&path, "/analysis") {
+        admin(&user)?;
+        return analysis::cancel(&app, owner, repo);
+    }
     let Some((owner, repo)) = indexing::split(&path) else {
         return Err(missing().await);
     };

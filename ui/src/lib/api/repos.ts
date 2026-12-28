@@ -1,5 +1,7 @@
 import { deleteJson, fetchJson, postJson, putJson } from "./http"
 import type {
+  Analysis,
+  AnalysisEstimate,
   BaseBranchPolicy,
   DependencyGraph,
   ExternalRefModel,
@@ -111,5 +113,31 @@ export const reposApi = {
     putJson<Omit<RepoScope, "detected">>(
       `/api/repos/${owner}/${repo}/scope`,
       scope
+    ),
+
+  // Analysis of the existing code. The last one, or null.
+  getAnalysis: (owner: string, repo: string) =>
+    fetchJson<Analysis | null>(`/api/repos/${owner}/${repo}/analysis`),
+
+  estimateAnalysis: (owner: string, repo: string, folder: string) =>
+    fetchJson<AnalysisEstimate>(
+      `/api/repos/${owner}/${repo}/analysis-estimate?folder=${encodeURIComponent(folder)}`
+    ),
+
+  startAnalysis: (owner: string, repo: string, folder: string) =>
+    postJson(`/api/repos/${owner}/${repo}/analysis`, { folder }),
+
+  cancelAnalysis: (owner: string, repo: string) =>
+    deleteJson(`/api/repos/${owner}/${repo}/analysis`),
+
+  openIssues: (
+    owner: string,
+    repo: string,
+    analysis: number,
+    findings: number[]
+  ) =>
+    postJson<{ opened: number; error: string | null }>(
+      `/api/repos/${owner}/${repo}/analysis/issues`,
+      { analysis, findings }
     ),
 }

@@ -31,7 +31,7 @@ struct End {
     error: String,
 }
 
-/// An index run that an admin started.
+/// An index run or analysis that an admin started.
 pub(crate) struct Job {
     started: f64,
     /// Files stored so far.
@@ -51,14 +51,16 @@ impl Job {
 #[derive(Default)]
 pub(crate) struct Jobs(Mutex<BTreeMap<String, Arc<Job>>>);
 
+fn active<'a>(jobs: &'a BTreeMap<String, Arc<Job>>, repo: &str) -> Option<&'a Arc<Job>> {
+    jobs.get(repo)
+        .filter(|job| job.end.lock().unwrap().is_none())
+}
+
 impl Jobs {
     /// None if one is running already.
-    fn start(&self, repo: &str) -> Result<Option<Arc<Job>>> {
+    pub fn start(&self, repo: &str) -> Result<Option<Arc<Job>>> {
         let mut jobs = self.0.lock().unwrap();
-        if jobs
-            .get(repo)
-            .is_some_and(|job| job.end.lock().unwrap().is_none())
-        {
+        if active(&jobs, repo).is_some() {
             return Ok(None);
         }
         let job = Arc::new(Job {
@@ -72,13 +74,16 @@ impl Jobs {
     }
 
     /// False if there is nothing to cancel.
-    fn cancel(&self, repo: &str) -> bool {
+    pub fn cancel(&self, repo: &str) -> bool {
         let jobs = self.0.lock().unwrap();
-        let running = jobs
-            .get(repo)
-            .filter(|job| job.end.lock().unwrap().is_none());
         // Kept for a job that has not begun to listen.
-        running.inspect(|job| job.stop.notify_one()).is_some()
+        active(&jobs, repo)
+            .inspect(|job| job.stop.notify_one())
+            .is_some()
+    }
+
+    pub fn running(&self, repo: &str) -> bool {
+        active(&self.0.lock().unwrap(), repo).is_some()
     }
 
     fn list(&self) -> Vec<Value> {

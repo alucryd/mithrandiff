@@ -21,8 +21,10 @@ import {
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DependenciesTable } from "@/components/dashboard/dependencies-table"
+import { RepoAnalysis } from "@/components/dashboard/repo-analysis"
 import { RepoScopeForm } from "@/components/dashboard/repo-scope"
 import { api, type BaseBranchPolicy } from "@/lib/api"
+import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 import { splitRepoKey } from "@/lib/repo-key"
 
@@ -80,6 +82,7 @@ function RepoDetailPageContent({
         .catch(() => [] as never),
     [owner, repo],
   )
+  const isAdmin = !!useAuth().user?.is_admin
   const [indexing, setIndexing] = useState(false)
   const [indexStatus, setIndexStatus] = useState("")
   const [cancelling, setCancelling] = useState(false)
@@ -355,6 +358,7 @@ function RepoDetailPageContent({
           <TabsTrigger value="files">Files</TabsTrigger>
           <TabsTrigger value="policy">Review Policy</TabsTrigger>
           <TabsTrigger value="scope">Scope</TabsTrigger>
+          {isAdmin && <TabsTrigger value="analysis">Analysis</TabsTrigger>}
           <TabsTrigger value="dependencies">Dependencies</TabsTrigger>
           <TabsTrigger value="blast">Blast Radius</TabsTrigger>
         </TabsList>
@@ -529,6 +533,23 @@ function RepoDetailPageContent({
             </CardContent>
           </Card>
         </TabsContent>
+
+        {isAdmin && (
+          <TabsContent value="analysis">
+            <Card>
+              <CardHeader>
+                <CardTitle>Analysis</CardTitle>
+                <CardDescription>
+                  Look for problems in the existing code, and open issues for the
+                  findings you choose.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <RepoAnalysis key={`${owner}/${repo}`} owner={owner} repo={repo} />
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
 
         {/* Dependencies — packages declared in manifests (npm, pip, docker, etc.) */}
         <TabsContent value="dependencies">

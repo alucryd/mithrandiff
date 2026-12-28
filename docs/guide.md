@@ -536,6 +536,29 @@ does not offer it.
   in Python, deleting takes the repositories off the list and clears their skipped
   webhooks. **Their reviews and index stay in the database.**
 
+### Analyze existing code
+
+Reviews only look at what a pull request changes. The **Analysis** tab of a repository, for
+admins, looks for problems in the code that is already there.
+
+1. Enter a folder, or leave it empty for the whole repository, and select **Check size**. It
+   shows how many files and at least how many tokens that takes. A whole repository can keep
+   a local model busy for hours.
+2. Select **Start analysis**. It reads the latest commit of the default branch in batches, with
+   the passes, rules, technologies and self-check of reviews. Findings show up after each batch
+   and stay if you cancel or the server stops. An analysis does not continue after that.
+3. Choose the findings to **open issues** for. Nothing is written to GitHub before.
+
+- It covers the files the index would, so excluded files are left out, and the model cannot
+  open them either. Files above `index.max_file_size` are only counted.
+- Security findings of a public repository stay in the dashboard, as an issue would reveal
+  them before they are fixed.
+- A finding that seems to match an issue from an earlier analysis links to it. It compares the
+  file with the title, or with the category and the lines nearby, so check before you open
+  another one.
+- The GitHub App or token needs permission to write **Issues**. One analysis runs at a time,
+  over all repositories, and it shares the [model slots](#controlling-load) with reviews.
+
 ### See what is running
 
 The Activity page starts with everything that waits or runs: reviews, index runs, answers to

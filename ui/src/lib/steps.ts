@@ -16,6 +16,7 @@ const NAMES: Record<string, string> = {
   pr_summary: "Writing the release notes",
   posting: "Posting",
   index: "Indexing",
+  analysis: "Analyzing the code",
   answer: "Answering a comment",
   learning: "Learning from the merged pull request",
 }
