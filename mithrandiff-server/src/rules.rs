@@ -142,7 +142,12 @@ pub(crate) async fn update(
         admin(&user)?;
         let (store, Body(body)) = (store(&app)?, body?);
         return match view {
-            "scope" => set_scope(store, owner, repo, body).await,
+            "scope" => {
+                let saved = set_scope(store, owner, repo, body).await;
+                // If the database fails next, nothing may use the old exclusions.
+                app.known.lock().unwrap().remove(&format!("{owner}/{repo}"));
+                saved
+            }
             _ => set_policy(store, owner, repo, &body).await,
         };
     }

@@ -528,10 +528,12 @@ impl Target<'_> {
         let end = Instant::now() + patience;
         let mut pause = Duration::from_secs(1);
         let mut step: Option<Usage> = None;
+        // The review took a while, so what is done by now counts as done.
         let mut calm = true;
         loop {
             let (found, running) = self.checks().await?;
-            // A job that needs another one shows up only after that one, so look twice.
+            // A job that needs another one shows up only after that one, so look twice
+            // if we saw something running.
             if !running && calm {
                 return Ok(found);
             }
@@ -570,21 +572,29 @@ impl Target<'_> {
             status: String,
             conclusion: Option<String>,
         }
-        let path = format!(
-            "repos/{}/commits/{}/check-runs?per_page=100",
-            self.pr.repo, self.sha
-        );
         let accept = "application/vnd.github+json";
-        let found = self.github.get(&path, self.token, accept).await?;
-        let mut found: Found =
-            serde_json::from_slice(&found).map_err(|_| "invalid checks response")?;
-        found.check_runs.retain(|r| r.name != CHECK);
-        let runs = found.check_runs.iter();
-        let running = runs
-            .map(|r| &*r.status)
-            .any(|s| !matches!(s, "completed" | "waiting"));
-        let others = found.check_runs.into_iter();
-        let others = others.map(|r| (r.name, r.conclusion.unwrap_or(r.status)));
+        let mut others: Vec<Run> = vec![];
+        for page in 1.. {
+            let path = format!(
+                "repos/{}/commits/{}/check-runs?per_page=100&page={page}",
+                self.pr.repo, self.sha
+            );
+            let found = self.github.get(&path, self.token, accept).await?;
+            let found: Found =
+                serde_json::from_slice(&found).map_err(|_| "invalid checks response")?;
+            let last = found.check_runs.len() < 100;
+            others.extend(found.check_runs);
+            if last {
+                break;
+            }
+        }
+        others.retain(|r| r.name != CHECK);
+        let running = others
+            .iter()
+            .any(|r| !matches!(&*r.status, "completed" | "waiting"));
+        let others = others
+            .into_iter()
+            .map(|r| (r.name, r.conclusion.unwrap_or(r.status)));
         Ok((others.collect(), running))
     }
 

@@ -550,9 +550,11 @@ admins, looks for problems in the code that is already there.
 3. Choose the findings to **open issues** for. Nothing is written to GitHub before.
 
 - It covers the files the index would, so excluded files are left out, and the model cannot
-  open them either. Files above `index.max_file_size` are only counted.
+  open them either. Unlike in reviews, that includes an excluded `AGENTS.md`. Files above `index.max_file_size` are only counted.
 - Security findings of a public repository stay in the dashboard, as an issue would reveal
-  them before they are fixed.
+  them before they are fixed. So do others with words such as "SQL injection", "insecure" or
+  "missing validation". That does not catch everything, so read a finding before you open
+  its issue.
 - A finding that seems to match an issue from an earlier analysis links to it. It compares the
   file with the title, or with the category and the lines nearby, so check before you open
   another one.
