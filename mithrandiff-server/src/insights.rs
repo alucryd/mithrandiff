@@ -208,11 +208,14 @@ async fn reviewers(State(app): State<App>, Query(window): Query<Window>) -> Repl
         who.approvals += u32::from(reviewed && r.approved);
         who.bare += u32::from(reviewed && r.approved && r.bare);
     }
-    // GitHub's come last, so they win over another platform's.
+    // Prefer avatars from the configured platform.
     let query = store.pool.query_as::<(String, String)>(
-        "SELECT external_login, avatar_url FROM contributors ORDER BY provider='github'",
+        "SELECT external_login, avatar_url FROM contributors ORDER BY provider=$1",
     );
-    let avatars: HashMap<_, _> = read(query.fetch_all()).await?.into_iter().collect();
+    let avatars: HashMap<_, _> = read(query.bind(store.platform.as_str()).fetch_all())
+        .await?
+        .into_iter()
+        .collect();
     let mut found: Vec<_> = found
         .into_iter()
         .map(|(name, r)| (name, median(r.waits.clone()), r))
@@ -240,6 +243,7 @@ async fn contributor(
     Path(login): Path<String>,
     Query(period): Query<Period>,
 ) -> Reply {
+    let platform = app.github.platform.as_str();
     let pool = &store(&app)?.pool;
     let since = period.since()?;
     let query = pool.query_as::<(i32, Value)>(sql!(
@@ -261,9 +265,16 @@ async fn contributor(
          'additions', coalesce(sum(additions), 0), 'deletions', coalesce(sum(deletions), 0)) \
          FROM contributors c LEFT JOIN contributions o ON o.contributor_id=c.id \
          AND (CAST($2 AS DOUBLE PRECISION) IS NULL OR event_at >= $2) \
-         WHERE provider='github' AND external_login=$1 GROUP BY c.id"
+         WHERE provider=$3 AND external_login=$1 GROUP BY c.id"
     ));
-    let found = read(query.bind(&login).bind(since).fetch_optional()).await?;
+    let found = read(
+        query
+            .bind(&login)
+            .bind(since)
+            .bind(platform)
+            .fetch_optional(),
+    )
+    .await?;
     let Some((id, person)) = found else {
         return not_found(format!("Contributor {login} not found"));
     };
@@ -295,17 +306,17 @@ async fn contributor(
     let query = pool.query_as::<(i64, i64, i64, i64)>(
         "SELECT count(*), coalesce(sum(blockers), 0), coalesce(sum(warnings), 0), \
          coalesce(sum(suggestions), 0) FROM review_events e JOIN repos r \
-         ON r.platform='github' AND r.owner=e.owner AND r.repo=e.repo \
+         ON r.platform=$3 AND (CASE r.platform WHEN 'github' THEN r.owner ELSE '_'||r.platform||'/'||r.owner END)=e.owner AND r.repo=e.repo \
          WHERE author=$1 AND (CAST($2 AS DOUBLE PRECISION) IS NULL OR e.created_at >= $2)",
     );
     let (reviews, blockers, warnings, suggestions) =
-        read(query.bind(&login).bind(since).fetch_one()).await?;
+        read(query.bind(&login).bind(since).bind(platform).fetch_one()).await?;
     let query = pool.query_as::<(i64, i64)>(
         "SELECT count(*) FILTER (WHERE signal='accepted'), \
          count(*) FILTER (WHERE signal='rejected') FROM feedback_events f JOIN repos r \
-         ON r.platform='github' AND r.owner=f.owner AND r.repo=f.repo WHERE pr_author=$1",
+         ON r.platform=$2 AND (CASE r.platform WHEN 'github' THEN r.owner ELSE '_'||r.platform||'/'||r.owner END)=f.owner AND r.repo=f.repo WHERE pr_author=$1",
     );
-    let (accepted, rejected) = read(query.bind(&login).fetch_one()).await?;
+    let (accepted, rejected) = read(query.bind(&login).bind(platform).fetch_one()).await?;
     let rate = accepted as f64 / (accepted + rejected).max(1) as f64;
     let quality = json!({"reviews":reviews,"blockers":blockers,"warnings":warnings,
         "suggestions":suggestions,"feedback_accepted":accepted,"feedback_rejected":rejected,

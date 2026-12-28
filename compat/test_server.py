@@ -209,6 +209,8 @@ class Services(BaseHTTPRequestHandler):
         sim = self.server.sim
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         sim.writes.append((self.path, body, self.headers.get("Authorization")))
+        if self.path.startswith("/api/v1/repos/") and "/statuses/" in self.path:
+            return self.send(201, {})
         if self.path.endswith("/check-runs"):
             sim.started.set()
             sim.allow_start.wait(timeout=4)
@@ -267,7 +269,7 @@ class Services(BaseHTTPRequestHandler):
                     {"data": {"repository": {"pullRequest": {"comments": page}}}},
                 )
             return self.send(200, sim.history)
-        if self.path.startswith("/repos/"):
+        if self.path.startswith(("/repos/", "/api/v1/repos/")):
             return self.github_write()
         if self.path == "/v1/querybatch":
             assert self.headers.get("Authorization") is None
@@ -486,6 +488,7 @@ def serve(mithrandiff, tmp_path):
         llm=None,
         show=False,
         app=False,
+        forgejo=False,
         publish=False,
         database=None,
         pages=None,
@@ -568,8 +571,8 @@ def serve(mithrandiff, tmp_path):
                 "serve",
                 "--port",
                 "0",
-                "--github-api-url",
-                api,
+                "--forgejo-api-url" if forgejo else "--github-api-url",
+                api + "/api/v1" if forgejo else api,
                 "--osv-api-url",
                 api,
             ]

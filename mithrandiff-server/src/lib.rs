@@ -76,6 +76,7 @@ pub struct Options {
     pub webhook_secret: String,
     pub bot_name: String,
     pub github_api_url: String,
+    pub forgejo_api_url: Option<String>,
     pub osv_api_url: String,
     /// Seconds between vulnerability scans, or zero for none.
     pub scan_interval: u64,
@@ -166,7 +167,15 @@ impl Shared {
     }
 
     fn is_self(&self, login: &str) -> bool {
-        login.strip_suffix("[bot]") == Some(&self.bot)
+        if self.github.is_forgejo() {
+            login.eq_ignore_ascii_case(&self.bot)
+                || self
+                    .github
+                    .viewer()
+                    .is_some_and(|name| login.eq_ignore_ascii_case(name))
+        } else {
+            login.strip_suffix("[bot]") == Some(&self.bot)
+        }
     }
 
     /// Handles that address the bot: the configured name and the App's slug.
@@ -248,7 +257,25 @@ async fn prepare(
     }
     let settings = Settings::new(&document, model.clone(), options.publish || local.is_some())?;
     settings.model.slots.resize(settings.slots);
-    let store = store::Store::configured(options.database_url.as_deref(), local.is_none()).await?;
+    let github = if let Some(api) = &options.forgejo_api_url {
+        if options.app_id.is_some() || options.private_key.is_some() {
+            return Err("Forgejo requires a token and cannot use GitHub App credentials");
+        }
+        github::Github::forgejo(http.clone(), api, options.token)?
+    } else {
+        github::Github::new(
+            http.clone(),
+            &options.github_api_url,
+            options.app_id,
+            options.private_key,
+            options.token,
+        )?
+    };
+    let mut store =
+        store::Store::configured(options.database_url.as_deref(), local.is_none()).await?;
+    if let Some(store) = &mut store {
+        store.platform = github.platform;
+    }
     if local.is_none()
         && let Some(store) = &store
     {
@@ -283,13 +310,7 @@ async fn prepare(
         current: Mutex::new(settings),
         publish: options.publish,
         osv: vulnerabilities::Osv::new(http.clone(), &options.osv_api_url)?,
-        github: github::Github::new(
-            http,
-            &options.github_api_url,
-            options.app_id,
-            options.private_key,
-            options.token,
-        )?,
+        github,
         access: deployment.commands,
         bot: options.bot_name,
         webhook_hosts: options
@@ -330,7 +351,14 @@ async fn listen(mut options: Options) -> Result<()> {
     let mut app = Router::new()
         .route("/health", get(|| async { Json(json!({"status":"ok"})) }))
         .route("/webhook", post(webhook::receive))
-        .route("/github/webhook", post(webhook::receive))
+        .route(
+            if shared.github.is_forgejo() {
+                "/forgejo/webhook"
+            } else {
+                "/github/webhook"
+            },
+            post(webhook::receive),
+        )
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .with_state(endpoint);
     let api = dashboard::api(shared.clone());
@@ -365,7 +393,9 @@ async fn listen(mut options: Options) -> Result<()> {
     }
     if publish {
         tokio::spawn(history::watch(shared.clone()));
-        if shared.store.is_some() && shared.github.needs_installation() {
+        if shared.store.is_some()
+            && (shared.github.needs_installation() || shared.github.is_forgejo())
+        {
             // The queue is still empty.
             let started = dispatch::Command::Installed(installs::Change::Started);
             let _ = shared.tx.try_send(started);

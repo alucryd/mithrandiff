@@ -46,7 +46,7 @@ fn cli() -> Cli {
 #[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Command {
-    /// Run live reviews from GitHub webhooks. Read-only unless --publish is set.
+    /// Run live reviews from GitHub or Forgejo webhooks. Read-only unless --publish is set.
     Serve {
         #[arg(long, env = "MITHRANDIFF_HOST", default_value = "127.0.0.1")]
         host: String,
@@ -66,6 +66,13 @@ enum Command {
         bot_name: String,
         #[arg(long, default_value = "https://api.github.com")]
         github_api_url: String,
+        /// Use Forgejo at this API root (https://git.example.org/api/v1) with --token.
+        #[arg(
+            long,
+            env = "MITHRANDIFF_FORGEJO_API_URL",
+            conflicts_with = "github_api_url"
+        )]
+        forgejo_api_url: Option<String>,
         #[arg(long, default_value = "https://api.osv.dev")]
         osv_api_url: String,
         /// Seconds between vulnerability scans of all indexed packages, or 0 for none.
@@ -78,7 +85,7 @@ enum Command {
         /// Include private review text in the local JSON output.
         #[arg(long)]
         show_findings: bool,
-        /// Publish GitHub checks and comment-only reviews on the reviewed commit.
+        /// Publish checks or commit statuses and comment-only reviews on the reviewed commit.
         #[arg(long)]
         publish: bool,
         /// PostgreSQL URL. If unset, use SQLite under MITHRANDIFF_INDEX_DIR
@@ -146,7 +153,7 @@ enum Command {
         no_walkthrough: bool,
         #[arg(long, env = "MITHRANDIFF_GIT_TOKEN", hide_env_values = true)]
         token: Option<String>,
-        /// Used without --token.
+        /// Used for GitHub without --token.
         #[arg(long, env = "GITHUB_TOKEN", hide_env_values = true)]
         github_token: Option<String>,
         #[arg(
@@ -155,6 +162,13 @@ enum Command {
             default_value = "https://api.github.com"
         )]
         github_api_url: String,
+        /// Use Forgejo at this API root (https://git.example.org/api/v1) with --token.
+        #[arg(
+            long,
+            env = "MITHRANDIFF_FORGEJO_API_URL",
+            conflicts_with = "github_api_url"
+        )]
+        forgejo_api_url: Option<String>,
         #[arg(long, default_value = "https://api.osv.dev")]
         osv_api_url: String,
         /// PostgreSQL URL or, if unset, use the local SQLite database if present.
@@ -253,6 +267,7 @@ fn bench(command: Bench) -> Result<(), String> {
                 max_comments: None,
                 confidence: None,
                 walkthrough: false,
+                forgejo_api_url: None,
                 github_api_url,
                 osv_api_url: String::new(),
                 database_url,
@@ -289,6 +304,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
             token,
             webhook_secret,
             bot_name,
+            forgejo_api_url,
             github_api_url,
             osv_api_url,
             scan_interval,
@@ -309,6 +325,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
                 token,
                 webhook_secret,
                 bot_name,
+                forgejo_api_url,
                 github_api_url,
                 osv_api_url,
                 scan_interval,
@@ -358,6 +375,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
             no_walkthrough,
             token,
             github_token,
+            forgejo_api_url,
             github_api_url,
             osv_api_url,
             database_url,
@@ -368,11 +386,15 @@ fn run(command: Command) -> Result<ExitCode, String> {
                 (_, Some(base)) => mithrandiff_server::Source::Base(base),
                 (Some(address), _) => mithrandiff_server::Source::PullRequest {
                     address,
-                    token: [token, github_token]
+                    token: [token, github_token.filter(|_| forgejo_api_url.is_none())]
                         .into_iter()
                         .flatten()
                         .find(|token| !token.trim().is_empty())
-                        .ok_or("set MITHRANDIFF_GIT_TOKEN or GITHUB_TOKEN")?,
+                        .ok_or(if forgejo_api_url.is_some() {
+                            "set MITHRANDIFF_GIT_TOKEN for Forgejo"
+                        } else {
+                            "set MITHRANDIFF_GIT_TOKEN or GITHUB_TOKEN"
+                        })?,
                 },
             };
             let result = mithrandiff_server::review(mithrandiff_server::Review {
@@ -383,6 +405,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
                 max_comments,
                 confidence,
                 walkthrough: !no_walkthrough,
+                forgejo_api_url,
                 github_api_url,
                 osv_api_url,
                 database_url,

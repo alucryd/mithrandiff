@@ -7,14 +7,14 @@ use crate::{
     github::{Github, ReviewComment},
     pages::read,
     stats::{authored, brief_approval, by_reviewer, commented, committed, moment, now, reviewed},
-    store::{PLATFORM, Store},
+    store::Store,
 };
 use axum::{
     Json,
     extract::{Path, State},
     response::IntoResponse,
 };
-use mithrandiff_core::scheduler::{Platform, PullRequest};
+use mithrandiff_core::scheduler::PullRequest;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
@@ -121,13 +121,22 @@ impl Reader<'_> {
         Err("GitHub's rate limit is used up")
     }
 
+    fn page_size(&self) -> usize {
+        if self.github.is_forgejo() { 50 } else { PAGE }
+    }
+
     async fn page<T: DeserializeOwned>(
         &mut self,
         path: &[&str],
         query: &str,
         page: usize,
     ) -> Result<Vec<T>> {
-        let query = format!("{query}per_page={PAGE}&page={page}");
+        let limit = if self.github.is_forgejo() {
+            "limit"
+        } else {
+            "per_page"
+        };
+        let query = format!("{query}{limit}={}&page={page}", self.page_size());
         self.get(path, &query).await
     }
 
@@ -135,7 +144,7 @@ impl Reader<'_> {
         let mut found = vec![];
         for page in 1.. {
             let more = self.page(path, "", page).await?;
-            let last = more.len() < PAGE;
+            let last = more.len() < self.page_size();
             found.extend(more);
             if last {
                 break;
@@ -165,7 +174,11 @@ async fn repository(
     let mut result = Ok(());
     for page in 1.. {
         // Oldest first, so that a new one does not move the others.
-        let order = "state=all&sort=created&direction=asc&";
+        let order = if github.is_forgejo() {
+            "state=all&sort=oldest&"
+        } else {
+            "state=all&sort=created&direction=asc&"
+        };
         let listed: Vec<Listed> = reader.page(&["pulls"], order, page).await?;
         for pull in &listed {
             // One that cannot be read does not hold back the others.
@@ -173,7 +186,7 @@ async fn repository(
                 result = Err(reason);
             }
         }
-        if listed.len() < PAGE {
+        if listed.len() < reader.page_size() {
             break;
         }
     }
@@ -192,7 +205,7 @@ async fn repository(
             )
             .await?;
         }
-        if commits.len() < PAGE {
+        if commits.len() < reader.page_size() {
             break;
         }
     }
@@ -201,7 +214,7 @@ async fn repository(
 
 async fn pull_request(reader: &mut Reader<'_>, store: &Store, number: u64) -> Result<()> {
     let pr = PullRequest {
-        platform: Platform::Github,
+        platform: reader.github.platform,
         repo: reader.repo.to_owned(),
         number: number.try_into().map_err(|_| "invalid pull request")?,
     };
@@ -225,8 +238,18 @@ async fn pull_request(reader: &mut Reader<'_>, store: &Store, number: u64) -> Re
     // One without a date is a draft that only its author sees.
     reviews.retain(|r| by_reviewer(r, &details) && moment(&r["submitted_at"]).is_some());
     let comments = if reviews.iter().any(brief_approval) {
-        let path = ["pulls", &number, "comments"];
-        reader.all::<ReviewComment>(&path).await.ok()
+        if reader.github.is_forgejo() {
+            let target = crate::github::Target {
+                github: reader.github,
+                pr: &pr,
+                token: &reader.token,
+                sha: "",
+            };
+            target.review_comments().await.ok()
+        } else {
+            let path = ["pulls", &number, "comments"];
+            reader.all::<ReviewComment>(&path).await.ok()
+        }
     } else {
         None
     };
@@ -249,7 +272,7 @@ pub(crate) async fn refresh(State(app): State<App>, Path(login): Path<String>) -
     let query = store(&app)?.pool.query_as::<(String, i32)>(
         "SELECT owner||'/'||repo, installation_id FROM repos WHERE platform=$1",
     );
-    let repos = read(query.bind(PLATFORM).fetch_all()).await?;
+    let repos = read(query.bind(app.github.platform.as_str()).fetch_all()).await?;
     for (repo, installation) in repos {
         let installation = u64::try_from(installation).ok().filter(|id| *id != 0);
         app.history.add(repo, installation);

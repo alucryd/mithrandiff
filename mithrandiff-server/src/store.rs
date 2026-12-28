@@ -16,7 +16,7 @@ use mithrandiff_core::{
         Comment,
         learn::{Decided, HumanComment, Rejection, Suggestion, patterns},
     },
-    scheduler::PullRequest,
+    scheduler::{Platform, PullRequest},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -30,12 +30,18 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-// shortcut: GitHub only. Other platforms prefix the owner in review_events
-// with `_{platform}/`, needed once their adapters land.
-pub(crate) const PLATFORM: &str = "github";
+/// Tables without a platform column use Python's qualified owner convention.
+pub(crate) fn stored_owner(platform: Platform, owner: &str) -> String {
+    if platform == Platform::Github {
+        owner.into()
+    } else {
+        format!("_{}/{owner}", platform.as_str())
+    }
+}
 
 pub(crate) struct Store {
     pub pool: Pool,
+    pub platform: Platform,
 }
 
 #[derive(Default)]
@@ -182,7 +188,11 @@ pub(crate) fn now() -> Result<f64> {
         .map_err(|_| "invalid clock")
 }
 
-pub(crate) fn coordinates(pr: &PullRequest) -> Result<(&str, &str, i32)> {
+pub(crate) fn coordinates(pr: &PullRequest) -> Result<(String, &str, i32)> {
+    let (owner, repo, number) = raw_coordinates(pr)?;
+    Ok((stored_owner(pr.platform, owner), repo, number))
+}
+pub(crate) fn raw_coordinates(pr: &PullRequest) -> Result<(&str, &str, i32)> {
     let (owner, repo) = pr.repo.split_once('/').ok_or("invalid repository")?;
     let number = i32::try_from(pr.number.get()).map_err(|_| "invalid pull request number")?;
     Ok((owner, repo, number))
@@ -199,6 +209,7 @@ impl Store {
                     .map_err(|_| "cannot access SQLite database")? =>
             {
                 Ok(Some(Self {
+                    platform: Platform::Github,
                     pool: Pool::Lite(crate::sqlite::open(server).await?),
                 }))
             }
@@ -217,6 +228,7 @@ impl Store {
             .await
             .map_err(failed)?;
         Ok(Self {
+            platform: Platform::Github,
             pool: Pool::Pg(pool),
         })
     }
@@ -297,7 +309,7 @@ impl Store {
              ON CONFLICT (platform, repository, delivery_hash) DO NOTHING",
             )
             .bind(now()?)
-            .bind(PLATFORM)
+            .bind(self.platform.as_str())
             .bind(&skip.repo)
             .bind(skip.number)
             .bind(&skip.event)
@@ -306,7 +318,7 @@ impl Store {
             .bind((!skip.delivery.is_empty()).then(|| hash(&skip.delivery)))
             .bind(skip.installation)
             .bind(skip.received)
-            .bind(hash(&format!("{PLATFORM}:{}", skip.repo)))
+            .bind(hash(&format!("{}:{}", self.platform.as_str(), skip.repo)))
             .bind(hash(&scope));
         insert.execute().await.map_err(failed)?;
         let prune = self.pool.query(
@@ -335,7 +347,7 @@ impl Store {
              (SELECT value FROM settings WHERE key='indexing_temperature'), \
              (SELECT base_branch_policy FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3)",
             )
-            .bind(PLATFORM)
+            .bind(self.platform.as_str())
             .bind(owner)
             .bind(name)
             .fetch_one();
@@ -379,7 +391,7 @@ impl Store {
         let query = self
             .pool
             .query_scalar("SELECT DISTINCT name FROM package_manifests WHERE owner=$1 AND repo=$2")
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .fetch_all();
         let mut names: Vec<String> = tokio::time::timeout(Duration::from_secs(20), query)
@@ -404,7 +416,7 @@ impl Store {
              WHERE written OR place<=10 \
              ORDER BY written DESC, CASE WHEN written THEN owner<>'' END, place",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .fetch_all();
         let rules: Vec<String> = tokio::time::timeout(Duration::from_secs(20), query)
@@ -425,7 +437,7 @@ impl Store {
              body, comment_path, comment_line, github_comment_id, in_reply_to_id, created_at) \
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
         )
-        .bind(owner)
+        .bind(&owner)
         .bind(repo)
         .bind(number)
         .bind(&on.url)
@@ -460,7 +472,7 @@ impl Store {
              comment_line, comment_category, comment_severity, comment_title, signal, actor, \
              created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'rejected',$10,$11)",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .bind(number)
             .bind(url)
@@ -757,7 +769,7 @@ impl Store {
              merged_at=COALESCE(NULLIF(excluded.merged_at,0), pull_requests.merged_at), \
              closed_at=COALESCE(NULLIF(excluded.closed_at,0), pull_requests.closed_at)",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .bind(number)
             .bind(string(&details["user"]["login"]))
@@ -793,7 +805,7 @@ impl Store {
              requested_at=excluded.requested_at WHERE pr_reviewers.requested_at=0 \
              OR (NOT $6 AND excluded.requested_at<pr_reviewers.requested_at)",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .bind(number)
             .bind(reviewer)
@@ -813,7 +825,7 @@ impl Store {
                 "DELETE FROM pr_reviewers WHERE owner=$1 AND repo=$2 AND pr_number=$3 \
              AND reviewer=$4 AND responded_at=0",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .bind(number)
             .bind(reviewer)
@@ -842,7 +854,7 @@ impl Store {
              state=COALESCE(NULLIF(excluded.state,''), pr_reviewers.state), \
              bare_approval=excluded.bare_approval"),
         )
-        .bind(owner)
+        .bind(&owner)
         .bind(repo)
         .bind(number)
         .bind(reviewer)
@@ -856,7 +868,7 @@ impl Store {
             "UPDATE pull_requests SET first_review_at=$4 WHERE owner=$1 AND repo=$2 \
              AND number=$3 AND (first_review_at=0 OR first_review_at>$4)",
         )
-        .bind(owner)
+        .bind(&owner)
         .bind(repo)
         .bind(number)
         .bind(at)
@@ -878,6 +890,7 @@ impl Store {
             return Ok(());
         }
         let (owner, repo) = repo.split_once('/').ok_or("invalid repository")?;
+        let owner = stored_owner(self.platform, owner);
         #[allow(clippy::cast_possible_truncation)]
         let day = time::OffsetDateTime::from_unix_timestamp(done.at as i64)
             .map_err(|_| "invalid date")?
@@ -895,7 +908,7 @@ impl Store {
              avatar_url=COALESCE(NULLIF(excluded.avatar_url,''), contributors.avatar_url), \
              is_bot=excluded.is_bot, updated_at=excluded.updated_at RETURNING id",
         )
-        .bind(PLATFORM)
+        .bind(self.platform.as_str())
         .bind(login)
         .bind(user["id"].as_i64().unwrap_or_default())
         .bind(user["avatar_url"].as_str().unwrap_or_default())
@@ -912,7 +925,7 @@ impl Store {
              ON CONFLICT (owner, repo, kind, external_key) DO NOTHING",
             )
             .bind(person)
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .bind(done.kind)
             .bind(&done.key)
@@ -956,7 +969,7 @@ impl Store {
                 "UPDATE contributions SET title=$5, additions=$6, deletions=$7, changed_files=$8, \
                  merged=$9 WHERE owner=$1 AND repo=$2 AND kind=$3 AND external_key=$4",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .bind(done.kind)
             .bind(&done.key)
@@ -988,7 +1001,7 @@ impl Store {
                 "SELECT signal, comment_path, comment_line, comment_title FROM feedback_events \
              WHERE owner=$1 AND repo=$2 AND pr_number=$3",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .bind(number)
             .fetch_all()
@@ -1015,7 +1028,7 @@ impl Store {
                  comment_line, comment_category, comment_severity, comment_title, signal, actor, \
                  pr_author, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .bind(number)
             .bind(&merge.url)
@@ -1032,7 +1045,7 @@ impl Store {
             .await
             .map_err(failed)?;
         }
-        count_patterns(&mut tx, owner, repo).await?;
+        count_patterns(&mut tx, &owner, repo).await?;
         tx.commit().await.map_err(failed)?;
         Ok(true)
     }
@@ -1041,7 +1054,7 @@ impl Store {
     pub async fn suggest_patterns(&self, pr: &PullRequest) -> Result<()> {
         let (owner, repo, _) = coordinates(pr)?;
         let mut tx = self.rules(pr).await?;
-        count_patterns(&mut tx, owner, repo).await?;
+        count_patterns(&mut tx, &owner, repo).await?;
         tx.commit().await.map_err(failed)
     }
 
@@ -1060,7 +1073,7 @@ impl Store {
              ORDER BY created_at DESC LIMIT 500) recent \
              WHERE signal='human_review' ORDER BY created_at DESC, id",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .fetch_all()
             .await
@@ -1070,7 +1083,7 @@ impl Store {
              WHERE ((owner='' AND repo='') OR (owner=$1 AND repo=$2)) AND state<>'suggested' \
              ORDER BY updated_at DESC, id",
         )
-        .bind(owner)
+        .bind(&owner)
         .bind(repo)
         .fetch_all()
         .await
@@ -1100,7 +1113,7 @@ impl Store {
                 "SELECT path_pattern FROM rules WHERE owner=$1 AND repo=$2 \
              AND source='human_pattern' AND state<>'suggested'",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .fetch_all()
             .await
@@ -1110,14 +1123,14 @@ impl Store {
             return Ok(());
         }
         for rule in &rules {
-            upsert(&mut tx, owner, repo, rule).await?;
+            upsert(&mut tx, &owner, repo, rule).await?;
         }
         let patterns: Vec<_> = rules.into_iter().map(|rule| rule.pattern).collect();
         tx.query(
             sql!("DELETE FROM rules WHERE owner=$1 AND repo=$2 AND state='suggested' \
              AND source='human_pattern' AND path_pattern", [except "$3"]),
         )
-        .bind(owner)
+        .bind(&owner)
         .bind(repo)
         .array(patterns)
         .execute()
@@ -1154,7 +1167,7 @@ impl Store {
             "SELECT comment_path, comment_title FROM feedback_events \
              WHERE owner=$1 AND repo=$2 AND pr_number=$3 AND signal='rejected'",
         );
-        let rows = query.bind(owner).bind(repo).bind(number);
+        let rows = query.bind(&owner).bind(repo).bind(number);
         rows.fetch_all().await.map_err(failed)
     }
 
@@ -1173,7 +1186,7 @@ impl Store {
                 "INSERT INTO review_runs (owner, repo, pr_number, review_id, status, error, steps, \
              duration_ms, created_at, dropped) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .bind(number)
             .bind(work.review.get())
@@ -1224,7 +1237,7 @@ impl Store {
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) \
              RETURNING id",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .bind(number)
             .bind(&review.title)
@@ -1253,7 +1266,7 @@ impl Store {
                  line, severity, category, title, body, github_comment_id, created_at) \
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$12)",
             )
-            .bind(owner)
+            .bind(&owner)
             .bind(repo)
             .bind(id)
             .bind(number)
@@ -1284,8 +1297,8 @@ impl Store {
              updated_at=",
             now
         ))
-        .bind(PLATFORM)
-        .bind(owner)
+        .bind(pr.platform.as_str())
+        .bind(raw_coordinates(pr)?.0)
         .bind(repo)
         .bind(number)
         .bind(json!(review.total_paths).to_string())
@@ -1382,12 +1395,12 @@ impl Progress {
 }
 
 async fn load(tx: &mut Transaction, pr: &PullRequest) -> Result<Option<Progress>> {
-    let (owner, repo, number) = coordinates(pr)?;
+    let (owner, repo, number) = raw_coordinates(pr)?;
     let row: Option<(String, String, String, i32)> = tx.query_as(
         sql!("SELECT reviewed_paths, skipped_paths, last_reviewed_sha, chunk_index FROM pr_review_progress \
          WHERE platform=$1 AND owner=$2 AND repo=$3 AND pr_number=$4", [" FOR UPDATE",""]),
     )
-    .bind(PLATFORM)
+    .bind(pr.platform.as_str())
     .bind(owner)
     .bind(repo)
     .bind(number)

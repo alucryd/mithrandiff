@@ -20,7 +20,7 @@ use axum::{
 };
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use hmac::{Hmac, KeyInit, Mac};
-use mithrandiff_core::scheduler::{Platform, PullRequest};
+use mithrandiff_core::scheduler::PullRequest;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::Sha256;
@@ -248,10 +248,7 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-fn verified(secret: &str, headers: &HeaderMap, body: &[u8]) -> bool {
-    let Some(value) = header(headers, "x-hub-signature-256").strip_prefix("sha256=") else {
-        return false;
-    };
+fn verified(secret: &str, value: &str, body: &[u8]) -> bool {
     let mut signature = [0u8; 32];
     if hex::decode_to_slice(value, &mut signature).is_err() {
         return false;
@@ -266,20 +263,96 @@ fn status(s: &str) -> Response {
     Json(json!({"status":s})).into_response()
 }
 
+// Normalize only signed Forgejo payloads so statistics, skip reasons, and the
+// scheduler see the same coordinates and action as the review worker.
+fn forgejo_payload(body: &[u8], event: &str) -> Option<Bytes> {
+    let mut data: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let repo = data.get_mut("repository")?.as_object_mut()?;
+    let (owner, name) = repo.get("full_name")?.as_str()?.split_once('/')?;
+    if !valid_name(owner) || !valid_name(name) {
+        return None;
+    }
+    let (owner, name) = (json!({"login":owner}), json!(name));
+    repo.insert("owner".into(), owner);
+    repo.insert("name".into(), name);
+    for path in [
+        "/sender",
+        "/comment/user",
+        "/pull_request/user",
+        "/pull_request/merged_by",
+    ] {
+        if let Some(user) = data.pointer_mut(path).and_then(|u| u.as_object_mut())
+            && let Some(name) = user.get("username").cloned()
+        {
+            user.entry("login").or_insert(name);
+        }
+    }
+    if event == "pull_request" {
+        if data["action"] == "synchronized" {
+            data["action"] = json!("synchronize");
+        }
+        if let Some(pr) = data.get_mut("pull_request")?.as_object_mut()
+            && pr.get("labels").is_some_and(serde_json::Value::is_null)
+        {
+            pr.remove("labels");
+        }
+    }
+    if event == "issue_comment" {
+        let is_pull = data["is_pull"] == true;
+        let issue = data.get_mut("issue")?.as_object_mut()?;
+        if is_pull {
+            issue.insert("pull_request".into(), json!({}));
+        } else {
+            issue.remove("pull_request");
+        }
+    }
+    Some(serde_json::to_vec(&data).ok()?.into())
+}
+
 pub(crate) async fn receive(
     State(endpoint): State<Endpoint>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !verified(&endpoint.secret, &headers, &body) {
+    let forgejo = endpoint.shared.github.is_forgejo();
+    let (event, delivery, signature) = if forgejo {
+        (
+            header(&headers, "x-forgejo-event"),
+            header(&headers, "x-forgejo-delivery"),
+            header(&headers, "x-forgejo-signature"),
+        )
+    } else {
+        (
+            header(&headers, "x-github-event"),
+            header(&headers, "x-github-delivery"),
+            header(&headers, "x-hub-signature-256")
+                .strip_prefix("sha256=")
+                .unwrap_or_default(),
+        )
+    };
+    if !verified(&endpoint.secret, signature, &body) {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({"error":"invalid signature"})),
         )
             .into_response();
     }
-    let event = header(&headers, "x-github-event");
-    let delivery = header(&headers, "x-github-delivery");
+    let body = if forgejo {
+        if !matches!(event, "pull_request" | "issue_comment" | "push") {
+            return status("ignored");
+        }
+        let Some(body) = forgejo_payload(&body, event) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        body
+    } else {
+        body
+    };
+    // A Forgejo token belongs to a regular user whose login can differ from the
+    // configured mention. Identify that user before acting on their first event.
+    if forgejo && endpoint.shared.github.forgejo_login().await.is_err() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let origin = skips::origin(&endpoint.shared, event, delivery, &body);
     let ignored = |reason: Option<Reason>| {
         if let Some(reason) = reason {
@@ -289,7 +362,7 @@ pub(crate) async fn receive(
     };
     let parsed = match event {
         "pull_request" => {
-            let parsed = pull_request(&endpoint.shared, &headers, &body).await;
+            let parsed = pull_request(&endpoint.shared, delivery, &body).await;
             let reviewed =
                 matches!(&parsed, Ok(trigger) if trigger.skip.is_none() && !trigger.closed);
             stats::record(&endpoint.shared, event, &body, reviewed);
@@ -312,7 +385,7 @@ pub(crate) async fn receive(
             return ignored(unrecorded(&endpoint.shared, event, &body));
         }
         "issue_comment" | "pull_request_review_comment" => {
-            comment(&endpoint.shared, &headers, &body).await
+            comment(&endpoint.shared, delivery, &body).await
         }
         "installation" | "installation_repositories" | "repository" => {
             let shared = &endpoint.shared;
@@ -403,7 +476,7 @@ fn installation(
 
 async fn comment(
     shared: &Shared,
-    headers: &HeaderMap,
+    delivery: &str,
     body: &[u8],
 ) -> std::result::Result<Trigger, Rejected> {
     let data: CommentDelivery =
@@ -449,9 +522,9 @@ async fn comment(
     }
     let limit = shared.settings(&repo).await.limit;
     Ok(Trigger {
-        delivery: header(headers, "x-github-delivery").to_owned(),
+        delivery: delivery.to_owned(),
         pr: PullRequest {
-            platform: Platform::Github,
+            platform: shared.github.platform,
             repo,
             number,
         },
@@ -468,7 +541,7 @@ async fn comment(
 
 async fn pull_request(
     shared: &Shared,
-    headers: &HeaderMap,
+    delivery: &str,
     body: &[u8],
 ) -> std::result::Result<Trigger, Rejected> {
     let data: Delivery = serde_json::from_slice(body).map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -513,10 +586,10 @@ async fn pull_request(
             by: login(pr.merged_by),
         });
     Ok(Trigger {
-        delivery: header(headers, "x-github-delivery").to_owned(),
+        delivery: delivery.to_owned(),
         installation: installation(shared, data.installation, !merged && skip.is_none())?,
         pr: PullRequest {
-            platform: Platform::Github,
+            platform: shared.github.platform,
             repo,
             number: pr.number,
         },

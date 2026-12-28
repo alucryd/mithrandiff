@@ -13,7 +13,7 @@
   <a href="docs/plan.md">Roadmap</a>
 </p>
 
-**Mithrandiff reviews GitHub pull requests with a model you choose.** Run it on your own
+**Mithrandiff reviews GitHub and Forgejo pull requests with a model you choose.** Run it on your own
 hardware or connect to an OpenAI-compatible endpoint. One Rust binary serves the dashboard
 and runs the reviews.
 
@@ -30,7 +30,7 @@ and runs the reviews.
 
 ## Start
 
-You need an OpenAI-compatible model endpoint and a GitHub App or token.
+You need an OpenAI-compatible model endpoint and a GitHub App, GitHub token or Forgejo token.
 The same binary uses [SQLite by default or PostgreSQL](docs/guide.md#set-up-the-database)
 when you set `DATABASE_URL`.
 To build it, you need Rust and Node.js.
@@ -51,6 +51,10 @@ target/release/mithrandiff serve --config mithrandiff.yaml --port 8800
 Open `http://localhost:8800` and send the App's webhooks to `/github/webhook`. Nothing is
 posted to GitHub until you add `--publish`.
 
+For [Forgejo](docs/guide.md#use-forgejo), replace the GitHub App variables with
+`MITHRANDIFF_FORGEJO_API_URL=https://git.example.org/api/v1` and
+`MITHRANDIFF_GIT_TOKEN`. Point the webhook at `/forgejo/webhook`.
+
 For a systemd service, see the [Arch Linux package](packaging/arch/README.md).
 If you used it when it was called Mira, [most old names still work](docs/guide.md#names-from-before).
 
@@ -66,7 +70,7 @@ since.**
 
 | | Mira | Mithrandiff |
 | --- | --- | --- |
-| Platforms | GitHub, GitLab, Forgejo, Bitbucket Cloud | GitHub |
+| Platforms | GitHub, GitLab, Forgejo, Bitbucket Cloud | GitHub, Forgejo |
 | Database | SQLite or PostgreSQL | SQLite or PostgreSQL |
 | Models | OpenAI-compatible endpoints, Responses API, AWS Bedrock, Codex CLI | OpenAI-compatible endpoints |
 | Installation | Docker image, with Railway, Fly.io and Render configs | One binary, Arch Linux package |
@@ -82,7 +86,7 @@ since.**
 Mira can also warn about other open pull requests that touch the same code, and review each
 part several times to keep what most runs agree on. Mithrandiff does neither.
 
-Choose Mira if you need another platform or Docker. Mithrandiff is made for GitHub
+Choose Mira if you need another platform or Docker. Mithrandiff works with GitHub or Forgejo
 and a model on your own hardware.
 
 ## Origin

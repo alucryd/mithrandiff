@@ -1,12 +1,13 @@
-//! GitHub API access. Construct every request from a trusted API base and
+//! Shared GitHub and Forgejo repository operations. Construct every request from a trusted API base and
 //! validated repository coordinates, never from URLs supplied by a webhook.
+mod forgejo;
 use crate::{
     Result, base_url,
     command::{Actor, is_reply},
     fetch, limited_body,
 };
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use mithrandiff_core::scheduler::PullRequest;
+use mithrandiff_core::scheduler::{Platform, PullRequest};
 use reqwest::{Client, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -14,6 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::OnceCell;
 
 pub(crate) struct Github {
+    pub platform: Platform,
     base: String,
     pub client: Client,
     credentials: Credentials,
@@ -40,7 +42,7 @@ pub(crate) struct State {
     pub title: String,
     #[serde(default)]
     pub body: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     pub labels: Vec<Label>,
     pub base: Branch,
     #[serde(default)]
@@ -54,6 +56,11 @@ pub(crate) struct Author {
     pub login: String,
     #[serde(default)]
     pub avatar_url: String,
+}
+
+// Forgejo can return null for an unlabelled PR.
+fn labels<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<Label>, D::Error> {
+    Ok(Option::<Vec<Label>>::deserialize(d)?.unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -106,6 +113,7 @@ impl Github {
             _ => return Err("configure GitHub App ID and private key, or MITHRANDIFF_GIT_TOKEN"),
         };
         Ok(Self {
+            platform: Platform::Github,
             client,
             base,
             credentials,
@@ -151,6 +159,9 @@ impl Github {
 
     /// The App's own handle. A failed lookup is retried on the next mention.
     pub async fn slug(&self) -> Option<&str> {
+        if self.is_forgejo() {
+            return self.forgejo_login().await.ok();
+        }
         let Credentials::App { id, key } = &self.credentials else {
             return None;
         };
@@ -237,12 +248,17 @@ impl Github {
                 "{}/repos/{repo}/collaborators/{login}/permission",
                 self.base
             ))
-            .bearer_auth(token)
+            .header("Authorization", self.authorization(token))
             .send()
             .await
             .map_err(|_| "permission lookup failed")?;
         if response.status() == 404 {
             return Ok(false);
+        }
+        if self.is_forgejo() && response.status() == 403 {
+            return Err(
+                "Forgejo denied permission lookup. Configure commands.allowed_users for trusted users",
+            );
         }
         let response = response
             .error_for_status()
@@ -251,7 +267,7 @@ impl Github {
             .map_err(|_| "invalid permission response")?;
         Ok(matches!(
             access.permission.as_str(),
-            "admin" | "maintain" | "push" | "write"
+            "admin" | "owner" | "maintain" | "push" | "write"
         ))
     }
 
@@ -260,12 +276,18 @@ impl Github {
         let response = self
             .client
             .get(url)
-            .bearer_auth(token)
-            .header("Accept", accept)
+            .header("Authorization", self.authorization(token))
+            .header("Accept", if self.is_forgejo() { "*/*" } else { accept })
             .send()
             .await
             .and_then(|r| r.error_for_status())
-            .map_err(|_| "GitHub request failed")?;
+            .map_err(|_| {
+                if self.is_forgejo() {
+                    "Forgejo request failed"
+                } else {
+                    "GitHub request failed"
+                }
+            })?;
         limited_body(response, 16 * 1024 * 1024).await
     }
 
@@ -283,7 +305,8 @@ impl Github {
     }
 
     pub async fn diff(&self, pr: &PullRequest, token: &str) -> Result<String> {
-        let path = format!("repos/{}/pulls/{}", pr.repo, pr.number);
+        let suffix = if self.is_forgejo() { ".diff" } else { "" };
+        let path = format!("repos/{}/pulls/{}{suffix}", pr.repo, pr.number);
         let bytes = self
             .get(&path, token, "application/vnd.github.diff")
             .await?;
@@ -299,7 +322,7 @@ impl Target<'_> {
         struct Comparison {
             status: String,
         }
-        if !valid_sha(commit) || commit == self.sha {
+        if self.github.is_forgejo() || !valid_sha(commit) || commit == self.sha {
             return Ok(None);
         }
         let path = format!("repos/{}/compare/{commit}...{}", self.pr.repo, self.sha);
@@ -368,12 +391,21 @@ impl Target<'_> {
         self.github
             .client
             .request(method, url)
-            .bearer_auth(self.token)
+            .header("Authorization", self.github.authorization(self.token))
             .timeout(Duration::from_secs(10))
     }
 
     /// The name and result of each check on this commit but ours.
     pub async fn checks(&self) -> Result<Vec<(String, String)>> {
+        if self.github.is_forgejo() {
+            return Ok(self
+                .forgejo_statuses()
+                .await?
+                .into_iter()
+                .filter(|s| s.context != CHECK)
+                .map(|s| (s.context, s.status))
+                .collect());
+        }
         #[derive(Deserialize)]
         struct Checks {
             check_runs: Vec<Run>,
@@ -400,6 +432,18 @@ impl Target<'_> {
 
     /// Our newest check on this commit.
     pub async fn own_check(&self) -> Result<Option<OwnCheck>> {
+        if self.github.is_forgejo() {
+            return Ok(self
+                .forgejo_statuses()
+                .await?
+                .into_iter()
+                .find(|s| s.context == CHECK)
+                .map(|s| OwnCheck {
+                    id: 0,
+                    scored: matches!(s.status.as_str(), "success" | "failure")
+                        && s.description.ends_with("/5"),
+                }));
+        }
         let path = format!(
             "repos/{}/commits/{}/check-runs?check_name={CHECK}&per_page=100",
             self.pr.repo, self.sha
@@ -421,6 +465,9 @@ impl Target<'_> {
 
     /// Show that a review is waiting for others to finish.
     pub async fn queue(&self) -> Result<u64> {
+        if self.github.is_forgejo() {
+            return self.status("pending", "Code Review Queued").await;
+        }
         self.check(json!({
             "name":CHECK,"head_sha":self.sha,"status":"queued",
             "output":{"title":"Code Review Queued","summary":"Mithrandiff will start when other reviews finish."}
@@ -430,6 +477,13 @@ impl Target<'_> {
 
     /// Start a check, or continue the one that was queued.
     pub async fn start(&self, queued: Option<u64>) -> Result<u64> {
+        if self.github.is_forgejo() {
+            // Commit statuses are identified by SHA and context. A queued status is already pending.
+            return match queued {
+                Some(id) => Ok(id),
+                None => self.status("pending", "Code Review In Progress").await,
+            };
+        }
         let mut body = json!({
             "name":CHECK,"status":"in_progress","started_at":now()?,
             "output":{"title":"Code Review In Progress","summary":"Mithrandiff is analyzing your code changes…"}
@@ -477,6 +531,14 @@ impl Target<'_> {
         title: &str,
         summary: &str,
     ) -> Result<()> {
+        if self.github.is_forgejo() {
+            let state = match conclusion {
+                "success" | "neutral" => "success",
+                "failure" | "cancelled" => "failure",
+                _ => "error",
+            };
+            return self.status(state, title).await.map(drop);
+        }
         let body = json!({
             "status":"completed","conclusion":conclusion,"completed_at":now()?,
             "output":{"title":title,"summary":summary}
@@ -510,18 +572,28 @@ impl Target<'_> {
         path: &str,
         body: &serde_json::Value,
     ) -> Result<()> {
+        self.write(method, &format!("issues/{}/{path}", self.pr.number), body)
+            .await
+    }
+
+    async fn write(&self, method: reqwest::Method, path: &str, body: &Value) -> Result<()> {
+        let (unconfirmed, rejected) = if self.github.is_forgejo() {
+            ("Forgejo write unconfirmed", "Forgejo write rejected")
+        } else {
+            ("GitHub write unconfirmed", "GitHub write rejected")
+        };
         let missing_ok = method == reqwest::Method::DELETE;
         let status = self
-            .request(method, &format!("issues/{}/{path}", self.pr.number))
+            .request(method, path)
             .json(body)
             .send()
             .await
-            .map_err(|_| "GitHub write unconfirmed")?
+            .map_err(|_| unconfirmed)?
             .status();
         if status.is_success() || (missing_ok && status == 404) {
             Ok(())
         } else {
-            Err("GitHub write rejected")
+            Err(rejected)
         }
     }
 
@@ -537,23 +609,17 @@ impl Target<'_> {
     }
 
     pub async fn set_description(&self, text: &str) -> Result<()> {
-        let status = self
-            .request(reqwest::Method::PATCH, &format!("pulls/{}", self.pr.number))
-            .json(&json!({"body":text}))
-            .send()
+        let path = format!("pulls/{}", self.pr.number);
+        self.write(reqwest::Method::PATCH, &path, &json!({"body":text}))
             .await
-            .map_err(|_| "GitHub write unconfirmed")?
-            .status();
-        if status.is_success() {
-            Ok(())
-        } else {
-            Err("GitHub write rejected")
-        }
     }
 
     /// The ID and text of our comment with one of these markers. Never one by
     /// someone else, whatever it contains.
     pub async fn own_comment(&self, markers: &[&str]) -> Result<Option<(u64, String)>> {
+        if self.github.is_forgejo() {
+            return self.forgejo_own_comment(markers).await;
+        }
         const QUERY: &str = r#"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){
             repository(owner:$owner,name:$repo){ pullRequest(number:$number){
                 comments(first:100,after:$cursor){
@@ -593,30 +659,16 @@ impl Target<'_> {
             Some((id, _)) => self.edit_comment(id, text).await,
             None => {
                 let path = format!("issues/{}/comments", self.pr.number);
-                self.write_comment(reqwest::Method::POST, &path, text).await
+                self.write(reqwest::Method::POST, &path, &json!({"body":text}))
+                    .await
             }
         }
     }
 
     pub async fn edit_comment(&self, id: u64, text: &str) -> Result<()> {
         let path = format!("issues/comments/{id}");
-        self.write_comment(reqwest::Method::PATCH, &path, text)
+        self.write(reqwest::Method::PATCH, &path, &json!({"body":text}))
             .await
-    }
-
-    async fn write_comment(&self, method: reqwest::Method, path: &str, text: &str) -> Result<()> {
-        let status = self
-            .request(method, path)
-            .json(&json!({"body":text}))
-            .send()
-            .await
-            .map_err(|_| "GitHub write unconfirmed")?
-            .status();
-        if status.is_success() {
-            Ok(())
-        } else {
-            Err("GitHub write rejected")
-        }
     }
 
     async fn graphql(
@@ -650,6 +702,9 @@ impl Target<'_> {
     }
 
     pub async fn resolve(&self, thread: &str) -> Result<()> {
+        if self.github.is_forgejo() {
+            return Err("Forgejo cannot resolve threads via the API");
+        }
         const MUTATION: &str =
             "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}";
         let data = self.graphql(MUTATION, json!({"id":thread})).await?;
@@ -670,6 +725,9 @@ impl Target<'_> {
 
     /// Every comment on a line of the diff, by anyone.
     pub async fn review_comments(&self) -> Result<Vec<ReviewComment>> {
+        if self.github.is_forgejo() {
+            return self.forgejo_comments().await;
+        }
         let mut comments = vec![];
         for page in 1.. {
             let path = format!("pulls/{}/comments?per_page=100&page={page}", self.pr.number);
@@ -700,6 +758,9 @@ impl Target<'_> {
 
     /// Every thread the bot opened.
     pub async fn all_threads(&self) -> Result<Vec<Thread>> {
+        if self.github.is_forgejo() {
+            return self.forgejo_threads().await;
+        }
         const QUERY: &str = r#"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){
             viewer { login }
             repository(owner:$owner,name:$repo){ pullRequest(number:$number){
@@ -788,7 +849,10 @@ impl Target<'_> {
 
 #[derive(Default, Deserialize)]
 pub(crate) struct ReviewComment {
+    #[serde(default)]
     pub node_id: String,
+    #[serde(default)]
+    pub resolver: Option<Value>,
     #[serde(default)]
     pub body: String,
     #[serde(default)]

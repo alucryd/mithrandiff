@@ -6,7 +6,7 @@ use crate::{
     dashboard::{App, Body, Failure, Reply, done, store},
     pages::{read, stored_owner},
     rules::admin,
-    store::{PLATFORM, Store, User, failed, now, text},
+    store::{Store, User, failed, now, text},
 };
 use axum::{
     Extension, Json, Router,
@@ -167,7 +167,7 @@ pub(crate) async fn dependents(
             store
                 .pool
                 .query("UPDATE repos SET private=$3 WHERE platform=$1 AND owner||'/'||repo=$2")
-                .bind(PLATFORM)
+                .bind(pr.platform.as_str())
                 .bind(&pr.repo)
                 .bind(private)
                 .execute()

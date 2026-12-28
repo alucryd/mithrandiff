@@ -56,8 +56,15 @@ impl Github {
         url.set_query(Some(query).filter(|q| !q.is_empty()));
         self.client
             .get(url)
-            .bearer_auth(token)
-            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", self.authorization(token))
+            .header(
+                "Accept",
+                if self.is_forgejo() {
+                    "*/*"
+                } else {
+                    "application/vnd.github+json"
+                },
+            )
             .send()
             .await
             .map_err(|_| "repository request failed")
@@ -100,6 +107,17 @@ impl Github {
         let response = self.read(repo, &["branches", branch], "", token).await?;
         if response.status() == 404 {
             return Ok(None);
+        }
+        if self.is_forgejo() {
+            let branch: serde_json::Value = json(response).await?;
+            let sha = branch["commit"]["id"]
+                .as_str()
+                .filter(|s| valid_sha(s))
+                .ok_or("invalid branch head")?;
+            return Ok(Some(Snapshot {
+                commit: sha.into(),
+                tree: sha.into(),
+            }));
         }
         let Branch { commit } = json(response).await?;
         let snapshot = Snapshot {
@@ -151,7 +169,13 @@ impl Github {
         wanted: BTreeMap<String, usize>,
         token: &str,
     ) -> Result<BTreeMap<String, Option<String>>> {
-        let mut response = self.read(repo, &["tarball", &at.commit], "", token).await?;
+        let archive = format!("{}.tar.gz", at.commit);
+        let path = if self.is_forgejo() {
+            ["archive", archive.as_str()]
+        } else {
+            ["tarball", at.commit.as_str()]
+        };
+        let mut response = self.read(repo, &path, "", token).await?;
         if response.status().is_redirection() {
             let base = self.repo_url(repo)?;
             let url = response
@@ -191,14 +215,21 @@ impl Github {
         let mut url: Url = self.repo_url(repo)?;
         url.path_segments_mut()
             .map_err(|()| "invalid file URL")?
-            .push("contents")
+            .push(if self.is_forgejo() { "raw" } else { "contents" })
             .extend(path.split('/'));
         url.query_pairs_mut().append_pair("ref", commit);
         let response = self
             .client
             .get(url)
-            .bearer_auth(token)
-            .header("Accept", "application/vnd.github.raw+json")
+            .header("Authorization", self.authorization(token))
+            .header(
+                "Accept",
+                if self.is_forgejo() {
+                    "*/*"
+                } else {
+                    "application/vnd.github.raw+json"
+                },
+            )
             .send()
             .await
             .map_err(|_| "file request failed")?;

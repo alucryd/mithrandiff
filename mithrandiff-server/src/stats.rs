@@ -86,10 +86,10 @@ pub(crate) fn record(shared: &Arc<Shared>, event: &str, body: &[u8], reviewed: b
     relevant
 }
 
-fn pull(repo: &str, data: &Value) -> Result<PullRequest> {
+fn pull(platform: Platform, repo: &str, data: &Value) -> Result<PullRequest> {
     let number = data["pull_request"]["number"].as_u64();
     Ok(PullRequest {
-        platform: Platform::Github,
+        platform,
         repo: repo.to_owned(),
         number: number
             .and_then(|n| n.try_into().ok())
@@ -99,7 +99,7 @@ fn pull(repo: &str, data: &Value) -> Result<PullRequest> {
 
 async fn pull_request(shared: &Shared, repo: &str, data: &Value, reviewed: bool) -> Result<()> {
     let store = shared.store.as_ref().ok_or("missing database")?;
-    let pr = pull(repo, data)?;
+    let pr = pull(shared.github.platform, repo, data)?;
     let details = &data["pull_request"];
     let now = now();
     store.lifecycle(&pr, details, moment, now).await?;
@@ -178,7 +178,7 @@ async fn review(shared: &Shared, repo: &str, data: &Value) -> Result<()> {
     if !by_reviewer(review, details) {
         return Ok(());
     }
-    let pr = pull(repo, data)?;
+    let pr = pull(shared.github.platform, repo, data)?;
     let bare = brief_approval(review) && uncommented(shared, &pr, data).await;
     store.lifecycle(&pr, details, moment, now()).await?;
     reviewed(store, &pr, details, review, bare).await

@@ -101,5 +101,5 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
 
 ## Other Git platforms
 
-GitLab, Forgejo and Bitbucket were not ported. The [record of the port](port.md#7--remaining-git-platforms)
+[Forgejo](guide.md#use-forgejo) is available. GitLab and Bitbucket remain planned. The [record of the port](port.md#7--remaining-git-platforms)
 says what each one needs.

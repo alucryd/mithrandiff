@@ -229,10 +229,17 @@ pub(crate) async fn registered(
         stored_owner!(),
         ", base_branch_policy, \
          ", indexed_at, " \
-         FROM repos WHERE owner=$1 AND repo=$2 ORDER BY \
+         FROM repos WHERE owner=$1 AND repo=$2 ORDER BY platform=$3 DESC, \
          CASE platform WHEN 'github' THEN 1 WHEN 'gitlab' THEN 2 WHEN 'forgejo' THEN 3 WHEN 'bitbucket' THEN 4 ELSE 5 END LIMIT 1"
     ));
-    read(query.bind(owner).bind(repo).fetch_optional()).await
+    read(
+        query
+            .bind(owner)
+            .bind(repo)
+            .bind(store.platform.as_str())
+            .fetch_optional(),
+    )
+    .await
 }
 
 #[derive(Deserialize)]

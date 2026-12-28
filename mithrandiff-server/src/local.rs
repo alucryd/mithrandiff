@@ -44,6 +44,7 @@ pub struct Review {
     pub confidence: Option<f64>,
     pub walkthrough: bool,
     pub github_api_url: String,
+    pub forgejo_api_url: Option<String>,
     pub osv_api_url: String,
     pub database_url: Option<String>,
     pub publish: bool,
@@ -62,26 +63,47 @@ fn parse(text: &str, api: &str) -> Result<PullRequest> {
         let (host, path) = rest.split_once('/').ok_or(INVALID)?;
         if api.trim_end_matches('/') == GITHUB && !host.eq_ignore_ascii_case("github.com") {
             return Err(
-                "only GitHub is supported. For GitHub Enterprise, also set --github-api-url",
+                "unexpected host. Set --forgejo-api-url for Forgejo or --github-api-url for GitHub Enterprise",
             );
         }
         path.split(['?', '#']).next().unwrap_or_default().to_owned()
     } else {
         text.replacen('#', "/pull/", 1)
     };
-    let mut parts = path.split('/');
-    let (Some(owner), Some(name), Some("pull"), Some(number)) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return Err(INVALID);
+    parse_path(&path, Platform::Github, "pull").ok_or(INVALID)
+}
+
+fn parse_forgejo(text: &str, api: &str) -> Result<PullRequest> {
+    let api = crate::base_url(api)?;
+    let root = api
+        .strip_suffix("/api/v1")
+        .ok_or("Forgejo API URL must end in /api/v1")?;
+    let text = text.trim();
+    let path = if text.contains("://") {
+        text.strip_prefix(root)
+            .and_then(|s| s.strip_prefix('/'))
+            .ok_or("unexpected Forgejo host")?
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        text.replacen('#', "/pulls/", 1)
     };
-    if !valid_name(owner) || !valid_name(name) {
-        return Err(INVALID);
+    parse_path(&path, Platform::Forgejo, "pulls")
+        .ok_or("use a Forgejo pull request address such as owner/repo/pulls/1")
+}
+
+fn parse_path(path: &str, platform: Platform, segment: &str) -> Option<PullRequest> {
+    let mut parts = path.split('/');
+    let (owner, name) = (parts.next()?, parts.next()?);
+    if !valid_name(owner) || !valid_name(name) || parts.next()? != segment {
+        return None;
     }
-    Ok(PullRequest {
-        platform: Platform::Github,
+    Some(PullRequest {
+        platform,
         repo: format!("{owner}/{name}"),
-        number: number.parse().map_err(|_| INVALID)?,
+        number: parts.next()?.parse().ok()?,
     })
 }
 
@@ -272,12 +294,17 @@ pub fn review(mut options: Review) -> std::result::Result<Value, String> {
             return Ok(runtime()?.block_on(work)?);
         }
     };
-    let pr = parse(address, &options.github_api_url)?;
+    let pr = if let Some(api) = &options.forgejo_api_url {
+        parse_forgejo(address, api)?
+    } else {
+        parse(address, &options.github_api_url)?
+    };
     let document = document(&options)?;
     let server = Options {
         token: Some(token.clone()),
         bot_name: BOT.into(),
         github_api_url: options.github_api_url,
+        forgejo_api_url: options.forgejo_api_url,
         osv_api_url: options.osv_api_url,
         database_url: options.database_url,
         publish: options.publish,
@@ -340,6 +367,22 @@ mod tests {
             "https://git.acme.io/api/v3",
         );
         assert_eq!(own.unwrap().repo, "a/b");
+    }
+
+    #[test]
+    fn forgejo_addresses() {
+        let api = "https://git.example.org/code/api/v1/";
+        for text in [
+            "demo/pulls#7",
+            "https://git.example.org/code/demo/pulls/pulls/7?view=files#comment",
+        ] {
+            let pr = parse_forgejo(text, api).unwrap();
+            assert_eq!(pr.platform, Platform::Forgejo);
+            assert_eq!(pr.repo, "demo/pulls");
+            assert_eq!(pr.number.get(), 7);
+        }
+        assert!(parse_forgejo("https://git.example.org/code2/demo/repo/pulls/7", api).is_err());
+        assert!(parse_forgejo("demo/repo/issues/7", api).is_err());
     }
 
     #[test]

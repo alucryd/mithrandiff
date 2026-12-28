@@ -346,7 +346,16 @@ impl<'a> Review<'a> {
     pub async fn post(&self, target: &Target<'_>) -> Receipt {
         let total = self.comments.len();
         let text = format!("### {MARK} Mithrandiff Review\n\n{}", self.summary);
-        let body = json!({"commit_id":target.sha,"event":"COMMENT","body":text.trim_end(),"comments":self.comments});
+        let forgejo = target.github.is_forgejo();
+        let comments = if forgejo {
+            self.comments
+                .iter()
+                .map(|c| json!({"path":c["path"],"body":c["body"],"new_position":c["line"]}))
+                .collect()
+        } else {
+            json!(&self.comments)
+        };
+        let body = json!({"commit_id":target.sha,"event":"COMMENT","body":text.trim_end(),"comments":comments});
         match target.post("reviews", &body).await {
             Some(200..=299) => return Receipt::new(Delivery::Delivered, total, 0),
             Some(422) if total > 0 => {}
@@ -367,7 +376,18 @@ impl<'a> Review<'a> {
             }
             let mut item = comment.clone();
             item["commit_id"] = json!(target.sha);
-            match target.post("comments", &item).await {
+            let status = if forgejo {
+                let body = format!(
+                    "`{}:{}`\n\n{}",
+                    comment["path"].as_str().unwrap_or_default(),
+                    comment["line"],
+                    comment["body"].as_str().unwrap_or_default()
+                );
+                target.post_issue(&body).await
+            } else {
+                target.post("comments", &item).await
+            };
+            match status {
                 Some(200..=299) => posted += 1,
                 Some(422) => continue,
                 Some(400..=499) => break,

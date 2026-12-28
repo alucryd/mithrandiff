@@ -149,12 +149,12 @@ async fn set_policy(store: &Store, owner: &str, repo: &str, body: &Value) -> Rep
         .pool
         .query(
             "UPDATE repos SET base_branch_policy=$3 WHERE owner=$1 AND repo=$2 AND platform=\
-         (SELECT platform FROM repos WHERE owner=$1 AND repo=$2 ORDER BY \
+         (SELECT platform FROM repos WHERE owner=$1 AND repo=$2 ORDER BY platform=$4 DESC, \
          CASE platform WHEN 'github' THEN 1 WHEN 'gitlab' THEN 2 WHEN 'forgejo' THEN 3 WHEN 'bitbucket' THEN 4 ELSE 5 END LIMIT 1)",
         )
         .bind(owner)
         .bind(repo)
-        .bind(text(&policy.to_string()));
+        .bind(text(&policy.to_string())).bind(store.platform.as_str());
     if read(query.execute()).await? == 0 {
         return not_found("Repository not registered with this Mithrandiff instance".into());
     }

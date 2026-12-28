@@ -97,6 +97,8 @@ def review(mithrandiff, github, tmp_path):
             "MIRA_INDEX_DIR": str(tmp_path / ("python" if command else "index")),
             **dict(env),
         }
+        if "MITHRANDIFF_FORGEJO_API_URL" in env:
+            del env["MIRA_GITHUB_API_URL"]
         source = ["--pr", pr] if base is None else [f"--base={base}"]
         if diff is not None:
             source = ["--stdin"]
@@ -250,7 +252,7 @@ def test_a_repository_cannot_choose_who_gets_the_key(mithrandiff, review, github
         (
             {"pr": "https://gitlab.com/demo/repo/-/merge_requests/1"},
             {"MIRA_GITHUB_API_URL": "https://api.github.com"},
-            "only GitHub is supported",
+            "unexpected host. Set --forgejo-api-url",
         ),
     ],
 )
@@ -516,3 +518,23 @@ def test_compares_models_on_past_reviews(mithrandiff, github, tmp_path):
     assert "repeated: src/cart.rs:10 Dismissed" in found
     assert "Total for large, found again" in found
     assert not github.writes and process.returncode == 0
+
+
+def test_forgejo_pr(review, github):
+    api = github.api + "/api/v1"
+    pr = github.api + "/demo/repo/pulls/1?view=files#issuecomment-2"
+    env = {"MITHRANDIFF_FORGEJO_API_URL": api, "GITHUB_TOKEN": "github-only"}
+    with review(pr=pr, env={**env, "MIRA_GIT_TOKEN": ""}) as run:
+        assert "MITHRANDIFF_GIT_TOKEN for Forgejo" in run.finish(1)[1]
+    with review(pr=URL, env=env) as run:
+        assert "unexpected Forgejo host" in run.finish(1)[1]
+    assert not github.gets
+    github.records = {
+        "/api/v1/repos/demo/repo/pulls/1.diff": DIFF,
+        "/api/v1/user": {"login": "bot"},
+    }
+    with review("--no-walkthrough", pr=pr, env=env) as run:
+        github.call().reply('{"comments": []}')
+        assert "No issues found." in run.finish()[0]
+    assert all(token == "token forge-key" for _, token in github.gets)
+    assert not github.writes

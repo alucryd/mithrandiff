@@ -658,7 +658,7 @@ def test_learns_from_a_merge_like_python(serve, database):  # noqa: F811
         add_thread(sim, "person", login="dev", body="Mine")
         sim.review_comments = [
             *[said("noise", "other[bot]", "Bot") for _ in range(99)],
-            said("Use the helper\x00 here", line=8),
+            said("Use the helper\x00 here", line=8, position=3),
             said("  Needs a test\n", "ann"),
             said("@miracodeai reject"),
             said(f"Mithrandiff's answer\n\n{MARKER}"),

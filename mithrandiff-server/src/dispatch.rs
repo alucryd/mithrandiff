@@ -731,7 +731,7 @@ async fn analyze(
     }
     drop(reading);
     // A failure here leaves threads open and must not stop the review.
-    let resolution = if settings.auto_resolve {
+    let resolution = if settings.auto_resolve && !github.is_forgejo() {
         Some(
             resolve::run(shared, settings, target, usage)
                 .await

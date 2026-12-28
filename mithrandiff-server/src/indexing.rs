@@ -6,7 +6,7 @@ use crate::{
     dispatch::Command,
     pages::{not_found, read, registered, rounded},
     push::Update,
-    store::{PLATFORM, now},
+    store::now,
 };
 use axum::{
     Json, Router,
@@ -193,7 +193,7 @@ async fn cost(State(app): State<App>) -> Reply {
 }
 
 fn github() -> String {
-    PLATFORM.into()
+    "github".into()
 }
 
 fn yes() -> bool {
@@ -224,9 +224,8 @@ async fn setup(State(app): State<App>, Body(body): Body<Setup>) -> Reply {
     let store = store(&app)?;
     let mut started = 0;
     for choice in &body.repos {
-        // Other platforms are not ported. Leave theirs pending, as Python does
-        // without a token.
-        if choice.enabled && choice.platform != PLATFORM {
+        // Leave repositories without credentials pending.
+        if choice.enabled && choice.platform != store.platform.as_str() {
             continue;
         }
         let mode = if choice.enabled {

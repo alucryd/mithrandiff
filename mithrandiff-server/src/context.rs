@@ -4,7 +4,7 @@ use crate::{
     Result, Shared,
     github::Target,
     push::READS,
-    store::{PLATFORM, Store, coordinates, failed},
+    store::{Store, coordinates, failed, raw_coordinates},
     tools::Source,
 };
 use futures_util::future::join_all;
@@ -71,13 +71,13 @@ pub(crate) async fn add_folder_rules(plan: &mut Plan, source: &Source<'_>) {
 impl Store {
     /// The repository's documented conventions, or empty.
     pub async fn conventions(&self, pr: &PullRequest) -> Result<String> {
-        let (owner, repo, _) = coordinates(pr)?;
+        let (owner, repo, _) = raw_coordinates(pr)?;
         let query = self
             .pool
             .query_scalar(
                 "SELECT conventions FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3",
             )
-            .bind(PLATFORM)
+            .bind(pr.platform.as_str())
             .bind(owner)
             .bind(repo)
             .fetch_optional();
@@ -92,7 +92,7 @@ impl Store {
         let (owner, repo, _) = coordinates(pr)?;
         macro_rules! rows {
             ($query:expr $(; $lite:expr)? $(, $value:expr)*) => {
-                self.pool.query_as($query)$(.sqlite($lite))?.bind(owner).bind(repo)$(.array($value))*
+                self.pool.query_as($query)$(.sqlite($lite))?.bind(&owner).bind(repo)$(.array($value))*
                     .fetch_all().await.map_err(failed)?
             };
         }

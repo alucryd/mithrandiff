@@ -1,10 +1,9 @@
 # Guide
 
-Mithrandiff reviews GitHub pull requests with an OpenAI-compatible model. It only reports its
+Mithrandiff reviews GitHub and [Forgejo](#use-forgejo) pull requests with an OpenAI-compatible model. It only reports its
 results locally until you add [`--publish`](#publish-github-reviews-and-checks). It also
 serves the [dashboard](#try-the-dashboard) and
-[tools for coding agents](#connect-coding-agents-over-mcp). GitHub is the only platform so
-far. Storage defaults to SQLite. Set `DATABASE_URL` to use PostgreSQL.
+[tools for coding agents](#connect-coding-agents-over-mcp). Storage defaults to SQLite. Set `DATABASE_URL` to use PostgreSQL.
 
 Coming from the Python version? The server
 [takes over its database](#set-up-the-database), and the [checklist](../packaging/arch/TRIAL.md)
@@ -79,6 +78,55 @@ The model returns a PR summary and an integer `confidence_score.score`.
 Mithrandiff adjusts this score using retained findings, coverage and unresolved
 bot threads. A blocker caps an optimistic score at 2. A missing score,
 disabled walkthrough or unavailable thread history fails an enabled gate.
+
+## Use Forgejo
+
+Each server uses one forge. Set the following variables in place of the GitHub App
+credentials. The API root must include `/api/v1` and any path prefix your instance uses.
+Only use a trusted URL. Mithrandiff sends the bot token there.
+
+```sh
+export MITHRANDIFF_FORGEJO_API_URL=https://git.example.org/api/v1
+export MITHRANDIFF_GIT_TOKEN=...       # Forgejo bot account token
+export MITHRANDIFF_WEBHOOK_SECRET=...  # A separate random secret
+export MITHRANDIFF_BOT_NAME=reviewer
+mithrandiff serve --config /path/to/mithrandiff.yaml --port 8800
+```
+
+1. Give the bot read access to the repository, pull requests and its own user profile.
+   For publishing, give it write access for reviews, issue comments, labels and commit
+   statuses. Use a dedicated account with access only to the desired repositories.
+2. Add a [Forgejo webhook](https://forgejo.org/docs/latest/user/repository/webhooks/)
+   pointing to `https://reviews.example.org/forgejo/webhook`. Use POST, JSON and the
+   matching secret. Subscribe to pull requests, issue comments and pushes.
+3. Open a test PR and check the JSON output. Add `--publish` to enable inline reviews,
+   the walkthrough, commit statuses and repository discovery. Check the
+   `Mithrandiff` status on a second push before requiring it for merges.
+
+Use `@reviewer help` in the PR conversation to see commands. Forgejo may deny
+collaborator permission lookups to a bot with repository write access. In that case
+list trusted users in the deployment YAML. This example restricts commands to those
+users across all repositories served by this process.
+
+```yaml
+commands:
+  allowed_users: [alice, bob]
+  allow_repo_write_access: false
+```
+
+The same `--forgejo-api-url` option or environment variable works for a single PR.
+Use `--token` or `MITHRANDIFF_GIT_TOKEN`. Mithrandiff never forwards `GITHUB_TOKEN`
+to Forgejo.
+
+```sh
+mithrandiff review --pr https://git.example.org/team/project/pulls/42 --dry-run
+```
+
+Forgejo reviews use the full PR diff on each push and check earlier findings to
+avoid duplicates. The self-check reads CI results from the reviewed commit’s
+combined status and excludes Mithrandiff’s own status. Resolve threads in Forgejo. Automatic thread resolution and
+inline reply commands are GitHub-only. The commit status shows pending, success
+or failure. A superseded or cancelled review finishes with failure on its old SHA.
 
 ## Publish GitHub reviews and checks
 
@@ -864,7 +912,7 @@ target/release/mithrandiff review --pr https://github.com/owner/repo/pull/1 --dr
 
 **Without `--dry-run`, it posts the review to GitHub**, as in Python: the check, the
 comments and the walkthrough. It also resolves threads that are fixed. `owner/repo#1`
-works as an address too. Only GitHub is supported.
+works as an address too. For [Forgejo](#use-forgejo), set the API URL and use the PR’s `/pulls/1` address.
 
 - The token comes from `--token`, `MITHRANDIFF_GIT_TOKEN`, `--github-token` or `GITHUB_TOKEN`.
   GitHub only lets Apps create checks, so a personal token logs that the check is

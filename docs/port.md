@@ -380,17 +380,16 @@ The learning loop was finished with [the server's learning](guide.md#learn-from-
 review context, historical feedback still applies, and notification tests show
 no duplicate deliveries or disclosure of private diagnostics.
 
-### 7 · Remaining Git platforms
+### 7 · Git platforms
 
-Port the remaining adapters after the GitHub server, dashboard and review
-workflows are established. Reuse the shared scheduler, review engine and
+GitHub and [Forgejo](guide.md#use-forgejo) are available. GitLab and Bitbucket remain planned. Reuse the shared scheduler, review engine and
 confidence policy. Use the [Python adapters](https://github.com/alucryd/mithrandiff/tree/98a1749d52a60b251a64c92b5cc783a117293a30/src/mira/platforms) as
 references for event handling and provider-specific delivery.
 
 | Adapter | Route | Verify with a private test repository |
 | --- | --- | --- |
 | GitLab | `/gitlab/webhook` | Nested groups, MR updates and source project statuses when gating is enabled |
-| Forgejo | `/forgejo/webhook` | Head changes, inline comments and commit statuses |
+| Forgejo | `/forgejo/webhook` | Verified on a temporary private Forgejo 17 repository with head changes, inline comments, commit statuses and merge feedback |
 | Bitbucket | `/bitbucket/webhook` | Source revision, merge events, inline anchors and `mira-review` status |
 
 **Done when** each adapter matches its reference for authentication, delivery

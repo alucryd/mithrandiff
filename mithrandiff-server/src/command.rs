@@ -244,13 +244,22 @@ impl Access {
     }
 }
 
-fn help(bot: &str, history: bool) -> String {
-    let rest = if history {
+fn help(shared: &Shared) -> String {
+    let bot = &shared.bot;
+    let rest = if shared.store.is_some() {
         format!(
             "| `@{bot} review-rest` | Review files that were skipped or failed. Aliases: `rest`, `continue`. |\n"
         )
     } else {
         String::new()
+    };
+    let inline = if shared.github.is_forgejo() {
+        "Resolve findings directly in Forgejo. Use the PR conversation for commands.\n\n".into()
+    } else {
+        format!(
+            "On a finding, reply with `@{bot} reject` (aliases: `dismiss`, `resolve`, `ignore`) to \
+        resolve the thread, or with `@{bot}` and any text to discuss it.\n\n"
+        )
     };
     format!(
         "### Mithrandiff commands\n\n\
@@ -263,8 +272,7 @@ fn help(bot: &str, history: bool) -> String {
         | `@{bot} resume` | Resume automatic reviews from the next push. |\n\
         | `@{bot} help` | Show this message. Aliases: `?`, `commands`. |\n\
         | `@{bot} <anything else>` | Ask a question about the PR. |\n\n\
-        On a finding, reply with `@{bot} reject` (aliases: `dismiss`, `resolve`, `ignore`) to \
-        resolve the thread, or with `@{bot}` and any text to discuss it.\n\n\
+        {inline}\
         To skip a PR entirely, include `@{bot} ignore` in the PR body."
     )
 }
@@ -372,17 +380,25 @@ async fn execute(
                 )
             }
         }
-        Verb::Help => help(bot, shared.store.is_some()),
+        Verb::Help => help(shared),
         Verb::Pause => {
-            target
-                .issue(Method::POST, "labels", &json!({"labels":[PAUSE_LABEL]}))
-                .await?;
+            if github.is_forgejo() {
+                target.forgejo_label(PAUSE_LABEL, true).await?;
+            } else {
+                target
+                    .issue(Method::POST, "labels", &json!({"labels":[PAUSE_LABEL]}))
+                    .await?;
+            }
             format!(
                 "Automatic reviews paused. You can still request a manual review by commenting `@{bot} review`."
             )
         }
         Verb::Resume => {
             for label in [PAUSE_LABEL, OLD_PAUSE_LABEL] {
+                if github.is_forgejo() {
+                    target.forgejo_label(label, false).await?;
+                    continue;
+                }
                 let label = format!("labels/{label}");
                 target.issue(Method::DELETE, &label, &json!({})).await?;
             }

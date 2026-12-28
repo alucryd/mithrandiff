@@ -330,7 +330,7 @@ pub(crate) fn reviewed(shared: &Arc<Shared>, pr: &PullRequest, review: &Record) 
 }
 
 pub(crate) fn failed(shared: &Arc<Shared>, pr: &PullRequest, reason: &str) {
-    let url = format!("https://github.com/{}/pull/{}", pr.repo, pr.number);
+    let url = shared.github.pull_url(&pr.repo, pr.number.get());
     let data = json!({"repo":pr.repo,"pr_url":url,"number":pr.number,"error":reason});
     send(shared, vec![FAILED], data);
 }

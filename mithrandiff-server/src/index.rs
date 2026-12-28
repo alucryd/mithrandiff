@@ -4,7 +4,7 @@
 use crate::db::sql;
 use crate::{
     Result,
-    store::{PLATFORM, Store, failed, int, now, text},
+    store::{Store, failed, int, now, stored_owner, text},
 };
 use mithrandiff_core::{
     index::{Folder, Source, Summary},
@@ -60,6 +60,7 @@ impl Store {
     /// this one has to check every file. The second holds the files it missed.
     pub async fn begin_index(&self, repo: &str) -> Result<(bool, Vec<String>)> {
         let (owner, repo) = names(repo)?;
+        let owner = &*stored_owner(self.platform, owner);
         let mut tx = self.pool.begin().await.map_err(failed)?;
         let last: Option<(bool, sqlx::types::Json<Vec<String>>)> = tx
             .query_as(
@@ -92,7 +93,7 @@ impl Store {
         let (owner, repo) = names(repo)?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
         tx.query("UPDATE index_runs SET pending=FALSE, missing=$3 WHERE owner=$1 AND repo=$2")
-            .bind(owner)
+            .bind(stored_owner(self.platform, owner))
             .bind(repo)
             .array(missing)
             .execute()
@@ -103,17 +104,18 @@ impl Store {
              error=$5, updated_at=",
             now,
             ", \
-             files_indexed=(SELECT COUNT(*) FROM files WHERE owner=$2 AND repo=$3), \
+             files_indexed=(SELECT COUNT(*) FROM files WHERE owner=$6 AND repo=$3), \
              last_indexed_at=CASE WHEN $4 THEN ",
             now,
             " ELSE last_indexed_at END \
              WHERE platform=$1 AND owner=$2 AND repo=$3"
         ))
-        .bind(PLATFORM)
+        .bind(self.platform.as_str())
         .bind(owner)
         .bind(repo)
         .bind(changed)
         .bind(incomplete(missing.len()))
+        .bind(stored_owner(self.platform, owner))
         .execute()
         .await
         .map_err(failed)?;
@@ -129,15 +131,16 @@ impl Store {
                 "UPDATE repos SET status=$4, error=$5, updated_at=",
                 now,
                 ", \
-             files_indexed=(SELECT COUNT(*) FROM files WHERE owner=$2 AND repo=$3), \
+             files_indexed=(SELECT COUNT(*) FROM files WHERE owner=$6 AND repo=$3), \
              index_mode=CASE WHEN $4='pending' THEN 'none' ELSE index_mode END \
              WHERE platform=$1 AND owner=$2 AND repo=$3 AND status='indexing'"
             ))
-            .bind(PLATFORM)
+            .bind(self.platform.as_str())
             .bind(owner)
             .bind(repo)
             .bind(status)
             .bind(error)
+            .bind(stored_owner(self.platform, owner))
             .execute()
             .await
             .map(|_| ())
@@ -145,7 +148,7 @@ impl Store {
     }
 
     /// Show that a repository is being indexed, unless it has an index already.
-    /// Returns its installation, or None if it is not a registered GitHub one.
+    /// Returns its installation, or None if it is not registered for the active platform.
     pub async fn show_indexing(&self, owner: &str, repo: &str) -> Result<Option<i32>> {
         self.pool
             .query_scalar(sql!(
@@ -155,7 +158,7 @@ impl Store {
                 " WHERE platform=$1 AND owner=$2 AND repo=$3 \
              RETURNING installation_id"
             ))
-            .bind(PLATFORM)
+            .bind(self.platform.as_str())
             .bind(owner)
             .bind(repo)
             .fetch_optional()
@@ -169,7 +172,7 @@ impl Store {
         let status: Option<String> = self
             .pool
             .query_scalar("SELECT status FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3")
-            .bind(PLATFORM)
+            .bind(self.platform.as_str())
             .bind(owner)
             .bind(repo)
             .fetch_optional()
@@ -181,6 +184,7 @@ impl Store {
     /// Every file in the index, by path.
     pub async fn indexed(&self, repo: &str) -> Result<BTreeMap<String, Known>> {
         let (owner, repo) = names(repo)?;
+        let owner = &*stored_owner(self.platform, owner);
         let rows: Vec<(String, String, String)> = self
             .pool
             .query_as("SELECT path, content_hash, summary FROM files WHERE owner=$1 AND repo=$2")
@@ -198,6 +202,7 @@ impl Store {
     /// Replace everything known about these files, or nothing on failure.
     pub async fn save_files(&self, repo: &str, files: &[(Source, Summary)]) -> Result<()> {
         let (owner, repo) = names(repo)?;
+        let owner = &*stored_owner(self.platform, owner);
         let now = now()?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
         for (file, about) in files {
@@ -294,6 +299,7 @@ impl Store {
 
     pub async fn remove_files(&self, repo: &str, paths: &[String]) -> Result<()> {
         let (owner, repo) = names(repo)?;
+        let owner = &*stored_owner(self.platform, owner);
         let mut tx = self.pool.begin().await.map_err(failed)?;
         for query in [
             sql!("DELETE FROM files WHERE owner=$1 AND repo=$2 AND path", [list "$3"]),
@@ -322,6 +328,7 @@ impl Store {
         listed: Option<&Vec<String>>,
     ) -> Result<()> {
         let (owner, repo) = names(repo)?;
+        let owner = &*stored_owner(self.platform, owner);
         let now = now()?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
         if let Some(listed) = listed {
@@ -382,7 +389,7 @@ impl Store {
         let (owner, repo) = names(repo)?;
         self.pool
             .query("UPDATE repos SET conventions=$4 WHERE platform=$1 AND owner=$2 AND repo=$3")
-            .bind(PLATFORM)
+            .bind(self.platform.as_str())
             .bind(owner)
             .bind(repo)
             .bind(text(rules))
@@ -395,6 +402,7 @@ impl Store {
     /// Forget all folders but these, whose files are gone or have no summary.
     pub async fn keep_folders(&self, repo: &str, paths: &[String]) -> Result<()> {
         let (owner, repo) = names(repo)?;
+        let owner = &*stored_owner(self.platform, owner);
         self.pool
             .query(
                 sql!("DELETE FROM directories WHERE owner=$1 AND repo=$2 AND path", [except "$3"]),
@@ -416,6 +424,7 @@ impl Store {
         descriptions: &BTreeMap<String, String>,
     ) -> Result<()> {
         let (owner, repo) = names(repo)?;
+        let owner = &*stored_owner(self.platform, owner);
         let now = now()?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
         for folder in folders {

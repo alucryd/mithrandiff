@@ -332,7 +332,10 @@ impl Run {
             .await?;
         if all || !manifests.is_empty() {
             // Fails if scans are turned off.
-            let _ = self.shared.scans.send(repo.clone());
+            let _ = self
+                .shared
+                .scans
+                .send(crate::store::stored_owner(store.platform, repo));
         }
 
         let mut files = vec![];

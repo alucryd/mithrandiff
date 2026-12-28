@@ -8,7 +8,7 @@ use crate::{
     github::valid_name,
     pages::read,
     push::{READS, each},
-    store::{PLATFORM, Store, failed, int, now},
+    store::{Store, failed, int, now},
 };
 use axum::{
     Json, Router,
@@ -145,10 +145,21 @@ async fn synchronize(shared: &Arc<Shared>, prune: bool) -> Result<(usize, u64)> 
     let known: Vec<(String, i32)> = store
         .pool
         .query_as("SELECT owner||'/'||repo, installation_id FROM repos WHERE platform=$1")
-        .bind(PLATFORM)
+        .bind(store.platform.as_str())
         .fetch_all()
         .await
         .map_err(failed)?;
+    if shared.github.is_forgejo() {
+        let token = shared.github.token(None).await?;
+        let listed = shared.github.forgejo_list("user/repos", &token).await?;
+        let mut found = BTreeSet::new();
+        for (repo, private) in repos(&listed.into()) {
+            store.register(&repo, 0, private).await?;
+            found.insert(repo);
+        }
+        count_all(shared, store.uncounted(&found).await?).await?;
+        return Ok((found.len(), 0));
+    }
     let installations = shared.github.installations().await?;
     let mut found = BTreeSet::new();
     let mut read = vec![];
@@ -283,7 +294,7 @@ impl Store {
              private=coalesce(EXCLUDED.private, repos.private) \
              RETURNING status='pending' AND index_mode<>'none'"
             ))
-            .bind(PLATFORM)
+            .bind(self.platform.as_str())
             .bind(owner)
             .bind(repo)
             .bind(installation)
@@ -297,7 +308,10 @@ impl Store {
         let query = self.pool.query(
             "UPDATE repos SET file_count_estimate=$3 WHERE platform=$1 AND owner||'/'||repo=$2",
         );
-        let query = query.bind(PLATFORM).bind(repo).bind(int(files));
+        let query = query
+            .bind(self.platform.as_str())
+            .bind(repo)
+            .bind(int(files));
         query.execute().await.map(|_| ()).map_err(failed)
     }
 
@@ -309,7 +323,7 @@ impl Store {
              AND coalesce(file_count_estimate, 0)=0"),
         );
         let repos: Vec<_> = repos.iter().map(String::as_str).collect();
-        let query = query.bind(PLATFORM).array(repos);
+        let query = query.bind(self.platform.as_str()).array(repos);
         query.fetch_all().await.map_err(failed)
     }
 
@@ -320,7 +334,11 @@ impl Store {
             sql!("DELETE FROM repos WHERE platform=$1 AND owner||'/'||repo", [list "$2"], " \
              AND installation_id NOT IN (SELECT installation_id FROM pending_uninstalls)"),
         );
-        let done = query.bind(PLATFORM).array(repos).execute().await;
+        let done = query
+            .bind(self.platform.as_str())
+            .array(repos)
+            .execute()
+            .await;
         done.map_err(failed)
     }
 
@@ -388,13 +406,16 @@ impl Store {
         if matches!(tx, Transaction::Pg(_)) {
             tx.query(LOCK).execute().await.map_err(failed)?;
         }
-        let scopes: Vec<_> = repos.iter().map(|r| format!("{PLATFORM}:{r}")).collect();
+        let scopes: Vec<_> = repos
+            .iter()
+            .map(|r| format!("{}:{r}", self.platform.as_str()))
+            .collect();
         forget(&mut tx, &scopes).await?;
         for query in [
             sql!("DELETE FROM webhook_skips WHERE platform=$1 AND repository", [list "$2"]),
             sql!("DELETE FROM repos WHERE platform=$1 AND owner||'/'||repo", [list "$2"]),
         ] {
-            let query = tx.query(query).bind(PLATFORM).array(repos);
+            let query = tx.query(query).bind(self.platform.as_str()).array(repos);
             query.execute().await.map_err(failed)?;
         }
         tx.commit().await.map_err(failed)
@@ -420,7 +441,7 @@ impl Store {
             .query_scalar(
                 "SELECT owner||'/'||repo FROM repos WHERE platform=$1 AND installation_id=$2",
             )
-            .bind(PLATFORM)
+            .bind(self.platform.as_str())
             .bind(id)
             .fetch_all()
             .await
@@ -434,7 +455,7 @@ impl Store {
             sql!("DELETE FROM webhook_skips WHERE platform=$1 AND (installation_id=$2 \
              OR (installation_id IS NULL AND lower(repository)", [list "$3"], "))"),
         )
-        .bind(PLATFORM)
+        .bind(self.platform.as_str())
         .bind(id)
         .array(names)
         .execute()
@@ -442,7 +463,7 @@ impl Store {
         .map_err(failed)?;
         let removed = tx
             .query("DELETE FROM repos WHERE platform=$1 AND installation_id=$2")
-            .bind(PLATFORM)
+            .bind(self.platform.as_str())
             .bind(id)
             .execute()
             .await
@@ -492,7 +513,7 @@ async fn sync(State(app): State<App>) -> Reply {
     if !app.publish {
         return Err(missing().await);
     }
-    if !app.github.needs_installation() {
+    if !app.github.needs_installation() && !app.github.is_forgejo() {
         let reason = "GitHub App not configured".into();
         return Err(Failure(StatusCode::BAD_REQUEST, "detail", reason));
     }

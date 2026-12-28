@@ -494,6 +494,7 @@ mod tests {
             .await
             .unwrap();
         let store = Store {
+            platform: mithrandiff_core::scheduler::Platform::Github,
             pool: crate::db::Pool::Lite(pool),
         };
         store
