@@ -1907,7 +1907,7 @@ def python_check(comments, diff, rules=(), custom=()):
 
 def test_self_check_sees_ci_results(serve):
     """Those of the reviewed commit, as they are once the findings are drafted."""
-    with serve(publish=True, review=CHECKED) as sim:
+    with serve(publish=True, review={**CHECKED, "ci_wait_minutes": 0}) as sim:
         sim.webhook(1)
         draft = sim.call()
         assert not any("/check-runs?" in path for path, _ in sim.gets)
@@ -1925,6 +1925,60 @@ def test_self_check_sees_ci_results(serve):
         check.reply('{"verdicts":[{"index":0,"evidence":"unsupported","reason":"Tests pass."}]}')
         walkthrough(sim)
         assert sim.result()["result"]["findings"] == 0
+
+
+def test_self_check_waits_for_ci(serve):
+    def check(name, conclusion=None, status=None):
+        status = status or ("completed" if conclusion else "in_progress")
+        return {"name": name, "status": status, "conclusion": conclusion}
+
+    with serve(publish=True, review=CHECKED) as sim:
+        approval = check("Deploy", status="waiting")
+        sim.checks = [check("Lint"), approval, check("Mithrandiff")]
+        sim.webhook(1)
+        sim.call().reply(REPLY)
+        time.sleep(0.5)
+        assert sim.calls.empty()
+        # The next job shows up once the first one is done.
+        sim.checks = [check("Lint", "success"), approval]
+        time.sleep(1.5)
+        assert sim.calls.empty()
+        sim.checks = [check("Lint", "success"), check("Test", "failure"), approval]
+        graded = sim.call()
+        prompt = graded.body["messages"][0]["content"]
+        assert "\n- Lint: success\n- Test: failure\n- Deploy: waiting\n" in prompt
+        graded.reply('{"verdicts":[{"index":0,"evidence":"proven"}]}')
+        walkthrough(sim)
+        assert sim.result()["result"]["findings"] == 1
+
+        # Without findings there is nothing to check.
+        sim.checks = [check("Lint")]
+        sim.webhook(2)
+        sim.call().reply('{"comments":[]}')
+        walkthrough(sim)
+        assert sim.result()["result"]["findings"] == 0
+
+        # A push does not wait for the CI of the old commit.
+        sim.webhook(3)
+        sim.call().reply(REPLY)
+        time.sleep(0.3)
+        sim.sha = "b" * 40
+        sim.webhook(3, "synchronize")
+        sim.call().reply('{"comments":[]}')
+        walkthrough(sim)
+        assert sim.result()["result"]["sha"] == sim.sha
+
+
+def test_questions_leave_out_excluded_files(serve):
+    with serve(publish=True, filters={"exclude_patterns": ["secret/*", "*.lock"]}) as sim:
+        kept = DIFF.replace("src/cart.rs", "src/last.rs")
+        left_out = [DIFF.replace("src/cart.rs", path) for path in ("secret/a.rs", "a/b.lock")]
+        sim.diff = DIFF + "".join(left_out) + kept
+        sim.comment(1, "@miracodeai why?")
+        call = sim.call()
+        assert f"```diff\n{DIFF + kept}\n```" in call.body["messages"][1]["content"]
+        call.reply("Ok.")
+        sim.wait_writes(1)
 
 
 def test_self_check_runs_without_ci_results(serve):

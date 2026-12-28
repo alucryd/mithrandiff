@@ -182,6 +182,8 @@ enum Tool {
         rule_text: String,
         #[serde(default = "other")]
         category: String,
+        #[serde(default)]
+        technologies: Vec<String>,
     },
     UpdateSettings {
         section: Section,
@@ -419,12 +421,14 @@ impl Caller<'_> {
                 repo,
                 rule_text,
                 category,
+                technologies,
             } => {
                 let text = rule_text.trim();
                 if text.is_empty() {
                     return Err("rule_text must not be empty".into());
                 }
-                let body = json!({"rule_text":text,"category":category});
+                let body =
+                    json!({"rule_text":text,"category":category,"technologies":technologies});
                 let url = path(LEARNED, &owner, &repo, &[])?;
                 self.ask(Method::POST, url, Some(body)).await
             }

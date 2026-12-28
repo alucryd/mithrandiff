@@ -4,7 +4,7 @@ use std::{cmp::Reverse, sync::LazyLock};
 
 use super::{
     Config, DATA,
-    diff::{Change, File},
+    diff::{self, Change, File},
     split,
 };
 
@@ -83,6 +83,30 @@ pub(crate) fn globs(patterns: &[String]) -> Result<GlobSet, &'static str> {
     builder.build().map_err(|_| "invalid exclusion patterns")
 }
 
+fn ignored(patterns: &GlobSet, path: &str) -> bool {
+    patterns.is_match(path) || patterns.is_match(path.rsplit('/').next().unwrap())
+}
+
+/// The diff without the files these patterns exclude.
+pub fn without_excluded(text: &str, patterns: &[String]) -> Result<String, &'static str> {
+    let ignore = globs(patterns)?;
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        // Lines of a file always start with a sign or a space.
+        let end = rest.find("\ndiff --git ").map_or(rest.len(), |at| at + 1);
+        let (section, next) = rest.split_at(end);
+        if !diff::parse(section)?
+            .iter()
+            .any(|f| ignored(&ignore, &f.path))
+        {
+            kept.push_str(section);
+        }
+        rest = next;
+    }
+    Ok(kept)
+}
+
 pub(super) struct Selection {
     pub files: Vec<File>,
     /// Every reviewable path, including those left out.
@@ -101,8 +125,7 @@ pub(super) fn select(
     files.retain(|f| {
         !f.binary
             && !(filter.exclude_deleted && f.change == Change::Deleted)
-            && !ignore.is_match(&f.path)
-            && !ignore.is_match(f.path.rsplit('/').next().unwrap())
+            && !ignored(&ignore, &f.path)
             && !generated(f)
             && !gitlink(f)
     });

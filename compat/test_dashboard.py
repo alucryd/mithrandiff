@@ -766,10 +766,16 @@ def test_setting_limits_match_python():
         expected["limits"][name] = limits(schema, schema.get("$defs", {}))
         expected["defaults"][name] = model().model_dump(mode="json")
     # Our own additions.
-    expected["defaults"]["review"] |= {"quality_pass": False, "model_slots": 0}
+    expected["defaults"]["review"] |= {
+        "quality_pass": False,
+        "model_slots": 0,
+        "ci_wait_minutes": 15,
+    }
     expected["limits"]["review"]["fields"]["quality_pass"] = {"type": "boolean"}
     slots = {"type": "integer", "minimum": 0, "maximum": 20}
     expected["limits"]["review"]["fields"]["model_slots"] = slots
+    wait = {"type": "integer", "minimum": 0, "maximum": 60}
+    expected["limits"]["review"]["fields"]["ci_wait_minutes"] = wait
     copy = Path(__file__).parents[1] / "mithrandiff-server/src/options.json"
     assert json.loads(copy.read_text()) == expected
 
@@ -834,6 +840,7 @@ def rules_journey(connect, app):
             answer = client.request(method, path, json=body)
             table = next((t for t in ("learned",) if t in path), "repository")
             found = plain(answer.json(), table)
+            drop_ours(found)
             step = f"{len(seen)} {method} {body}"
             seen.append((step, answer.status_code, same_errors(answer.status_code, found)))
             return answer.json()
@@ -1000,9 +1007,11 @@ STEPS = ("security", "critique", "walkthrough", "indexing")
 def drop_ours(value):
     """Python does not have these settings."""
     if isinstance(value, dict):
-        for name in ("quality_pass", "model_slots"):
+        for name in ("quality_pass", "model_slots", "ci_wait_minutes", "technologies"):
             value.pop(name, None)
-        for item in value.values():
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
             drop_ours(item)
 
 
@@ -1283,6 +1292,8 @@ def test_mcp_answers_like_python(mithrandiff, serve, history, clean, pages, monk
         for tool in listed:
             if tool.name == "review_learning":  # Rejected and off are the same here.
                 tool.description = ""
+            # Python does not have it.
+            tool.inputSchema["properties"].pop("technologies", None)
         await session.send_ping()
         return [t.model_dump() for t in listed], [
             (name, args, *shown(await session.call_tool(name, args)))
@@ -1364,6 +1375,7 @@ def test_mcp_answers_like_python(mithrandiff, serve, history, clean, pages, monk
         # Others can suggest a learning. An admin's applies at once.
         for name, status in (("session", "pending"), ("admin", "approved")):
             args = {"owner": "group/sub", "repo": "app", "rule_text": " Tabs "}
+            args["technologies"] = ["rust", "dbt"]
 
             async def create(session, args=args):
                 return await session.call_tool("create_learning", args)
@@ -1371,6 +1383,7 @@ def test_mcp_answers_like_python(mithrandiff, serve, history, clean, pages, monk
             made = asyncio.run(agent(f"http://{sim.host}", keys[name], create))
             assert made.structuredContent["status"] == status
             assert made.structuredContent["rule_text"] == "Tabs"
+            assert made.structuredContent["technologies"] == "dbt,rust"
 
         # Python's `mira mcp` works with this server too.
         async def local():

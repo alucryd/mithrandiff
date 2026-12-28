@@ -339,6 +339,21 @@
           "default": "other",
           "title": "Category",
           "type": "string"
+        },
+        "technologies": {
+          "default": [],
+          "description": "Only for reviews that change files of these. Empty for any file.",
+          "items": {
+            "enum": [
+              "dataweave",
+              "dbt",
+              "mulesoft",
+              "rust"
+            ],
+            "type": "string"
+          },
+          "title": "Technologies",
+          "type": "array"
         }
       },
       "required": [

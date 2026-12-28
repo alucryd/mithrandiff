@@ -14,7 +14,7 @@ use mithrandiff_core::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 /// What the dashboard stores for a repository.
 pub(crate) struct Dashboard {
@@ -41,6 +41,7 @@ struct Review {
     max_concurrent_reviews: usize,
     review_on_synchronize: Option<bool>,
     min_merge_confidence: u8,
+    ci_wait_minutes: Option<u8>,
     walkthrough: Option<bool>,
     pr_summary: Mode,
     auto_resolve_conversations: Option<bool>,
@@ -75,6 +76,8 @@ pub(crate) struct Settings {
     pub limit: usize,
     pub on_sync: bool,
     pub minimum: Option<Score>,
+    /// How long the self-check waits for CI.
+    pub patience: Duration,
     pub walkthrough: bool,
     pub pr_summary: Mode,
     pub auto_resolve: bool,
@@ -134,6 +137,10 @@ impl Settings {
             0 => None,
             n => Some(Score::try_from(n).map_err(|_| "review.min_merge_confidence must be 0–5")?),
         };
+        let wait = review.ci_wait_minutes.unwrap_or(15);
+        if wait > 60 {
+            return Err("review.ci_wait_minutes must be 0–60");
+        }
         Ok(Self {
             config,
             policy: Policy::new(read(&document["filter"])?)?,
@@ -143,6 +150,7 @@ impl Settings {
             limit,
             on_sync: review.review_on_synchronize.unwrap_or(true),
             minimum,
+            patience: Duration::from_secs(u64::from(wait) * 60),
             walkthrough: review.walkthrough.unwrap_or(publish || minimum.is_some()),
             pr_summary: review.pr_summary,
             auto_resolve: review.auto_resolve_conversations.unwrap_or(true),

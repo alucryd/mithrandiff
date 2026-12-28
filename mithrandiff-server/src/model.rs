@@ -667,7 +667,8 @@ impl Model {
         &self,
         plan: Plan,
         tools: Option<&Tools<'_>>,
-        target: Option<&Target<'_>>,
+        // And how long to wait for its CI.
+        target: Option<(&Target<'_>, Duration)>,
         walkthrough: bool,
         gated: bool,
         usage: Usage,
@@ -752,10 +753,12 @@ impl Model {
         // alongside the chunk pass.
         // shortcut: also grades findings already open on GitHub, which are only
         // dropped later. Load the threads first if repeat reviews cost too much.
-        // Now, as CI had time to finish during the review.
         let checks = match target {
-            Some(target) if critic.is_some() && !outcome.comments.is_empty() => {
-                target.checks().await.unwrap_or_else(|reason| {
+            // shortcut: waits in its place among the running reviews, so others may
+            // wait for this CI too. Give up the place if that hurts.
+            Some((target, patience)) if critic.is_some() && !outcome.comments.is_empty() => {
+                let checks = target.final_checks(patience, &usage).await;
+                checks.unwrap_or_else(|reason| {
                     eprintln!("Mithrandiff self-check runs without CI results: {reason}");
                     vec![]
                 })

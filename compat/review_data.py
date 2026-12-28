@@ -34,7 +34,7 @@ RUST = [
 
 def vocabulary():
     return {
-        "extensions": file_types.EXTENSION_LANGUAGES,
+        "extensions": file_types.EXTENSION_LANGUAGES | {".dwl": "dataweave"},
         "filenames": file_types.FILENAME_LANGUAGES,
         "prefixes": file_types._FILENAME_PREFIX_LANGUAGES,
         "footguns": footguns._FOOTGUNS | {"rust": RUST},

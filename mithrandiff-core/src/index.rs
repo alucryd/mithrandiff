@@ -427,6 +427,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dataweave_is_indexed() {
+        let scope = Scope::new(&["old/*".into()]).unwrap();
+        assert!(scope.contains("src/main/resources/map.dwl"));
+        assert!(!scope.contains("old/map.dwl"));
+    }
+
+    #[test]
     fn inner_folders_come_first() {
         let paths = ["a/b/x.rs", "a/y.rs", "z.rs"].map(String::from);
         let found = folder_rules(&paths);

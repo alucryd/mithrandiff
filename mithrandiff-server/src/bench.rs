@@ -21,7 +21,10 @@ use mithrandiff_core::{
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, time::Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 const JSON: &str = "application/vnd.github+json";
 
@@ -275,9 +278,14 @@ async fn review(settings: &Settings, github: &Github, token: &Token, case: &Case
     let plan = Plan::prepare(&case.diff, config, |s| s.chars().count() / 4)?;
     let tools = Tools::new(Source::Github(&target), &settings.config, &plan);
     let usage = Usage::default();
-    let review = settings
-        .model
-        .review(plan, tools.as_ref(), Some(&target), false, false, usage);
+    let review = settings.model.review(
+        plan,
+        tools.as_ref(),
+        Some((&target, Duration::ZERO)),
+        false,
+        false,
+        usage,
+    );
     let report = review.await?;
     let outcome = &report.outcome;
     let mut old = vec![false; outcome.comments.len()];
