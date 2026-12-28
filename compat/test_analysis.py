@@ -88,6 +88,7 @@ def test_analysis_and_issues(server):
             "src/b.rs": "one\n",
             "src/AGENTS.md": "Never panic",
             "old/c.rs": "excluded-canary\n",
+            "old/AGENTS.md": "excluded-canary",
             "docs/d.rs": "one\n",
             "dbt/dbt_project.yml": "name: x\n",
             "dbt/e.sql": "one\n",
@@ -124,10 +125,9 @@ def test_analysis_and_issues(server):
             chosen = {"analysis": last["id"], "findings": [shown[t]["number"] for t in titles]}
             return admin.post(f"{API}/issues", json=chosen).json()
 
-        # Public, so this one stays here.
-        assert "public repository" in choose("Injection")["error"]
-        assert sim.writes == []
-        assert choose("Panics") == {"opened": 1, "error": None}
+        # Public, so this one stays here, but does not hold up the others.
+        both = choose("Injection", "Panics")
+        assert both["opened"] == 1 and "public repository" in both["error"]
         path, body, _ = sim.writes[0]
         assert (path, body["title"]) == ("/repos/demo/repo/issues", "Panics")
         link = f"https://github.com/demo/repo/blob/{sim.sha}/src/a.rs#L1"
@@ -183,7 +183,8 @@ def test_analysis_keeps_what_it_found(server):
         assert admin.post(API, json={}).status_code == 200
         for _ in range(3):
             sim.call().reply("private-canary", 400)
-        assert "did not answer" in ended(admin, "failed")["error"]
+        last = ended(admin, "failed")
+        assert "did not answer" in last["error"] and last["done"] == 0
         assert sim.calls.empty()
 
         # A killed server leaves it as running.

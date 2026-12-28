@@ -17,7 +17,7 @@ use crate::{
 use axum::{Json, http::StatusCode, response::IntoResponse};
 use mithrandiff_core::{
     index::Scope,
-    review::{Comment, Config, Plan},
+    review::{self, Comment, Config, Plan},
     scheduler::PullRequest,
     technology::Projects,
 };
@@ -59,6 +59,16 @@ struct Selected {
     too_large: usize,
 }
 
+impl Selected {
+    /// Whether this is the `AGENTS.md` of a folder with files to analyze.
+    fn has_rules(&self, path: &str) -> bool {
+        path.strip_suffix("AGENTS.md").is_some_and(|folder| {
+            (folder.is_empty() || folder.ends_with('/'))
+                && self.files.keys().any(|file| file.starts_with(folder))
+        })
+    }
+}
+
 fn select(all: &BTreeMap<String, usize>, scope: &Scope, folder: &str, limit: usize) -> Selected {
     let inside = |path: &str| {
         let rest = path.strip_prefix(folder);
@@ -67,8 +77,6 @@ fn select(all: &BTreeMap<String, usize>, scope: &Scope, folder: &str, limit: usi
     let (files, large): (BTreeMap<_, _>, BTreeMap<_, _>) = all
         .iter()
         .filter(|(path, _)| inside(path) && scope.contains(path))
-        // These would need quotes in a diff.
-        .filter(|(path, _)| !path.contains(|c: char| c.is_control() || c == '"'))
         .map(|(path, size)| (path.clone(), *size))
         .partition(|(_, size)| *size <= limit);
     Selected {
@@ -98,6 +106,23 @@ async fn listed(
     Ok((at, files))
 }
 
+/// A path in a diff. Like Git, quotes one with special characters.
+fn quoted(path: &str) -> String {
+    let special = |c: char| c.is_control() || c == '"' || c == '\\';
+    if !path.contains(special) {
+        return format!("b/{path}");
+    }
+    let escaped = path.chars().map(|c| match special(c) {
+        true => c
+            .to_string()
+            .bytes()
+            .map(|b| format!("\\{b:03o}"))
+            .collect(),
+        false => c.to_string(),
+    });
+    format!("\"b/{}\"", escaped.collect::<String>())
+}
+
 /// Files as a diff that adds them.
 fn added<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
     let mut diff = String::new();
@@ -106,7 +131,10 @@ fn added<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
         if lines == 0 {
             continue;
         }
-        diff += &format!("--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{lines} @@\n");
+        diff += &format!(
+            "--- /dev/null\n+++ {}\n@@ -0,0 +1,{lines} @@\n",
+            quoted(path)
+        );
         for line in content.lines() {
             diff += "+";
             diff += line;
@@ -200,8 +228,9 @@ async fn analyze(shared: &Shared, request: &Request, job: &Job) -> Result<usize>
     work.total.store(total, Relaxed);
     store.begin_analysis(request, &at.commit, &selected).await?;
 
-    // The model may read all of them, but no excluded ones.
-    let readable = |path: &str| scope.contains(path) || path.ends_with("AGENTS.md");
+    // The model may read all of them, but no excluded ones. As in reviews, the conventions
+    // for the files to analyze always apply.
+    let readable = |path: &str| scope.contains(path) || selected.has_rules(path);
     let wanted = all.keys().filter(|path| readable(path));
     let wanted: BTreeMap<_, _> = wanted.map(|path| (path.clone(), limit)).collect();
     let mut contents = shared.github.archive(repo, &at, wanted, &token).await?;
@@ -234,7 +263,7 @@ async fn analyze(shared: &Shared, request: &Request, job: &Job) -> Result<usize>
         .filter_map(|path| Some((path.as_str(), contents.get(path)?.as_str())))
         .collect();
     let mut missed = total - files.len();
-    let (mut done, mut tokens, mut number, mut failures) = (missed, 0, 0, 0);
+    let (mut done, mut tokens, mut number, mut failures) = (0, 0, 0, 0);
     for batch in batches(&files) {
         let diff = added(batch.iter().copied());
         let mut plan = Plan::prepare(&diff, config.clone(), |s| s.chars().count() / 4)?;
@@ -254,13 +283,14 @@ async fn analyze(shared: &Shared, request: &Request, job: &Job) -> Result<usize>
             .review(plan, tools.as_ref(), None, false, false, usage.clone())
             .await?;
         let outcome = &review.outcome;
+        done += batch.len();
         if outcome.failed_chunks > 0 {
             missed += outcome.failed_paths.len();
+            done -= outcome.failed_paths.len();
             failures += 1;
         } else {
             failures = 0;
         }
-        done += batch.len();
         tokens += usage.tokens();
         store
             .save_findings(request, number, &outcome.comments, done, tokens)
@@ -498,7 +528,9 @@ fn similar(a: &Value, b: &Value) -> bool {
 }
 
 fn sensitive(finding: &Value) -> bool {
-    finding["category"] == "security"
+    let said = |key: &str| finding[key].as_str().unwrap_or_default();
+    let text = format!("{} {}", said("title"), said("body"));
+    review::sensitive(said("category"), &text)
 }
 
 /// The last analysis with its findings, or null.
@@ -602,7 +634,7 @@ pub(crate) async fn issues(app: &App, owner: &str, repo: &str, chosen: Chosen) -
     Ok(Json(json!({"opened":opened,"error":error})).into_response())
 }
 
-/// How many it opened, and what stopped it.
+/// How many it opened, and why not all.
 async fn open(
     app: &Shared,
     repo: &str,
@@ -616,7 +648,7 @@ async fn open(
     if !home.has_issues {
         return Ok((0, Some("Issues are turned off in this repository")));
     }
-    let mut opened = 0;
+    let (mut opened, mut skipped) = (0, None);
     for number in chosen.findings {
         let query = store
             .pool
@@ -630,13 +662,14 @@ async fn open(
             .bind(chosen.analysis)
             .bind(number);
         let Some((finding, sha)) = query.fetch_optional().await.map_err(failed)? else {
-            return Ok((opened, Some("A finding no longer exists")));
+            skipped = Some("A finding no longer exists");
+            continue;
         };
         let finding: Value = serde_json::from_str(&finding).map_err(|_| "damaged finding")?;
         // Anyone could read about it before it is fixed.
         if sensitive(&finding) && !home.private {
-            let reason = "Security findings of a public repository stay in the dashboard";
-            return Ok((opened, Some(reason)));
+            skipped = Some("Security findings of a public repository stay in the dashboard");
+            continue;
         }
         let id = (chosen.analysis, number);
         // Whoever marks it first opens it.
@@ -663,7 +696,7 @@ async fn open(
             }
         }
     }
-    Ok((opened, None))
+    Ok((opened, skipped))
 }
 
 fn body(finding: &Value, link: &str) -> String {
@@ -691,9 +724,15 @@ mod tests {
 
     #[test]
     fn whole_files_make_a_diff() {
-        let diff = added([("a b/x.rs", "one\r\n--- two\n\nthree"), ("empty.rs", "")]);
+        let odd = "a\\b/\"é\t\u{85}\n.rs";
+        let files = [
+            ("a b/x.rs", "one\r\n--- two\n\nthree"),
+            ("empty.rs", ""),
+            (odd, "x"),
+        ];
+        let diff = added(files);
         let plan = Plan::prepare(&diff, Config::default(), |s| s.len()).unwrap();
-        assert_eq!(plan.selected(), ["a b/x.rs"]);
+        assert_eq!(plan.selected(), ["a b/x.rs", odd]);
         assert!(
             plan.patch("a b/x.rs")
                 .ends_with("+one\n+--- two\n+\n+three\n")
@@ -712,13 +751,26 @@ mod tests {
         let sizes = sizes.map(|path| (path.to_owned(), if path == "src/b.rs" { 9 } else { 1 }));
         let scope = Scope::new(&["src/old/*".into()]).unwrap();
         let found = select(&sizes.into(), &scope, "src", 5);
-        assert_eq!(found.files.into_keys().collect::<Vec<_>>(), ["src/a.rs"]);
+        assert_eq!(found.files.keys().collect::<Vec<_>>(), ["src/a.rs"]);
         assert_eq!(found.too_large, 1);
+        assert!(found.has_rules("AGENTS.md") && found.has_rules("src/AGENTS.md"));
+        for path in ["src/old/AGENTS.md", "src2/AGENTS.md", "src/MY-AGENTS.md"] {
+            assert!(!found.has_rules(path), "{path}");
+        }
 
         let (large, small) = ("x".repeat(BATCH + 1), "x".repeat(BATCH / 2));
         let files = [("1", &*small), ("2", &small), ("3", &large), ("4", &small)];
         let sizes: Vec<_> = batches(&files).iter().map(Vec::len).collect();
         assert_eq!(sizes, [2, 1, 1]);
+    }
+
+    #[test]
+    fn attacks_are_sensitive_whatever_the_category() {
+        let found = |category: &str, body: &str| {
+            sensitive(&json!({"category":category,"title":"Input","body":body}))
+        };
+        assert!(found("Security", "x") && found("bug", "Allows SQL injection"));
+        assert!(!found("bug", "Panics on empty input"));
     }
 
     #[test]
