@@ -17,7 +17,7 @@ FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND contype <> 'n
 UNION ALL SELECT tablename, indexname, indexdef, '', ''
 FROM pg_indexes WHERE schemaname = 'public'
 """
-# The first Python version lacked these. Rust adds the last three tables.
+# The first Python version lacked these. Rust adds the tables in OURS.
 ADDED = {
     "webhook_skips": ["installation_id"],
     "users": ["last_login_at"],
@@ -30,7 +30,14 @@ ADDED = {
     "learned_rules": ["status", "created_by"],
     "package_manifests": ["scan_eligible"],
 }
-OURS = {"relationship_overrides", "custom_edges", "rules", "review_runs", "_sqlx_migrations"}
+OURS = {
+    "relationship_overrides",
+    "custom_edges",
+    "rules",
+    "review_runs",
+    "open_checks",
+    "_sqlx_migrations",
+}
 ROW = "INSERT INTO repos (owner, repo, status) VALUES ('demo', 'kept', 'ready')"
 
 
@@ -183,6 +190,7 @@ def test_servers_can_start_together(mithrandiff, tmp_path, python):
             (3, True),
             (4, True),
             (5, True),
+            (6, True),
         ]
 
 

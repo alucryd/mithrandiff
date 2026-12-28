@@ -262,6 +262,11 @@ impl Store {
                 "dropped findings",
                 include_str!("../migrations/0005_dropped_findings.sql"),
             ),
+            (
+                6,
+                "open checks",
+                include_str!("../migrations/0006_open_checks.sql"),
+            ),
         ];
         let migrations = migrations.map(|(version, name, sql)| {
             let sql = sql.into_sql_str();
@@ -1169,6 +1174,69 @@ impl Store {
         );
         let rows = query.bind(&owner).bind(repo).bind(number);
         rows.fetch_all().await.map_err(failed)
+    }
+
+    /// Remember a check until it is finished, in case the server is killed.
+    pub async fn check_opened(
+        &self,
+        pr: &PullRequest,
+        installation: Option<u64>,
+        (id, sha): (u64, &str),
+    ) -> Result<()> {
+        let (_, _, number) = raw_coordinates(pr)?;
+        let query = self
+            .pool
+            .query(
+                "INSERT INTO open_checks (platform, repository, pr_number, sha, check_id, \
+             installation_id) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
+            )
+            .bind(pr.platform.as_str())
+            .bind(&pr.repo)
+            .bind(number)
+            .bind(sha)
+            .bind(i64::try_from(id).map_err(|_| "invalid check ID")?)
+            .bind(installation.and_then(|id| i64::try_from(id).ok()));
+        query.execute().await.map(|_| ()).map_err(failed)
+    }
+
+    pub async fn check_closed(&self, pr: &PullRequest, (id, sha): (u64, &str)) -> Result<()> {
+        let query = self
+            .pool
+            .query(
+                "DELETE FROM open_checks \
+             WHERE platform=$1 AND repository=$2 AND sha=$3 AND check_id=$4",
+            )
+            .bind(pr.platform.as_str())
+            .bind(&pr.repo)
+            .bind(sha)
+            .bind(i64::try_from(id).map_err(|_| "invalid check ID")?);
+        query.execute().await.map(|_| ()).map_err(failed)
+    }
+
+    /// Each check not known to be finished, with its installation, ID and commit.
+    pub async fn open_checks(&self) -> Result<Vec<(PullRequest, Option<u64>, (u64, String))>> {
+        let rows: Vec<(String, i32, Option<i64>, i64, String)> = self
+            .pool
+            .query_as(
+                "SELECT repository, pr_number, installation_id, check_id, sha \
+             FROM open_checks WHERE platform=$1",
+            )
+            .bind(self.platform.as_str())
+            .fetch_all()
+            .await
+            .map_err(failed)?;
+        let checks = rows
+            .into_iter()
+            .filter_map(|(repo, number, installation, id, sha)| {
+                let pr = PullRequest {
+                    platform: self.platform,
+                    repo,
+                    number: u64::try_from(number).ok()?.try_into().ok()?,
+                };
+                let installation = installation.and_then(|id| id.try_into().ok());
+                Some((pr, installation, (id.try_into().ok()?, sha)))
+            });
+        Ok(checks.collect())
     }
 
     /// Keep how a review went, with a reason if it failed.

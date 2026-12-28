@@ -14,7 +14,7 @@ use crate::{
     replies, rescore, resolve,
     settings::Settings,
     shutdown_signal, skips,
-    store::Record,
+    store::{Record, Store},
     tools::{Source, Tools},
     vulnerabilities,
     walkthrough::{self, Mode},
@@ -312,6 +312,19 @@ pub(crate) async fn serve(
         tasks: JoinSet::new(),
         alive: watch::channel(()).0,
     };
+    // Read before any new review starts, so these are all from an earlier process.
+    if let Some(store) = dispatcher
+        .shared
+        .store
+        .as_ref()
+        .filter(|_| dispatcher.shared.publish)
+    {
+        match store.open_checks().await {
+            Ok(checks) if checks.is_empty() => {}
+            Ok(checks) => dispatcher.background(|shared, alive| sweep(shared, checks, alive)),
+            Err(reason) => eprintln!("Mithrandiff leftover checks not loaded: {reason}"),
+        }
+    }
     tokio::pin!(stop);
     loop {
         tokio::select! {
@@ -355,6 +368,75 @@ pub(crate) async fn once(shared: Arc<Shared>, pr: PullRequest) -> Result<Value> 
     review(shared, tx, pr, RunId::default(), job, None, cancelled).await
 }
 
+/// Close the checks a killed server left open, or could not finish.
+async fn sweep(
+    shared: Arc<Shared>,
+    checks: Vec<(PullRequest, Option<u64>, (u64, String))>,
+    alive: watch::Receiver<()>,
+) {
+    for (pr, installation, (id, sha)) in checks {
+        if alive.has_changed().is_err() {
+            return; // Shutting down. The next start does the rest.
+        }
+        let github = &shared.github;
+        let unfinished = async {
+            let token = github.token(installation).await?;
+            let target = Target {
+                github,
+                pr: &pr,
+                token: &token,
+                sha: &sha,
+            };
+            target.unfinished(id).await
+        };
+        match unfinished.await {
+            Ok(true) => {
+                let left = Some((id, sha));
+                close(&shared, &pr, installation, left, Check::cancelled()).await;
+            }
+            // GitHub got the result, but its reply was lost.
+            Ok(false) => forget(&shared, &pr, (id, &sha)).await,
+            Err(reason) => eprintln!(
+                "Mithrandiff leftover check not read for {}#{}: {reason}",
+                pr.repo, pr.number
+            ),
+        }
+    }
+}
+
+/// Where to remember open checks. The command line does not, as a server that
+/// starts in the meantime would close them.
+fn ledger(shared: &Shared) -> Option<&Store> {
+    shared.store.as_ref().filter(|_| shared.local.is_none())
+}
+
+async fn remember(
+    shared: &Shared,
+    pr: &PullRequest,
+    installation: Option<u64>,
+    check: (u64, &str),
+) {
+    if let Some(store) = ledger(shared)
+        && let Err(reason) = store.check_opened(pr, installation, check).await
+    {
+        eprintln!(
+            "Mithrandiff open check not saved for {}#{}: {reason}",
+            pr.repo, pr.number
+        );
+    }
+}
+
+async fn forget(shared: &Shared, pr: &PullRequest, check: (u64, &str)) {
+    if let Some(store) = ledger(shared)
+        && let Err(reason) = store.check_closed(pr, check).await
+    {
+        eprintln!(
+            "Mithrandiff finished check not saved for {}#{}: {reason}",
+            pr.repo, pr.number
+        );
+    }
+}
+
 /// Create the check of a waiting review, or move it to a new commit.
 async fn announce(
     shared: Arc<Shared>,
@@ -387,7 +469,10 @@ async fn announce(
     let created = target.queue().await;
     close(&shared, &pr, installation, earlier, Check::cancelled()).await;
     match created {
-        Ok(id) => Some((id, sha)),
+        Ok(id) => {
+            remember(&shared, &pr, installation, (id, &sha)).await;
+            Some((id, sha))
+        }
         Err(reason) => {
             eprintln!(
                 "Mithrandiff queued check unavailable for {}#{}: {reason}",
@@ -411,25 +496,35 @@ async fn close(
     check: Check,
 ) {
     let Some((id, sha)) = queued else { return };
-    let github = &shared.github;
-    let closed = async {
-        let token = github.token(installation).await?;
-        let target = Target {
-            github,
-            pr,
-            token: &token,
-            sha: &sha,
-        };
-        target
-            .finish(id, check.conclusion, &check.title, &check.summary)
-            .await
-    };
-    if let Err(reason) = closed.await {
+    if let Err(reason) = finish(shared, pr, installation, (id, &sha), &check).await {
         eprintln!(
             "Mithrandiff queued check not closed for {}#{}: {reason}",
             pr.repo, pr.number
         );
     }
+}
+
+/// Finish a check, and stop remembering it once GitHub confirms.
+async fn finish(
+    shared: &Shared,
+    pr: &PullRequest,
+    installation: Option<u64>,
+    (id, sha): (u64, &str),
+    check: &Check,
+) -> Result<()> {
+    let github = &shared.github;
+    let token = github.token(installation).await?;
+    let target = Target {
+        github,
+        pr,
+        token: &token,
+        sha,
+    };
+    target
+        .finish(id, check.conclusion, &check.title, &check.summary)
+        .await?;
+    forget(shared, pr, (id, sha)).await;
+    Ok(())
 }
 
 async fn eligible(
@@ -553,7 +648,11 @@ async fn perform(
     // interrupt its creation or completion, including during server shutdown.
     let started = if shared.publish {
         let ours = queued.take_if(|(_, sha)| *sha == state.head.sha);
-        Some(target.start(ours.map(|(id, _)| id)).await)
+        let started = target.start(ours.map(|(id, _)| id)).await;
+        if let Ok(id) = started {
+            remember(&shared, &pr, job.installation, (id, target.sha)).await;
+        }
+        Some(started)
     } else {
         None
     };
@@ -574,11 +673,7 @@ async fn perform(
     }
     if let Some(start) = started {
         let completion = match start {
-            Ok(id) => {
-                target
-                    .finish(id, check.conclusion, &check.title, &check.summary)
-                    .await
-            }
+            Ok(id) => finish(&shared, &pr, job.installation, (id, target.sha), &check).await,
             Err(reason) => Err(reason),
         };
         output["check_published"] = json!(completion.is_ok());

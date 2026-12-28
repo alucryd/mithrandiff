@@ -1,5 +1,5 @@
 //! Forgejo's REST-only operations. All requests use the configured API root.
-use super::{CHECK, Github, ReviewComment, Target, Thread};
+use super::{CHECK, Github, ReviewComment, Target, Thread, Token};
 use crate::{Result, fetch};
 use mithrandiff_core::scheduler::Platform;
 use reqwest::{Client, Method};
@@ -21,14 +21,6 @@ impl Github {
 
     pub fn is_forgejo(&self) -> bool {
         self.platform == Platform::Forgejo
-    }
-
-    pub fn authorization(&self, token: &str) -> String {
-        if self.is_forgejo() {
-            format!("token {token}")
-        } else {
-            format!("Bearer {token}")
-        }
     }
 
     pub fn viewer(&self) -> Option<&str> {
@@ -64,14 +56,14 @@ impl Github {
     }
 
     // Follow page numbers, never send a token to a URL from a Link header.
-    pub async fn forgejo_list(&self, path: &str, token: &str) -> Result<Vec<Value>> {
+    pub async fn forgejo_list(&self, path: &str, token: &Token) -> Result<Vec<Value>> {
         let mut items = vec![];
         for page in 1..=1000 {
             let url = format!("{}/{path}?limit=50&page={page}", self.base);
             let response = self
                 .client
                 .get(url)
-                .header("Authorization", self.authorization(token))
+                .header("Authorization", self.authorization(token).await?)
                 .send()
                 .await
                 .map_err(|_| "Forgejo list request failed")?;
@@ -109,6 +101,7 @@ impl Target<'_> {
         let path = format!("commits/{}/status?limit=50", self.sha);
         let response = self
             .request(Method::GET, &path)
+            .await?
             .send()
             .await
             .map_err(|_| "Forgejo status lookup failed")?;
@@ -118,6 +111,7 @@ impl Target<'_> {
     pub(super) async fn status(&self, state: &str, description: &str) -> Result<u64> {
         let url = self.github.pull_url(&self.pr.repo, self.pr.number.get());
         self.request(Method::POST, &format!("statuses/{}", self.sha))
+            .await?
             .json(
                 &json!({"state":state,"context":CHECK,"description":description,"target_url":url}),
             )
@@ -137,6 +131,8 @@ impl Target<'_> {
 
     pub async fn post_issue(&self, body: &str) -> Option<u16> {
         self.request(Method::POST, &format!("issues/{}/comments", self.pr.number))
+            .await
+            .ok()?
             .json(&json!({"body":body}))
             .send()
             .await
@@ -171,6 +167,7 @@ impl Target<'_> {
         } else if add {
             let response = self
                 .request(Method::POST, "labels")
+                .await?
                 .json(&json!({"name":name,"color":"#fbca04"}))
                 .send()
                 .await
@@ -199,6 +196,7 @@ impl Target<'_> {
             let id = review["id"].as_u64().ok_or("missing Forgejo review ID")?;
             let response = self
                 .request(Method::GET, &format!("{path}/{id}/comments"))
+                .await?
                 .send()
                 .await
                 .map_err(|_| "Forgejo review lookup failed")?;

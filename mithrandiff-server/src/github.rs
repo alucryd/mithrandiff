@@ -12,7 +12,8 @@ use reqwest::{Client, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::OnceCell;
+use time::OffsetDateTime;
+use tokio::sync::{Mutex, OnceCell};
 
 pub(crate) struct Github {
     pub platform: Platform,
@@ -25,6 +26,28 @@ pub(crate) struct Github {
 enum Credentials {
     Token(String),
     App { id: u64, key: EncodingKey },
+}
+
+/// Reaches requests only through `authorization`, which replaces it in time.
+pub(crate) struct Token {
+    installation: Option<u64>,
+    current: Mutex<Issued>,
+}
+
+#[derive(Deserialize)]
+struct Issued {
+    token: String,
+    /// None for a personal token, which cannot be replaced.
+    #[serde(with = "time::serde::rfc3339::option")]
+    expires_at: Option<OffsetDateTime>,
+}
+
+impl Issued {
+    /// Early enough for a slow request or a clock that is a little off.
+    fn expiring(&self) -> bool {
+        self.expires_at
+            .is_some_and(|at| at - OffsetDateTime::now_utc() < time::Duration::minutes(5))
+    }
 }
 
 #[derive(Deserialize)]
@@ -129,9 +152,29 @@ impl Github {
         matches!(self.credentials, Credentials::App { .. })
     }
 
-    pub async fn token(&self, installation: Option<u64>) -> Result<String> {
+    pub async fn token(&self, installation: Option<u64>) -> Result<Token> {
+        Ok(Token {
+            installation,
+            current: Mutex::new(self.issue(installation).await?),
+        })
+    }
+
+    /// The header for one request. Ask again for each, as a review can outlast its token.
+    pub async fn authorization(&self, token: &Token) -> Result<String> {
+        let mut current = token.current.lock().await;
+        if current.expiring() {
+            *current = self.issue(token.installation).await?;
+        }
+        let scheme = if self.is_forgejo() { "token" } else { "Bearer" };
+        Ok(format!("{scheme} {}", current.token))
+    }
+
+    async fn issue(&self, installation: Option<u64>) -> Result<Issued> {
         match &self.credentials {
-            Credentials::Token(token) => Ok(token.clone()),
+            Credentials::Token(token) => Ok(Issued {
+                token: token.clone(),
+                expires_at: None,
+            }),
             Credentials::App { id, key } => {
                 let installation = installation.ok_or("missing installation")?;
                 let response = self
@@ -145,14 +188,8 @@ impl Github {
                     .await
                     .and_then(|r| r.error_for_status())
                     .map_err(|_| "installation token request failed")?;
-                #[derive(Deserialize)]
-                struct Token {
-                    token: String,
-                }
                 let bytes = limited_body(response, 1024 * 1024).await?;
-                serde_json::from_slice::<Token>(&bytes)
-                    .map(|t| t.token)
-                    .map_err(|_| "invalid installation token response")
+                serde_json::from_slice(&bytes).map_err(|_| "invalid installation token response")
             }
         }
     }
@@ -207,10 +244,10 @@ impl Github {
 
     /// The repositories of an installation.
     pub async fn installed(&self, installation: i32) -> Result<Vec<Value>> {
-        let token = self.token(u64::try_from(installation).ok()).await?;
+        let issued = self.issue(u64::try_from(installation).ok()).await?;
         self.list(
             "installation/repositories",
-            &token,
+            &issued.token,
             |page| &page["repositories"],
         )
         .await
@@ -237,7 +274,7 @@ impl Github {
     }
 
     /// Any lookup failure except an unknown collaborator is an error.
-    pub async fn can_write(&self, repo: &str, login: &str, token: &str) -> Result<bool> {
+    pub async fn can_write(&self, repo: &str, login: &str, token: &Token) -> Result<bool> {
         #[derive(Deserialize)]
         struct Access {
             permission: String,
@@ -248,7 +285,7 @@ impl Github {
                 "{}/repos/{repo}/collaborators/{login}/permission",
                 self.base
             ))
-            .header("Authorization", self.authorization(token))
+            .header("Authorization", self.authorization(token).await?)
             .send()
             .await
             .map_err(|_| "permission lookup failed")?;
@@ -271,12 +308,12 @@ impl Github {
         ))
     }
 
-    pub async fn get(&self, path: &str, token: &str, accept: &str) -> Result<Vec<u8>> {
+    pub async fn get(&self, path: &str, token: &Token, accept: &str) -> Result<Vec<u8>> {
         let url = format!("{}/{path}", self.base);
         let response = self
             .client
             .get(url)
-            .header("Authorization", self.authorization(token))
+            .header("Authorization", self.authorization(token).await?)
             .header("Accept", if self.is_forgejo() { "*/*" } else { accept })
             .send()
             .await
@@ -291,7 +328,7 @@ impl Github {
         limited_body(response, 16 * 1024 * 1024).await
     }
 
-    pub async fn state(&self, pr: &PullRequest, token: &str) -> Result<State> {
+    pub async fn state(&self, pr: &PullRequest, token: &Token) -> Result<State> {
         let path = format!("repos/{}/pulls/{}", pr.repo, pr.number);
         let bytes = self
             .get(&path, token, "application/vnd.github+json")
@@ -304,7 +341,7 @@ impl Github {
         Ok(state)
     }
 
-    pub async fn diff(&self, pr: &PullRequest, token: &str) -> Result<String> {
+    pub async fn diff(&self, pr: &PullRequest, token: &Token) -> Result<String> {
         let suffix = if self.is_forgejo() { ".diff" } else { "" };
         let path = format!("repos/{}/pulls/{}{suffix}", pr.repo, pr.number);
         let bytes = self
@@ -341,7 +378,7 @@ impl Target<'_> {
 
 /// The time in GitHub's format.
 fn now() -> Result<String> {
-    time::OffsetDateTime::now_utc()
+    OffsetDateTime::now_utc()
         .replace_nanosecond(0)
         .unwrap()
         .format(&time::format_description::well_known::Rfc3339)
@@ -381,18 +418,24 @@ pub(crate) struct OwnCheck {
 pub(crate) struct Target<'a> {
     pub github: &'a Github,
     pub pr: &'a PullRequest,
-    pub token: &'a str,
+    pub token: &'a Token,
     pub sha: &'a str,
 }
 
 impl Target<'_> {
-    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+    async fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<reqwest::RequestBuilder> {
         let url = format!("{}/repos/{}/{}", self.github.base, self.pr.repo, path);
-        self.github
+        let authorization = self.github.authorization(self.token).await?;
+        Ok(self
+            .github
             .client
             .request(method, url)
-            .header("Authorization", self.github.authorization(self.token))
-            .timeout(Duration::from_secs(10))
+            .header("Authorization", authorization)
+            .timeout(Duration::from_secs(10)))
     }
 
     /// The name and result of each check on this commit but ours.
@@ -463,6 +506,21 @@ impl Target<'_> {
         }))
     }
 
+    /// Whether this check of ours still has no result.
+    pub async fn unfinished(&self, id: u64) -> Result<bool> {
+        if self.github.is_forgejo() {
+            let statuses = self.forgejo_statuses().await?;
+            return Ok(statuses
+                .iter()
+                .any(|s| s.context == CHECK && s.status == "pending"));
+        }
+        let path = format!("repos/{}/check-runs/{id}", self.pr.repo);
+        let accept = "application/vnd.github+json";
+        let found = self.github.get(&path, self.token, accept).await?;
+        let found: Value = serde_json::from_slice(&found).map_err(|_| "invalid check response")?;
+        Ok(found["status"] != "completed")
+    }
+
     /// Show that a review is waiting for others to finish.
     pub async fn queue(&self) -> Result<u64> {
         if self.github.is_forgejo() {
@@ -493,12 +551,14 @@ impl Target<'_> {
             return self.check(body).await;
         };
         // The check exists even if this fails, so it must still be finished.
-        let updated = self
+        let updated = match self
             .request(reqwest::Method::PATCH, &format!("check-runs/{id}"))
-            .json(&body)
-            .send()
-            .await;
-        if !updated.is_ok_and(|r| r.status() == 200) {
+            .await
+        {
+            Ok(request) => request.json(&body).send().await.ok(),
+            Err(_) => None,
+        };
+        if updated.is_none_or(|r| r.status() != 200) {
             eprintln!("Mithrandiff check {id} may still look queued");
         }
         Ok(id)
@@ -507,6 +567,7 @@ impl Target<'_> {
     async fn check(&self, body: serde_json::Value) -> Result<u64> {
         let response = self
             .request(reqwest::Method::POST, "check-runs")
+            .await?
             .json(&body)
             .send()
             .await
@@ -545,6 +606,7 @@ impl Target<'_> {
         });
         let response = self
             .request(reqwest::Method::PATCH, &format!("check-runs/{id}"))
+            .await?
             .json(&body)
             .send()
             .await
@@ -558,6 +620,8 @@ impl Target<'_> {
     pub async fn post(&self, slug: &str, body: &serde_json::Value) -> Option<u16> {
         let path = format!("pulls/{}/{}", self.pr.number, slug);
         self.request(reqwest::Method::POST, &path)
+            .await
+            .ok()?
             .json(body)
             .send()
             .await
@@ -585,6 +649,7 @@ impl Target<'_> {
         let missing_ok = method == reqwest::Method::DELETE;
         let status = self
             .request(method, path)
+            .await?
             .json(body)
             .send()
             .await
@@ -600,6 +665,7 @@ impl Target<'_> {
     pub async fn review_comment(&self, id: u64) -> Result<ReviewComment> {
         let response = self
             .request(reqwest::Method::GET, &format!("pulls/comments/{id}"))
+            .await?
             .send()
             .await
             .and_then(|r| r.error_for_status())
@@ -685,7 +751,10 @@ impl Target<'_> {
             .github
             .client
             .post(url)
-            .bearer_auth(self.token)
+            .header(
+                "Authorization",
+                self.github.authorization(self.token).await?,
+            )
             .json(&json!({"query":query,"variables":variables}))
             .send()
             .await
@@ -733,6 +802,7 @@ impl Target<'_> {
             let path = format!("pulls/{}/comments?per_page=100&page={page}", self.pr.number);
             let response = self
                 .request(reqwest::Method::GET, &path)
+                .await?
                 .send()
                 .await
                 .and_then(|r| r.error_for_status())

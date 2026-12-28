@@ -2,6 +2,7 @@
 use crate::{
     Result, Shared,
     fetch::{MIB, Snapshot},
+    github::Token,
     index::{hash, incomplete},
     indexing::Job,
     model::Model,
@@ -261,7 +262,7 @@ impl Run {
         // First, so that the next push repairs whatever fails below.
         let (repair, missed) = store.begin_index(repo).await?;
         let changed: BTreeSet<_> = update.changed.iter().cloned().chain(missed).collect();
-        let token = github.token(update.installation).await?;
+        let token = Arc::new(github.token(update.installation).await?);
         let branch = match &update.branch {
             Some(branch) => branch.clone(),
             None => github.default_branch(repo, &token).await?,
@@ -419,7 +420,7 @@ impl Run {
         at: &Arc<Snapshot>,
         wanted: BTreeMap<String, usize>,
         all: bool,
-        token: &str,
+        token: &Arc<Token>,
     ) -> Result<(BTreeMap<String, Option<String>>, BTreeSet<String>)> {
         let mut contents = BTreeMap::new();
         if all && !wanted.is_empty() {
@@ -439,7 +440,6 @@ impl Run {
             .into_iter()
             .filter(|(path, _)| !contents.contains_key(path))
             .collect();
-        let token: Arc<str> = token.into();
         let read = each(rest, READS, |(path, size)| {
             let (run, at, token) = (self.clone(), at.clone(), token.clone());
             async move {

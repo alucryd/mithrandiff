@@ -8,6 +8,7 @@ import queue
 import re
 import select
 import socket
+import sqlite3
 import subprocess
 import tarfile
 import threading
@@ -162,6 +163,8 @@ class Services(BaseHTTPRequestHandler):
             return self.send(200, {"check_runs": sim.own_checks})
         if self.path.endswith("/check-runs?per_page=100"):
             return self.send(sim.checks_status, {"check_runs": sim.checks})
+        if "/check-runs/" in self.path:
+            return self.send(200, {"status": sim.check_state})
         if "/git/trees/" in self.path:
             tree = [{"path": p, "mode": "100644", "type": "blob"} for p in sim.files]
             return self.send(200, {"truncated": False, "tree": tree})
@@ -243,9 +246,9 @@ class Services(BaseHTTPRequestHandler):
         sim = self.server.sim
         if self.path == "/app/installations/17/access_tokens":
             sim.jwt = self.headers["Authorization"].removeprefix("Bearer ")
-            return self.send(201, {"token": "installation-key"})
+            return self.send(201, {"token": sim.key, "expires_at": sim.expiry()})
         if self.path == "/app/installations/18/access_tokens":
-            return self.send(201, {"token": "installation-key-18"})
+            return self.send(201, {"token": "installation-key-18", "expires_at": sim.expiry()})
         if self.path == "/graphql":
             args = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             sim.graphql.append(args)
@@ -322,6 +325,8 @@ class Simulation:
         self.since, self.since_status = "diverged", 200
         self.checks, self.checks_status = [], 200
         self.own_checks = []
+        self.check_state = "in_progress"
+        self.key, self.lifetime = "installation-key", 3600
         self.newer = ""
         self.base_files = {}
         self.unreadable = set()
@@ -363,6 +368,9 @@ class Simulation:
         self.done = threading.Event()
         self.calls = queue.Queue()
         self.results = queue.Queue()
+
+    def expiry(self):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + self.lifetime))
 
     def archive(self):
         out = io.BytesIO()
@@ -869,6 +877,47 @@ def test_publish_review_and_confidence_check(serve):
         assert finish[0] == start[0] + "/1"
         assert finish[1]["conclusion"] == "failure" and finish[1]["status"] == "completed"
         assert "2/5" in finish[1]["output"]["summary"]
+
+
+@pytest.mark.parametrize(("lifetime", "used"), [(3600, "installation-key"), (60, "newer-key")])
+def test_token_is_replaced_only_before_it_expires(serve, lifetime, used):
+    with serve(app=True, publish=True, lifetime=lifetime) as sim:
+        sim.webhook(1)
+        call = sim.call()
+        sim.key = "newer-key"
+        before = len(sim.gets)
+        call.reply()
+        walkthrough(sim)
+        assert sim.result()["result"]["check_published"]
+        first, *posted, finish = [auth for _, _, auth in sim.writes]
+        assert first == "Bearer installation-key" and finish == "Bearer newer-key"
+        assert len(posted) == 2 and set(posted) == {f"Bearer {used}"}
+        assert {auth for _, auth in sim.gets[before:]} == {f"Bearer {used}"}
+
+
+@pytest.mark.parametrize("state", ["in_progress", "completed"])
+def test_leftover_check_is_closed_at_the_next_start(serve, tmp_path, state):
+    review = {"walkthrough": False}
+    with serve(app=True, publish=True, review=review) as sim:
+        sim.finish_status = 500
+        sim.expected_error = "check unavailable for demo/repo#1"
+        sim.webhook(1)
+        sim.call().reply('{"comments":[]}')
+        assert not sim.result()["result"]["check_published"]
+    rows = "SELECT count(*) FROM open_checks"
+    with sqlite3.connect(tmp_path / "indexes/_app.db") as db:
+        assert db.execute(rows).fetchone() == (1,)
+        with serve(app=True, publish=True, review=review, check_state=state) as sim:
+            deadline = time.monotonic() + 4
+            while db.execute(rows).fetchone() != (0,):
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+    if state == "completed":  # It has a result, which must stay.
+        assert sim.writes == []
+    else:
+        ((path, body, _),) = sim.writes
+        assert path == "/repos/demo/repo/check-runs/1"
+        assert (body["status"], body["conclusion"]) == ("completed", "cancelled")
 
 
 @pytest.mark.parametrize(

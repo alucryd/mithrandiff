@@ -4,7 +4,7 @@ use crate::{
     Result, Shared,
     dashboard::{App, Reply, missing, store},
     fetch::json,
-    github::{Github, ReviewComment},
+    github::{Github, ReviewComment, Token},
     pages::read,
     stats::{authored, brief_approval, by_reviewer, commented, committed, moment, now, reviewed},
     store::Store,
@@ -22,10 +22,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{
-    sync::Notify,
-    time::{Instant, sleep},
-};
+use tokio::{sync::Notify, time::sleep};
 
 /// Requests left to reviews, which share GitHub's hourly limit.
 const SPARE: u64 = 200;
@@ -69,9 +66,7 @@ pub(crate) async fn watch(shared: Arc<Shared>) {
 struct Reader<'a> {
     github: &'a Github,
     repo: &'a str,
-    installation: Option<u64>,
-    token: String,
-    since: Instant,
+    token: Token,
 }
 
 impl Reader<'_> {
@@ -81,11 +76,6 @@ impl Reader<'_> {
         query: &str,
     ) -> Result<T> {
         for _ in 0..3 {
-            // Tokens last an hour, and a large repository takes longer.
-            if self.since.elapsed() > Duration::from_secs(1800) {
-                self.token = self.github.token(self.installation).await?;
-                self.since = Instant::now();
-            }
             let reply = self.github.read(self.repo, path, query, &self.token);
             let response = reply.await?;
             let status = response.status();
@@ -167,9 +157,7 @@ async fn repository(
     let mut reader = Reader {
         github,
         repo,
-        installation,
         token: github.token(installation).await?,
-        since: Instant::now(),
     };
     let mut result = Ok(());
     for page in 1.. {

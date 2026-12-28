@@ -95,6 +95,11 @@ pub async fn migrate(pool: &SqlitePool) -> Result<()> {
             );
         }
     }
+    // Only creates what is missing, so it needs no version of its own.
+    sqlx::raw_sql(include_str!("../migrations/0006_open_checks.sql"))
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?;
     tx.commit().await.map_err(failed)
 }
 

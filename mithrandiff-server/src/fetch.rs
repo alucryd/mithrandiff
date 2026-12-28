@@ -1,7 +1,7 @@
 //! Reads whole repositories from GitHub for the index.
 use crate::{
     Result, TOO_LARGE,
-    github::{Github, valid_sha},
+    github::{Github, Token, valid_sha},
     limited_body,
 };
 use flate2::read::MultiGzDecoder;
@@ -47,7 +47,7 @@ impl Github {
         repo: &str,
         path: &[&str],
         query: &str,
-        token: &str,
+        token: &Token,
     ) -> Result<Response> {
         let mut url = self.repo_url(repo)?;
         url.path_segments_mut()
@@ -56,7 +56,7 @@ impl Github {
         url.set_query(Some(query).filter(|q| !q.is_empty()));
         self.client
             .get(url)
-            .header("Authorization", self.authorization(token))
+            .header("Authorization", self.authorization(token).await?)
             .header(
                 "Accept",
                 if self.is_forgejo() {
@@ -70,7 +70,7 @@ impl Github {
             .map_err(|_| "repository request failed")
     }
 
-    pub async fn default_branch(&self, repo: &str, token: &str) -> Result<String> {
+    pub async fn default_branch(&self, repo: &str, token: &Token) -> Result<String> {
         #[derive(Deserialize)]
         struct Repository {
             default_branch: String,
@@ -85,7 +85,7 @@ impl Github {
         &self,
         repo: &str,
         branch: &str,
-        token: &str,
+        token: &Token,
     ) -> Result<Option<Snapshot>> {
         #[derive(Deserialize)]
         struct Branch {
@@ -133,7 +133,12 @@ impl Github {
     /// Every file. Fails rather than return an incomplete list, because files
     /// missing from it are removed from the index. Leaves out symbolic links,
     /// whose targets are listed themselves.
-    pub async fn files(&self, repo: &str, at: &Snapshot, token: &str) -> Result<BTreeSet<String>> {
+    pub async fn files(
+        &self,
+        repo: &str,
+        at: &Snapshot,
+        token: &Token,
+    ) -> Result<BTreeSet<String>> {
         #[derive(Deserialize)]
         struct Tree {
             truncated: bool,
@@ -167,7 +172,7 @@ impl Github {
         repo: &str,
         at: &Snapshot,
         wanted: BTreeMap<String, usize>,
-        token: &str,
+        token: &Token,
     ) -> Result<BTreeMap<String, Option<String>>> {
         let archive = format!("{}.tar.gz", at.commit);
         let path = if self.is_forgejo() {
@@ -210,7 +215,7 @@ impl Github {
         commit: &str,
         path: &str,
         limit: usize,
-        token: &str,
+        token: &Token,
     ) -> Result<Option<String>> {
         let mut url: Url = self.repo_url(repo)?;
         url.path_segments_mut()
@@ -221,7 +226,7 @@ impl Github {
         let response = self
             .client
             .get(url)
-            .header("Authorization", self.authorization(token))
+            .header("Authorization", self.authorization(token).await?)
             .header(
                 "Accept",
                 if self.is_forgejo() {
@@ -323,18 +328,19 @@ mod tests {
             .build()
             .unwrap();
         let github = Github::new(client, &api, None, None, Some("key".into())).unwrap();
+        let token = github.token(None).await.unwrap();
         for repo in ["demo/repo", "demo/empty", "demo/huge", "demo/elsewhere"] {
             let report = async {
-                let branch = github.default_branch(repo, "key").await?;
-                let Some(at) = github.snapshot(repo, &branch, "key").await? else {
+                let branch = github.default_branch(repo, &token).await?;
+                let Some(at) = github.snapshot(repo, &branch, &token).await? else {
                     return Ok(serde_json::json!({"branch": branch}));
                 };
-                let files = github.files(repo, &at, "key").await?;
+                let files = github.files(repo, &at, &token).await?;
                 let wanted = files.iter().map(|path| (path.clone(), 1000)).collect();
-                let archive = github.archive(repo, &at, wanted, "key").await?;
+                let archive = github.archive(repo, &at, wanted, &token).await?;
                 let mut single = BTreeMap::new();
                 for path in files.iter().map(|p| &**p).chain(["absent.py"]) {
-                    let file = github.file(repo, &at.commit, path, 1000, "key").await?;
+                    let file = github.file(repo, &at.commit, path, 1000, &token).await?;
                     single.insert(path, file);
                 }
                 Ok(serde_json::json!({"branch": branch, "commit": at.commit,

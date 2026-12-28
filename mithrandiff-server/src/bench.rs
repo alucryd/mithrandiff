@@ -4,7 +4,7 @@ use crate::{
     Deployment, Result, client,
     command::rejects,
     delivery::{severity, title},
-    github::{Github, Target, valid_name, valid_sha},
+    github::{Github, Target, Token, valid_name, valid_sha},
     local::{self, Local, Review},
     model::Model,
     progress::Usage,
@@ -121,7 +121,8 @@ async fn gather(options: &Collect) -> Result<Vec<Case>> {
         return Err("use owner/repo");
     }
     let github = github(&options.github_api_url, &options.token, client()?)?;
-    let get = async |path: &str, accept| github.get(path, &options.token, accept).await;
+    let token = github.token(None).await?;
+    let get = async |path: &str, accept| github.get(path, &token, accept).await;
     let store = Store::configured(options.database_url.as_deref(), false).await?;
     let mut cases = vec![];
     let mut seen = 0;
@@ -225,6 +226,7 @@ pub fn repeat(cases: &[Case], options: &Review, token: &str) -> Result<Value> {
         let deployment = Deployment::deserialize(&document).map_err(|_| "invalid configuration")?;
         let http = client()?;
         let github = github(&options.github_api_url, token, http.clone())?;
+        let token = github.token(None).await?;
         let model = Model::new(deployment.llm, http)?.with(&local.model, "", "");
         let database = options.database_url.as_deref();
         let settings = local::settings(document, &local, model, database).await?;
@@ -238,7 +240,7 @@ pub fn repeat(cases: &[Case], options: &Review, token: &str) -> Result<Value> {
                 case.number
             );
             let begun = Instant::now();
-            let mut result = match review(&settings, &github, token, case).await {
+            let mut result = match review(&settings, &github, &token, case).await {
                 Ok(result) => result,
                 Err(reason) => json!({"error":reason}),
             };
@@ -252,7 +254,7 @@ pub fn repeat(cases: &[Case], options: &Review, token: &str) -> Result<Value> {
     })
 }
 
-async fn review(settings: &Settings, github: &Github, token: &str, case: &Case) -> Result<Value> {
+async fn review(settings: &Settings, github: &Github, token: &Token, case: &Case) -> Result<Value> {
     let pr = PullRequest {
         platform: Platform::Github,
         repo: case.repo.clone(),
