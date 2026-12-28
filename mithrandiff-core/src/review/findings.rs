@@ -454,13 +454,21 @@ pub(super) fn duplicate(a: &Comment, b: &Comment) -> bool {
 }
 
 /// What to post, and the rest.
+/// The least severe findings a review posts.
+pub(super) fn minimum(config: &Config) -> Severity {
+    let minimum = severity(&config.filter.min_severity);
+    match config.round {
+        0 | 1 => minimum,
+        _ => minimum.max(Severity::Warning),
+    }
+}
+
 pub(super) fn filter(comments: Vec<Comment>, config: &Config) -> (Vec<Comment>, Vec<Dropped>) {
     let filter = &config.filter;
     let mut floor = filter.confidence_threshold;
-    let mut minimum = severity(&filter.min_severity);
+    let minimum = minimum(config);
     if config.round >= 2 {
         floor = floor.max(if config.round >= 3 { 0.85 } else { 0.8 });
-        minimum = minimum.max(Severity::Warning);
     }
     let mut dropped = vec![];
     let (mut comments, weak): (Vec<_>, Vec<_>) =

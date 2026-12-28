@@ -829,6 +829,11 @@ rules are included, so findings that enforce them are not graded as style.
 
 - Proven findings are kept and unsupported ones are dropped. Plausible ones are
   kept if they are warnings or blockers with a confidence of at least 0.75.
+- A warning about a rare problem becomes a suggestion, so it needs proof and does not count
+  towards the three warnings that limit the merge score to 3. Rare means that it takes two or
+  more unusual events at nearly the same time, such as a database that fails within
+  milliseconds of a save. Not rare is what one failure, normal load or an attacker can cause.
+  Blockers stay blockers. With `filter.min_severity: warning`, rare problems are not posted.
 - Dropped findings are not posted or counted in the merge score.
   `review.show_unverified_findings` lists the plausible ones in the walkthrough.
 - The dashboard lists every finding that was not posted under its review, with what stopped it:

@@ -98,6 +98,10 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
     what a pull request changes, so older problems stayed unseen. A person starts it, sees the
     size first and picks the findings that become issues, as one noisy run could flood a
     repository. Security findings of public repositories stay in the dashboard.
+21. **Done.** **[Rare problems](guide.md#check-findings-before-posting).** On this repository's own
+    first pull request, each fix brought warnings about ever less likely failures, and three of
+    them limit the score. The self-check now makes those suggestions. Lowering the score only for
+    blockers after the first review was left out, as it could hide what a fix breaks.
 
 ## Embeddings: not now
 

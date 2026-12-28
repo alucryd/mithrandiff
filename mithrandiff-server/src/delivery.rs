@@ -252,7 +252,8 @@ impl<'a> Review<'a> {
             threads.iter().any(|t| {
                 t.path == c.path
                     && t.line == c.end_line.unwrap_or(c.line)
-                    && severity(&t.body) == Some(c.severity)
+                    // The self-check may have lowered it this time.
+                    && severity(&t.body) >= Some(c.severity)
                     && !c.title.is_empty()
                     && t.body.lines().nth(3) == Some(format!("**{}**", c.title).as_str())
             })
