@@ -976,7 +976,8 @@ def test_scope_of_a_repository(serve, history, clean, pages):  # noqa: F811
         with rust_client(sim)() as ann:
             sign_in(ann, "ann")
             assert ann.put(path, json=saved).status_code == 403
-            assert ann.get(path).json()["exclude_patterns"] == saved["exclude_patterns"]
+            # Only admins make the server ask GitHub.
+            assert ann.get(path).json() == saved
 
         rule = {"content": "Declare the grain", "technologies": ["rust", "dbt", "dbt"]}
         made = admin.post("/api/rules", json=rule).json()

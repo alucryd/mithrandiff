@@ -80,6 +80,8 @@ pub(crate) struct Settings {
     pub auto_resolve: bool,
     /// Whether the repository uses a technology, where an admin decided it.
     pub technologies: BTreeMap<String, bool>,
+    /// Why the repository's own exclusions are unknown. See `excluded`.
+    pub unscoped: Option<&'static str>,
 }
 
 /// Maps merge key by key. Anything else is replaced.
@@ -137,7 +139,17 @@ impl Settings {
             pr_summary: review.pr_summary,
             auto_resolve: review.auto_resolve_conversations.unwrap_or(true),
             technologies: BTreeMap::new(),
+            unscoped: None,
         })
+    }
+
+    /// The files to leave out. Fails if the repository's own are unknown, so that
+    /// nothing reads a file an admin excluded.
+    pub fn excluded(&self) -> Result<&[String]> {
+        match self.unscoped {
+            Some(reason) => Err(reason),
+            None => Ok(&self.config.filter.exclude_patterns),
+        }
     }
 
     /// Add what was set for one repository. Never keep the result for another one.

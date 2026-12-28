@@ -40,7 +40,8 @@ export interface RepoScope {
   // What an admin turned on or off. The others are detected.
   technologies: Record<string, boolean>
   // Null if the repository could not be read.
-  detected: string[] | null
+  // Only for admins, and null if GitHub did not answer.
+  detected?: string[] | null
 }
 
 export const TECHNOLOGIES = [

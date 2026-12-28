@@ -618,8 +618,52 @@ def test_scope_applies_to_its_repository_only(serve, database, dashboard):  # no
             assert "src/cart.py" in prompt and "src/cart.rs" not in prompt
             call.reply('{"comments":[]}')
             sim.result()
+
+            # A new project counts even if its marker is not reviewed itself.
+            app._exec("""UPDATE repos SET exclude_patterns = '["*.yml"]' WHERE repo = 'repo'""")
+            app._exec("UPDATE repos SET technologies = '' WHERE repo = 'repo'")
+            sim.diff, sim.files = sql + project, {}
+            sim.webhook(721)
+            call = sim.call()
+            prompt = str(call.body["messages"])
+            assert grain in prompt and "dbt_project.yml" not in prompt
+            call.reply('{"comments":[]}')
+            sim.result()
     finally:
         app._exec("DELETE FROM rules")
+
+
+def test_an_outage_does_not_read_excluded_files(serve, database, dashboard):  # noqa: F811
+    url, app, _ = database
+    app.register_repo("demo", "repo", 17)
+    exclude = "UPDATE repos SET exclude_patterns = '{}' WHERE repo = 'repo'"
+    app._exec(exclude.format('["*.rs"]'))
+
+    def refused(number):
+        sim.webhook(number)
+        result = sim.result()["result"]
+        assert result["status"] == "failed" and sim.calls.empty(), result
+
+    def reviewed(number):
+        sim.webhook(number)
+        call = sim.call()
+        prompt = str(call.body["messages"])
+        assert "src/cart.py" in prompt and "src/cart.rs" not in prompt
+        call.reply('{"comments":[]}')
+        assert sim.result()["result"]["status"] == "completed"
+
+    with serve(database=url, review={"walkthrough": False}) as sim:
+        sim.expected_error = "using the last known: database query failed"
+        sim.diff = DIFF + DIFF.replace("src/cart.rs", "src/cart.py")
+        for number, check in ((730, refused), (732, reviewed)):
+            app._exec("ALTER TABLE settings RENAME COLUMN value TO moved")
+            try:
+                check(number)
+            finally:
+                app._exec("ALTER TABLE settings RENAME COLUMN moved TO value")
+            reviewed(number + 1)
+        app._exec(exclude.format("not json"))
+        refused(734)
 
 
 def forget(index):

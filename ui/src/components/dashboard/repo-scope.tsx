@@ -67,6 +67,7 @@ function Form({
   }
 
   const automatic = (name: string) => {
+    if (!isAdmin) return "Automatic"
     if (!scope.detected) return "Automatic (could not check)"
     return scope.detected.includes(name)
       ? "Automatic (detected)"

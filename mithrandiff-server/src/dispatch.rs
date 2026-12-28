@@ -754,8 +754,9 @@ async fn applicable(
     decided: &BTreeMap<String, bool>,
     target: &Target<'_>,
     base: Option<&str>,
-    changed: &[String],
+    plan: &Plan,
 ) -> Vec<String> {
+    let changed = plan.selected();
     let names = |only: &str| -> Vec<String> {
         let names = only.split(',').filter(|name| !name.is_empty());
         names.map(Into::into).collect()
@@ -783,8 +784,8 @@ async fn applicable(
             ),
         }
     }
-    // It can also add a project.
-    let projects = Projects::find(listed.iter().chain(changed).map(String::as_str));
+    // It can also add a project, whose marker may be left out of this review.
+    let projects = Projects::find(listed.iter().chain(plan.paths()).map(String::as_str));
     let applies = |name: &String| match decided.get(name) {
         Some(&on) => on,
         None => changed.iter().any(|path| projects.uses(name, path)),
@@ -810,6 +811,7 @@ async fn analyze(
     (usage, reading): (&Usage, Usage),
 ) -> Result<(Value, Check, Option<Record>)> {
     let started = Instant::now();
+    settings.excluded()?;
     let rest = only.is_some();
     let github = target.github;
     let pr = target.pr;
@@ -859,7 +861,7 @@ async fn analyze(
     }
     let mut plan = Plan::prepare(&diff, cfg, |s| s.chars().count() / 4)?;
     let base = state.base.sha.as_deref();
-    let rules = applicable(rules, &settings.technologies, target, base, plan.selected()).await;
+    let rules = applicable(rules, &settings.technologies, target, base, &plan).await;
     plan.set_rules(rules);
     // From the base, as the author of the pull request must not change the rules.
     if let Some(sha) = &state.base.sha {

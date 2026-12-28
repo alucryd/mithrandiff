@@ -215,6 +215,15 @@ async fn repos(State(app): State<App>) -> Reply {
     Ok(Json(read(query.fetch_all()).await?).into_response())
 }
 
+/// Picks one platform, as the same name can exist on several.
+macro_rules! preferred {
+    () => {
+        " ORDER BY platform=$3 DESC, CASE platform WHEN 'github' THEN 1 \
+         WHEN 'gitlab' THEN 2 WHEN 'forgejo' THEN 3 WHEN 'bitbucket' THEN 4 ELSE 5 END LIMIT 1"
+    };
+}
+pub(crate) use preferred;
+
 /// The storage owner, branch policy and last indexing of a repository.
 pub(crate) type Registered = (String, String, Option<String>);
 
@@ -223,14 +232,15 @@ pub(crate) async fn registered(
     owner: &str,
     repo: &str,
 ) -> Result<Option<Registered>> {
-    // The same name can exist on several platforms.
     let query = store.pool.query_as(sql!(
         "SELECT ",
         stored_owner!(),
         ", base_branch_policy, \
-         ", indexed_at, " \
-         FROM repos WHERE owner=$1 AND repo=$2 ORDER BY platform=$3 DESC, \
-         CASE platform WHEN 'github' THEN 1 WHEN 'gitlab' THEN 2 WHEN 'forgejo' THEN 3 WHEN 'bitbucket' THEN 4 ELSE 5 END LIMIT 1"
+         ",
+        indexed_at,
+        " \
+         FROM repos WHERE owner=$1 AND repo=$2",
+        preferred!()
     ));
     read(
         query
@@ -378,7 +388,7 @@ async fn repo(
         return not_found(format!("Repo {owner}/{repo} not found"));
     };
     if view == "scope" {
-        return rules::scope(&app, owner, repo).await;
+        return rules::scope(&app, &user, owner, repo).await;
     }
     let rows = match view {
         "" => {

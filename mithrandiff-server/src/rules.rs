@@ -5,7 +5,7 @@ use crate::{
     Result,
     dashboard::{App, Body, Failure, Reply, done, missing, store},
     indexing::{self, Extent},
-    pages::{not_found, policy, read, registered},
+    pages::{not_found, policy, preferred, read, registered},
     store::{Store, User, now, text},
     webhook::patterns,
 };
@@ -33,14 +33,15 @@ macro_rules! rule_repo {
     };
 }
 
-/// Selects a repository by owner, name and preferred platform, as the same name
-/// can exist on several.
+/// Selects a repository by owner, name and preferred platform.
 macro_rules! this_repo {
     () => {
-        " WHERE owner=$1 AND repo=$2 AND platform=(SELECT platform FROM repos \
-         WHERE owner=$1 AND repo=$2 ORDER BY platform=$3 DESC, CASE platform \
-         WHEN 'github' THEN 1 WHEN 'gitlab' THEN 2 WHEN 'forgejo' THEN 3 \
-         WHEN 'bitbucket' THEN 4 ELSE 5 END LIMIT 1)"
+        concat!(
+            " WHERE owner=$1 AND repo=$2 AND platform=(SELECT platform FROM repos \
+             WHERE owner=$1 AND repo=$2",
+            preferred!(),
+            ")"
+        )
     };
 }
 
@@ -190,8 +191,9 @@ struct Choices {
     technologies: BTreeMap<String, bool>,
 }
 
-/// Those choices, and what its latest files show it uses.
-pub(crate) async fn scope(app: &App, owner: &str, repo: &str) -> Reply {
+/// Those choices, and for admins what its latest files show it uses. That asks
+/// GitHub each time, and all reviews share its request limit.
+pub(crate) async fn scope(app: &App, user: &User, owner: &str, repo: &str) -> Reply {
     let store = store(app)?;
     let query = store
         .pool
@@ -209,6 +211,9 @@ pub(crate) async fn scope(app: &App, owner: &str, repo: &str) -> Reply {
         exclude_patterns: serde_json::from_str(&excluded).unwrap_or_default(),
         technologies: serde_json::from_str(&technologies).unwrap_or_default(),
     };
+    if !user.admin {
+        return Ok(Json(choices).into_response());
+    }
     let name = format!("{owner}/{repo}");
     let installation = installation.and_then(|id| u64::try_from(id).ok());
     let detected = match app.github.latest_files(&name, installation).await {

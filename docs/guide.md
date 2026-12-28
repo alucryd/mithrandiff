@@ -277,7 +277,9 @@ dashboard replace those in the deployment YAML. Either server can save them.
 Changes apply to the next webhook or review. A new `max_concurrent_reviews`
 or `model_slots` applies to reviews already waiting once the next webhook arrives. If the database
 is unavailable or a stored value is invalid, Mithrandiff logs it and keeps the last
-usable settings, so an outage does not lift the merge gate or the review limit.
+usable settings, so an outage does not lift the merge gate or the review limit. If it has
+not read a repository's excluded files since it started, or they are invalid, reviews and
+indexing of that repository fail instead of reading files you excluded.
 
 Like the Python server, Rust does not read `.mithrandiff.yaml` from the repositories it
 reviews.

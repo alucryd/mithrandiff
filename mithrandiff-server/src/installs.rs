@@ -207,7 +207,7 @@ async fn count_all(shared: &Arc<Shared>, repos: Vec<(String, i32)>) -> Result<()
 /// Store how many files an index would cover, for the estimate.
 async fn count(shared: &Shared, repo: &str, installation: i32) -> Result<()> {
     let settings = shared.settings(repo).await;
-    let scope = Scope::new(&settings.config.filter.exclude_patterns)?;
+    let scope = Scope::new(settings.excluded()?)?;
     let installation = u64::try_from(installation).ok();
     let Some(files) = shared.github.latest_files(repo, installation).await? else {
         return Ok(()); // It is empty.
