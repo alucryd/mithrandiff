@@ -9,10 +9,12 @@ use crate::{
 };
 use mithrandiff_core::{
     confidence::Score,
+    index::Scope,
     review::{Config, Plan},
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// What the dashboard stores for a repository.
 pub(crate) struct Dashboard {
@@ -27,6 +29,9 @@ pub(crate) struct Dashboard {
     pub temperature: Option<String>,
     /// The repository's Review Policy tab.
     pub branches: Option<String>,
+    /// Its Scope tab, as JSON.
+    pub excluded: Option<String>,
+    pub technologies: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -73,6 +78,19 @@ pub(crate) struct Settings {
     pub walkthrough: bool,
     pub pr_summary: Mode,
     pub auto_resolve: bool,
+    /// Whether the repository uses a technology, where an admin decided it.
+    pub technologies: BTreeMap<String, bool>,
+    /// Why the repository's own exclusions are unknown. See `excluded`.
+    pub unscoped: Option<&'static str>,
+}
+
+/// A value of the Scope tab. Empty if it was never set, also for repositories that are
+/// not in the dashboard, such as those on Forgejo or the command line. They have no tab.
+pub(crate) fn stored<T: Default + DeserializeOwned>(raw: Option<&str>) -> Result<T> {
+    match raw {
+        None | Some("") => Ok(T::default()),
+        Some(raw) => serde_json::from_str(raw).map_err(|_| "invalid stored value"),
+    }
 }
 
 /// Maps merge key by key. Anything else is replaced.
@@ -129,7 +147,32 @@ impl Settings {
             walkthrough: review.walkthrough.unwrap_or(publish || minimum.is_some()),
             pr_summary: review.pr_summary,
             auto_resolve: review.auto_resolve_conversations.unwrap_or(true),
+            technologies: BTreeMap::new(),
+            unscoped: None,
         })
+    }
+
+    /// The files to leave out. Fails if the repository's own are unknown, so that
+    /// nothing reads a file an admin excluded.
+    pub fn excluded(&self) -> Result<&[String]> {
+        match self.unscoped {
+            Some(reason) => Err(reason),
+            None => Ok(&self.config.filter.exclude_patterns),
+        }
+    }
+
+    /// Add what was set for one repository. Never keep the result for another one.
+    pub fn narrow(&mut self, repo: &str, dashboard: &Dashboard) {
+        let patterns = stored::<Vec<String>>(dashboard.excluded.as_deref())
+            .and_then(|patterns| Scope::new(&patterns).map(|_| patterns));
+        match patterns {
+            Ok(patterns) => self.config.filter.exclude_patterns.extend(patterns),
+            Err(_) => self.unscoped = Some("invalid stored exclusions"),
+        }
+        match stored(dashboard.technologies.as_deref()) {
+            Ok(technologies) => self.technologies = technologies,
+            Err(reason) => eprintln!("Mithrandiff detects all technologies of {repo}: {reason}"),
+        }
     }
 
     /// The deployment's settings with the dashboard's on top. On the command line,

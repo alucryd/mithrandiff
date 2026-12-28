@@ -277,6 +277,7 @@ pub struct Plan {
     context: String,
     /// Findings made without a model.
     scanned: Vec<Comment>,
+    paths: Vec<String>,
     all: Vec<String>,
     selected: Vec<String>,
     skipped: Vec<String>,
@@ -347,6 +348,7 @@ impl Plan {
             recent::mark(&mut patch, since);
         }
         let empty = patch.is_empty();
+        let paths = patch.iter().map(|f| f.path.clone()).collect();
         let mut skipped = vec![];
         let select::Selection {
             mut files,
@@ -395,6 +397,7 @@ impl Plan {
             packages: vec![],
             context: String::new(),
             scanned,
+            paths,
             all,
             selected,
             skipped,
@@ -431,6 +434,11 @@ impl Plan {
         self.packages = names;
     }
 
+    /// Every file in the diff, including those left out.
+    pub fn paths(&self) -> &[String] {
+        &self.paths
+    }
+
     /// The files to review.
     pub fn selected(&self) -> &[String] {
         &self.selected
@@ -443,6 +451,10 @@ impl Plan {
             known.push_str("\n\n");
         }
         known.push_str(text);
+    }
+
+    pub fn set_rules(&mut self, rules: Vec<String>) {
+        self.config.rules = rules;
     }
 
     pub fn set_earlier(&mut self, earlier: Vec<Earlier>) {

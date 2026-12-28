@@ -3,6 +3,7 @@
 use crate::{
     Result, Shared, command, context,
     delivery::{self, Check, Delivery, Receipt, Review},
+    fetch::Snapshot,
     github::{State, Target, Thread},
     indexing::Job as Indexing,
     installs::{self, Change},
@@ -23,10 +24,11 @@ use crate::{
 use mithrandiff_core::{
     review::{Earlier, Plan, Since, cap, release_notes, summarize, without_thoughts},
     scheduler::{Action, Event, PullRequest, RunId, Scheduler},
+    technology::Projects,
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     io::Write,
     sync::Arc,
     time::{Duration, Instant},
@@ -746,6 +748,64 @@ fn earlier(threads: Vec<Thread>) -> Vec<Earlier> {
         .collect()
 }
 
+/// The rules for what this pull request changes.
+async fn applicable(
+    rules: Vec<(String, String)>,
+    decided: &BTreeMap<String, bool>,
+    target: &Target<'_>,
+    base: Option<&str>,
+    plan: &Plan,
+) -> Vec<String> {
+    let changed = plan.selected();
+    let names = |only: &str| -> Vec<String> {
+        let names = only.split(',').filter(|name| !name.is_empty());
+        names.map(Into::into).collect()
+    };
+    let mut wanted = rules.iter().flat_map(|(_, only)| names(only));
+    // Rust files are known by their names.
+    let search = wanted.any(|name| name != "rust" && !decided.contains_key(&name));
+    let mut listed = BTreeSet::new();
+    let mut unknown = search && !changed.is_empty();
+    // From the base, so that a pull request cannot remove a marker to avoid the rules.
+    if let Some(sha) = base.filter(|_| unknown) {
+        // GitHub also accepts the commit as the tree.
+        let at = Snapshot {
+            commit: sha.into(),
+            tree: sha.into(),
+        };
+        match target
+            .github
+            .files(&target.pr.repo, &at, target.token)
+            .await
+        {
+            Ok(files) => {
+                listed = files;
+                unknown = false;
+            }
+            Err(reason) => eprintln!(
+                "Mithrandiff keeps all rules for {}#{}, technologies not detected: {reason}",
+                target.pr.repo, target.pr.number
+            ),
+        }
+    }
+    // It can also add a project, whose marker may be left out of this review.
+    let projects = Projects::find(listed.iter().chain(plan.paths()).map(String::as_str));
+    let applies = |name: &String| match decided.get(name) {
+        Some(&on) => on,
+        // Better a rule too many, as the model reads what it is for.
+        None => unknown && name != "rust" || changed.iter().any(|path| projects.uses(name, path)),
+    };
+    let rules = rules.into_iter().filter_map(|(text, only)| {
+        if only.is_empty() {
+            return Some(text);
+        }
+        let mut names = names(&only);
+        names.retain(applies);
+        (!names.is_empty()).then(|| format!("Only for {} files: {text}", names.join(" and ")))
+    });
+    rules.collect()
+}
+
 async fn analyze(
     shared: &Shared,
     settings: &Settings,
@@ -756,15 +816,17 @@ async fn analyze(
     (usage, reading): (&Usage, Usage),
 ) -> Result<(Value, Check, Option<Record>)> {
     let started = Instant::now();
+    settings.excluded()?;
     let rest = only.is_some();
     let github = target.github;
     let pr = target.pr;
     let diff = github.diff(pr, target.token).await?;
     let mut cfg = settings.config.clone();
+    let mut rules = vec![];
     // Like Python, review without the rules if they cannot be read.
     if let Some(store) = &shared.store {
         match store.guidance(pr).await {
-            Ok(rules) => cfg.rules = rules,
+            Ok(found) => rules = found,
             Err(reason) => {
                 eprintln!(
                     "Mithrandiff rules not loaded for {}#{}: {reason}",
@@ -803,6 +865,9 @@ async fn analyze(
         reading.note("Marked what is new since the last complete review".into());
     }
     let mut plan = Plan::prepare(&diff, cfg, |s| s.chars().count() / 4)?;
+    let base = state.base.sha.as_deref();
+    let rules = applicable(rules, &settings.technologies, target, base, &plan).await;
+    plan.set_rules(rules);
     // From the base, as the author of the pull request must not change the rules.
     if let Some(sha) = &state.base.sha {
         let base = Target { sha, ..*target };

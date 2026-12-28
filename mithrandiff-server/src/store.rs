@@ -267,6 +267,11 @@ impl Store {
                 "open checks",
                 include_str!("../migrations/0006_open_checks.sql"),
             ),
+            (
+                7,
+                "technologies",
+                include_str!("../migrations/0007_technologies.sql"),
+            ),
         ];
         let migrations = migrations.map(|(version, name, sql)| {
             let sql = sql.into_sql_str();
@@ -350,7 +355,9 @@ impl Store {
              (SELECT value FROM settings WHERE key='indexing_thinking_mode'), \
              (SELECT value FROM settings WHERE key='indexing_model'), \
              (SELECT value FROM settings WHERE key='indexing_temperature'), \
-             (SELECT base_branch_policy FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3)",
+             (SELECT base_branch_policy FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3), \
+             (SELECT exclude_patterns FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3), \
+             (SELECT technologies FROM repos WHERE platform=$1 AND owner=$2 AND repo=$3)",
             )
             .bind(self.platform.as_str())
             .bind(owner)
@@ -369,6 +376,8 @@ impl Store {
             indexing,
             temperature,
             branches,
+            excluded,
+            technologies,
         ) = tokio::time::timeout(Duration::from_secs(3), query)
             .await
             .map_err(|_| "database timed out")?
@@ -387,6 +396,8 @@ impl Store {
             indexing,
             temperature,
             branches,
+            excluded,
+            technologies,
         })
     }
 
@@ -409,13 +420,14 @@ impl Store {
     }
 
     /// Every active rule a person wrote, for all repositories and then for this
-    /// one, and the ten suggestions with the most samples.
-    pub async fn guidance(&self, pr: &PullRequest) -> Result<Vec<String>> {
+    /// one, and the ten suggestions with the most samples. Each with the
+    /// technologies it is for.
+    pub async fn guidance(&self, pr: &PullRequest) -> Result<Vec<(String, String)>> {
         let (owner, repo, _) = coordinates(pr)?;
         let query = self
             .pool
-            .query_scalar(
-                "SELECT text FROM (SELECT *, source='manual' written, row_number() OVER \
+            .query_as(
+                "SELECT text, technologies FROM (SELECT *, source='manual' written, row_number() OVER \
              (PARTITION BY source='manual' ORDER BY sample_count DESC, id) place FROM rules \
              WHERE state='active' AND ((owner='' AND repo='') OR (owner=$1 AND repo=$2))) r \
              WHERE written OR place<=10 \
@@ -424,13 +436,14 @@ impl Store {
             .bind(&owner)
             .bind(repo)
             .fetch_all();
-        let rules: Vec<String> = tokio::time::timeout(Duration::from_secs(20), query)
+        let rules: Vec<(String, String)> = tokio::time::timeout(Duration::from_secs(20), query)
             .await
             .map_err(|_| "database timed out")?
             .map_err(failed)?;
         // Each becomes one item of a list.
         let item = |rule: String| rule.trim().replace('\n', "\n  ");
-        Ok(rules.into_iter().map(item).collect())
+        let rules = rules.into_iter().map(|(rule, only)| (item(rule), only));
+        Ok(rules.collect())
     }
 
     /// A person's comment on a thread, shown in the dashboard's timeline.

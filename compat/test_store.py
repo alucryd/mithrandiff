@@ -24,6 +24,7 @@ from mira.platforms.github import webhook as python_webhook
 from mira.platforms.webhook_skips import SkipReason, _record
 from mira.review_logs import read_diagnostics
 from mira.review_outcome import ReviewOutcome
+from test_dashboard import pages, rust_client, sign_in  # noqa: F401
 from test_server import (  # noqa: F401
     DIFF,
     MANIFEST,
@@ -564,6 +565,126 @@ def test_repository_branch_policy(serve, database, dashboard):  # noqa: F811
                 expected = base_branch_is_filtered("demo/repo", branch, config, policy)
                 status = sim.webhook(number, branch=branch)[1]["status"]
                 assert (status == "ignored") == expected, (policy, branch)
+
+
+def test_scope_applies_to_its_repository_only(serve, database, dashboard):  # noqa: F811
+    url, app, _ = database
+    app.register_repo("demo", "repo", 17)
+    rules = [
+        ("Any file rule", ""),
+        ("Grain rule", "dbt"),
+        ("Flow rule", "mulesoft"),
+        ("Crate rule", "dbt,rust"),
+    ]
+    for text, only in rules:
+        app._exec(
+            "INSERT INTO rules (owner, repo, content, state, technologies) "
+            f"VALUES ('', '', '{text}', 'active', '{only}')"
+        )
+    sql = DIFF.replace("src/cart.rs", "finance/models/sales.sql")
+    project = DIFF.replace("src/cart.rs", "finance/dbt_project.yml")
+    grain = "Only for dbt files: Grain rule"
+    crate = "Only for rust files: Crate rule"
+    both = "Only for dbt files: Crate rule"
+    flow = "Only for mulesoft files: Flow rule"
+    cases = [
+        # diff, files of the base, what an admin set, and the rules to expect
+        (DIFF, [], "", [crate]),
+        (sql, [], "", []),
+        (sql, ["finance/dbt_project.yml"], "", [grain, both]),
+        (sql, ["sales/dbt_project.yml"], "", []),
+        (sql + project, [], "", [grain, both]),
+        (sql, ["finance/dbt_project.yml"], '{"dbt": false}', []),
+        (sql, [], '{"mulesoft": true}', [flow]),
+    ]
+    try:
+        with serve(database=url, review={"walkthrough": False}) as sim:
+            for number, (diff, files, decided, expected) in enumerate(cases, 700):
+                app._exec(f"UPDATE repos SET technologies = '{decided}' WHERE repo = 'repo'")
+                sim.diff, sim.base, sim.files = diff, "b" * 40, dict.fromkeys(files, "")
+                sim.webhook(number)
+                call = sim.call()
+                prompt = str(call.body["messages"])
+                found = [r for r in (grain, both, flow, crate) if r in prompt]
+                assert found == expected, (number, prompt)
+                assert "Any file rule" in prompt
+                call.reply('{"comments":[]}')
+                sim.result()
+
+            app._exec("""UPDATE repos SET exclude_patterns = '["*.rs"]' WHERE repo = 'repo'""")
+            sim.diff = DIFF + DIFF.replace("src/cart.rs", "src/cart.py")
+            sim.webhook(720)
+            call = sim.call()
+            prompt = str(call.body["messages"])
+            assert "src/cart.py" in prompt and "src/cart.rs" not in prompt
+            call.reply('{"comments":[]}')
+            sim.result()
+
+            # A new project counts even if its marker is not reviewed itself.
+            app._exec("""UPDATE repos SET exclude_patterns = '["*.yml"]' WHERE repo = 'repo'""")
+            app._exec("UPDATE repos SET technologies = '' WHERE repo = 'repo'")
+            sim.diff, sim.files = sql + project, {}
+            sim.webhook(721)
+            call = sim.call()
+            prompt = str(call.body["messages"])
+            assert grain in prompt and "dbt_project.yml" not in prompt
+            call.reply('{"comments":[]}')
+            sim.result()
+
+            # Without the list of files, keep every rule that may apply. Damaged
+            # choices count as none.
+            sim.expected_error = "keeps all rules for demo/repo#722"
+            app._exec("UPDATE repos SET technologies = 'not json' WHERE repo = 'repo'")
+            sim.diff, sim.truncated = sql, True
+            sim.webhook(722)
+            call = sim.call()
+            prompt = str(call.body["messages"])
+            assert [r for r in (grain, both, flow, crate) if r in prompt] == [grain, both, flow]
+            call.reply('{"comments":[]}')
+            assert sim.result()["result"]["status"] == "completed"
+    finally:
+        app._exec("DELETE FROM rules")
+
+
+def test_an_outage_does_not_read_excluded_files(serve, database, dashboard, pages):  # noqa: F811
+    url, app, _ = database
+    app.register_repo("demo", "repo", 17)
+    exclude = "UPDATE repos SET exclude_patterns = '{}' WHERE repo = 'repo'"
+    app._exec(exclude.format('["*.rs"]'))
+
+    def refused(number):
+        sim.webhook(number)
+        result = sim.result()["result"]
+        assert result["status"] == "failed" and sim.calls.empty(), result
+
+    def reviewed(number):
+        sim.webhook(number)
+        call = sim.call()
+        prompt = str(call.body["messages"])
+        assert "src/cart.py" in prompt and "src/cart.rs" not in prompt
+        call.reply('{"comments":[]}')
+        assert sim.result()["result"]["status"] == "completed"
+
+    def save():
+        scope = {"exclude_patterns": ["*.rs"], "technologies": {}}
+        assert admin.put("/api/repos/demo/repo/scope", json=scope).status_code == 200
+
+    options = {"database": url, "review": {"walkthrough": False}, "pages": pages}
+    with serve(**options) as sim, rust_client(sim)() as admin:
+        sign_in(admin)
+        sim.expected_error = "using the last known: database query failed"
+        sim.diff = DIFF + DIFF.replace("src/cart.rs", "src/cart.py")
+        for number, check in ((730, refused), (732, reviewed), (736, refused)):
+            if number == 736:
+                save()  # What was known before is outdated.
+            app._exec("ALTER TABLE settings RENAME COLUMN value TO moved")
+            try:
+                check(number)
+            finally:
+                app._exec("ALTER TABLE settings RENAME COLUMN moved TO value")
+            reviewed(number + 1)
+        app._exec(exclude.format("not json"))
+        refused(734)
 
 
 def forget(index):

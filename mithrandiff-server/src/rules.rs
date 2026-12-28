@@ -5,7 +5,8 @@ use crate::{
     Result,
     dashboard::{App, Body, Failure, Reply, done, missing, store},
     indexing::{self, Extent},
-    pages::{not_found, policy, read, registered},
+    pages::{not_found, policy, preferred, read, registered},
+    settings::stored,
     store::{Store, User, now, text},
     webhook::patterns,
 };
@@ -16,8 +17,13 @@ use axum::{
     response::IntoResponse,
     routing::{get, put},
 };
-use serde::Deserialize;
+use mithrandiff_core::{
+    index::Scope,
+    technology::{Projects, TECHNOLOGIES},
+};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 macro_rules! rule_repo {
     () => {
@@ -25,6 +31,18 @@ macro_rules! rule_repo {
             WHEN substr(owner,1,9)='_forgejo/' THEN substr(owner,10)
             WHEN substr(owner,1,11)='_bitbucket/' THEN substr(owner,12)
             ELSE owner END, 'repo', repo"
+    };
+}
+
+/// Selects a repository by owner, name and preferred platform.
+macro_rules! this_repo {
+    () => {
+        concat!(
+            " WHERE owner=$1 AND repo=$2 AND platform=(SELECT platform FROM repos \
+             WHERE owner=$1 AND repo=$2",
+            preferred!(),
+            ")"
+        )
     };
 }
 
@@ -36,8 +54,8 @@ macro_rules! shown {
             rule_repo!(),
             ",
          'title', title, 'content', content, 'text', text, 'state', state, 'source', source, \
-         'category', category, 'path_pattern', path_pattern, 'sample_count', sample_count, \
-         'created_by', created_by, 'updated_at', updated_at)"
+         'category', category, 'path_pattern', path_pattern, 'technologies', technologies, \
+         'sample_count', sample_count, 'created_by', created_by, 'updated_at', updated_at)"
         )
     };
 }
@@ -102,11 +120,20 @@ pub(crate) async fn update(
     Path(path): Path<String>,
     body: Checked<Body<Value>>,
 ) -> Reply {
-    if let Some((path, "branch-policy")) = path.rsplit_once('/')
+    if let Some((path, view @ ("branch-policy" | "scope"))) = path.rsplit_once('/')
         && let Some((owner, repo)) = path.rsplit_once('/')
     {
         admin(&user)?;
-        return set_policy(store(&app)?, owner, repo, &body?.0).await;
+        let (store, Body(body)) = (store(&app)?, body?);
+        return match view {
+            "scope" => {
+                let saved = set_scope(store, owner, repo, body).await;
+                // If the database fails next, nothing may use the old exclusions.
+                app.known.lock().unwrap().remove(&format!("{owner}/{repo}"));
+                saved
+            }
+            _ => set_policy(store, owner, repo, &body).await,
+        };
     }
     Err(missing().await)
 }
@@ -147,18 +174,114 @@ async fn set_policy(store: &Store, owner: &str, repo: &str, body: &Value) -> Rep
     policy["branches"] = json!(branches);
     let query = store
         .pool
-        .query(
-            "UPDATE repos SET base_branch_policy=$3 WHERE owner=$1 AND repo=$2 AND platform=\
-         (SELECT platform FROM repos WHERE owner=$1 AND repo=$2 ORDER BY platform=$4 DESC, \
-         CASE platform WHEN 'github' THEN 1 WHEN 'gitlab' THEN 2 WHEN 'forgejo' THEN 3 WHEN 'bitbucket' THEN 4 ELSE 5 END LIMIT 1)",
-        )
+        .query(concat!(
+            "UPDATE repos SET base_branch_policy=$4",
+            this_repo!()
+        ))
         .bind(owner)
         .bind(repo)
-        .bind(text(&policy.to_string())).bind(store.platform.as_str());
+        .bind(store.platform.as_str())
+        .bind(text(&policy.to_string()));
     if read(query.execute()).await? == 0 {
         return not_found("Repository not registered with this Mithrandiff instance".into());
     }
     Ok(Json(policy).into_response())
+}
+
+/// What an admin set for the files and technologies of a repository.
+#[derive(Default, Deserialize, Serialize)]
+struct Choices {
+    /// On top of `filter.exclude_patterns`.
+    exclude_patterns: Vec<String>,
+    /// Any other technology is detected.
+    technologies: BTreeMap<String, bool>,
+}
+
+/// Those choices, and for admins what its latest files show it uses. That asks
+/// GitHub each time, and all reviews share its request limit.
+pub(crate) async fn scope(app: &App, user: &User, owner: &str, repo: &str) -> Reply {
+    let store = store(app)?;
+    let query = store
+        .pool
+        .query_as::<(String, String, Option<i32>)>(concat!(
+            "SELECT exclude_patterns, technologies, installation_id FROM repos",
+            this_repo!()
+        ))
+        .bind(owner)
+        .bind(repo)
+        .bind(store.platform.as_str());
+    let Some((excluded, technologies, installation)) = read(query.fetch_optional()).await? else {
+        return not_found(format!("Repo {owner}/{repo} not found"));
+    };
+    // An empty form would hide the damage, and saving it would lose the exclusions.
+    let damaged = |_| {
+        let status = StatusCode::INTERNAL_SERVER_ERROR;
+        let message = "The stored scope of this repository is damaged";
+        Failure(status, "detail", message.into())
+    };
+    let choices = Choices {
+        exclude_patterns: stored(Some(&excluded)).map_err(damaged)?,
+        technologies: stored(Some(&technologies)).map_err(damaged)?,
+    };
+    if !user.admin {
+        return Ok(Json(choices).into_response());
+    }
+    let name = format!("{owner}/{repo}");
+    let installation = installation.and_then(|id| u64::try_from(id).ok());
+    let detected = match app.github.latest_files(&name, installation).await {
+        Ok(files) => {
+            let files = files.unwrap_or_default();
+            let projects = Projects::find(files.iter().map(String::as_str));
+            let used = |name: &&str| files.iter().any(|path| projects.uses(name, path));
+            Some(TECHNOLOGIES.into_iter().filter(used).collect::<Vec<_>>())
+        }
+        Err(reason) => {
+            eprintln!("Mithrandiff technologies not detected for {name}: {reason}");
+            None
+        }
+    };
+    let mut body = json!(choices);
+    body["detected"] = json!(detected);
+    Ok(Json(body).into_response())
+}
+
+async fn set_scope(store: &Store, owner: &str, repo: &str, body: Value) -> Reply {
+    let mut choices: Choices = parse(body)?;
+    for pattern in &mut choices.exclude_patterns {
+        *pattern = text(pattern.trim()).to_string();
+    }
+    choices
+        .exclude_patterns
+        .retain(|pattern| !pattern.is_empty());
+    if let Err(reason) = Scope::new(&choices.exclude_patterns) {
+        return Err(Failure(StatusCode::BAD_REQUEST, "detail", reason.into()));
+    }
+    for name in choices.technologies.keys() {
+        known(name)?;
+    }
+    let query = store
+        .pool
+        .query(concat!(
+            "UPDATE repos SET exclude_patterns=$4, technologies=$5",
+            this_repo!()
+        ))
+        .bind(owner)
+        .bind(repo)
+        .bind(store.platform.as_str())
+        .bind(json!(choices.exclude_patterns).to_string())
+        .bind(json!(choices.technologies).to_string());
+    if read(query.execute()).await? == 0 {
+        return not_found("Repository not registered with this Mithrandiff instance".into());
+    }
+    Ok(Json(choices).into_response())
+}
+
+fn known(technology: &str) -> Checked<()> {
+    if TECHNOLOGIES.contains(&technology) {
+        return Ok(());
+    }
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    Err(Failure(status, "detail", "Unknown technology".into()))
 }
 
 #[derive(Deserialize)]
@@ -191,9 +314,20 @@ struct Rule {
     title: String,
     #[serde(default)]
     content: String,
+    /// Only for these, or for any file if empty.
+    #[serde(default)]
+    technologies: BTreeSet<String>,
 }
 
 impl Rule {
+    fn technologies(&self) -> Checked<String> {
+        for name in &self.technologies {
+            known(name)?;
+        }
+        let names: Vec<_> = self.technologies.iter().map(String::as_str).collect();
+        Ok(names.join(","))
+    }
+
     /// The owner to store it under.
     async fn key(&self, store: &Store) -> Checked<String> {
         if self.title.trim().is_empty() && self.content.trim().is_empty() {
@@ -217,7 +351,7 @@ async fn create_rule(
         .pool
         .query_scalar::<Value>(sql!(
             "INSERT INTO rules (owner, repo, title, content, state, created_by, created_at, \
-         updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING ",
+         updated_at, technologies) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8) RETURNING ",
             object,
             shown!()
         ))
@@ -227,7 +361,8 @@ async fn create_rule(
         .bind(text(rule.content.trim()))
         .bind(first_state(&user))
         .bind(&user.name)
-        .bind(now()?);
+        .bind(now()?)
+        .bind(rule.technologies()?);
     Ok(Json(read(query.fetch_one()).await?).into_response())
 }
 
@@ -254,7 +389,8 @@ async fn update_rule(
     let query = store
         .pool
         .query_scalar::<Value>(sql!(
-            "UPDATE rules SET owner=$2, repo=$3, title=$4, content=$5, updated_at=$6 \
+            "UPDATE rules SET owner=$2, repo=$3, title=$4, content=$5, updated_at=$6, \
+         technologies=$9 \
          WHERE id=$1 AND ($7 OR (created_by=$8 AND state='suggested')) RETURNING ",
             object,
             shown!()
@@ -266,7 +402,8 @@ async fn update_rule(
         .bind(text(rule.content.trim()))
         .bind(now()?)
         .bind(user.admin)
-        .bind(&user.name);
+        .bind(&user.name)
+        .bind(rule.technologies()?);
     let row = read(query.fetch_optional()).await?;
     if row.is_none() {
         admin(&user)?;

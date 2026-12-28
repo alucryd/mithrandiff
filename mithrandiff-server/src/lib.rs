@@ -56,6 +56,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use settings::Settings;
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
@@ -106,6 +107,8 @@ struct Shared {
     model: Model,
     /// The last usable settings, kept while the database is unavailable.
     current: Mutex<Settings>,
+    /// The same for what was last read for each repository.
+    known: Mutex<BTreeMap<String, settings::Dashboard>>,
     access: command::Access,
     bot: String,
     store: Option<store::Store>,
@@ -138,23 +141,21 @@ impl Shared {
         let Some(store) = &self.store else {
             return last();
         };
-        let loaded = store.dashboard(repo).await.and_then(|dashboard| {
-            let settings = Settings::layered(
+        let loaded = store.dashboard(repo).await;
+        let layered = loaded.as_ref().map_err(|reason| *reason);
+        let layered = layered.and_then(|dashboard| {
+            Settings::layered(
                 self.document.clone(),
-                &dashboard,
+                dashboard,
                 self.model.clone(),
                 self.publish,
                 self.local.as_ref(),
-            )?;
-            Ok((settings, dashboard.branches))
+            )
         });
-        match loaded {
-            Ok((mut settings, branches)) => {
+        let mut settings = match layered {
+            Ok(settings) => {
                 settings.model.slots.resize(settings.slots);
                 *self.current.lock().unwrap() = settings.clone();
-                if let Err(reason) = settings.policy.apply(repo, branches.as_deref()) {
-                    eprintln!("Mithrandiff branch policy ignored for {repo}: {reason}");
-                }
                 settings
             }
             Err(reason) => {
@@ -163,7 +164,20 @@ impl Shared {
                 );
                 last()
             }
+        };
+        let mut known = self.known.lock().unwrap();
+        if let Ok(dashboard) = loaded {
+            known.insert(repo.into(), dashboard);
         }
+        let Some(dashboard) = known.get(repo) else {
+            settings.unscoped = Some("excluded files of the repository not loaded");
+            return settings;
+        };
+        if let Err(reason) = settings.policy.apply(repo, dashboard.branches.as_deref()) {
+            eprintln!("Mithrandiff branch policy ignored for {repo}: {reason}");
+        }
+        settings.narrow(repo, dashboard);
+        settings
     }
 
     fn is_self(&self, login: &str) -> bool {
@@ -308,6 +322,7 @@ async fn prepare(
         document,
         model,
         current: Mutex::new(settings),
+        known: Mutex::default(),
         publish: options.publish,
         osv: vulnerabilities::Osv::new(http.clone(), &options.osv_api_url)?,
         github,

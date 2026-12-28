@@ -167,7 +167,7 @@ class Services(BaseHTTPRequestHandler):
             return self.send(200, {"status": sim.check_state})
         if "/git/trees/" in self.path:
             tree = [{"path": p, "mode": "100644", "type": "blob"} for p in sim.files]
-            return self.send(200, {"truncated": False, "tree": tree})
+            return self.send(200, {"truncated": sim.truncated, "tree": tree})
         if "/tarball/" in self.path:
             return self.send(sim.archive_status, sim.archive())
         if "/contents/" in self.path:
@@ -321,6 +321,7 @@ class Simulation:
         self.installations = {}
         self.pages_until_failure = 99
         self.files = {}
+        self.truncated = False
         self.base = None
         self.since, self.since_status = "diverged", 200
         self.checks, self.checks_status = [], 200

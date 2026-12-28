@@ -164,6 +164,20 @@ impl Github {
             .collect())
     }
 
+    /// The same for the latest commit. None if the repository is empty.
+    pub async fn latest_files(
+        &self,
+        repo: &str,
+        installation: Option<u64>,
+    ) -> Result<Option<BTreeSet<String>>> {
+        let token = self.token(installation).await?;
+        let branch = self.default_branch(repo, &token).await?;
+        let Some(at) = self.snapshot(repo, &branch, &token).await? else {
+            return Ok(None);
+        };
+        self.files(repo, &at, &token).await.map(Some)
+    }
+
     /// These files from one download, each with its size limit. The value is
     /// None for a file that is not text or exceeds it. GitHub leaves out files marked
     /// `export-ignore`, so read absent ones separately.

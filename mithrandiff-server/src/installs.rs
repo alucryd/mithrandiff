@@ -206,15 +206,12 @@ async fn count_all(shared: &Arc<Shared>, repos: Vec<(String, i32)>) -> Result<()
 
 /// Store how many files an index would cover, for the estimate.
 async fn count(shared: &Shared, repo: &str, installation: i32) -> Result<()> {
-    let github = &shared.github;
     let settings = shared.settings(repo).await;
-    let scope = Scope::new(&settings.config.filter.exclude_patterns)?;
-    let token = github.token(u64::try_from(installation).ok()).await?;
-    let branch = github.default_branch(repo, &token).await?;
-    let Some(at) = github.snapshot(repo, &branch, &token).await? else {
+    let scope = Scope::new(settings.excluded()?)?;
+    let installation = u64::try_from(installation).ok();
+    let Some(files) = shared.github.latest_files(repo, installation).await? else {
         return Ok(()); // It is empty.
     };
-    let files = github.files(repo, &at, &token).await?;
     let files = files.iter().filter(|path| scope.contains(path)).count();
     let store = shared.store.as_ref().ok_or("missing database")?;
     store.set_file_count(repo, files).await

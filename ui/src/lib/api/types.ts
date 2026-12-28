@@ -34,6 +34,23 @@ export interface BaseBranchPolicy {
   branches: string[]
 }
 
+export interface RepoScope {
+  // On top of the patterns for all repositories.
+  exclude_patterns: string[]
+  // What an admin turned on or off. The others are detected.
+  technologies: Record<string, boolean>
+  // Null if the repository could not be read.
+  // Only for admins, and null if GitHub did not answer.
+  detected?: string[] | null
+}
+
+export const TECHNOLOGIES = [
+  { name: "dataweave", label: "DataWeave" },
+  { name: "dbt", label: "dbt" },
+  { name: "mulesoft", label: "MuleSoft" },
+  { name: "rust", label: "Rust" },
+]
+
 export interface RepoDetail {
   owner: string
   repo: string
@@ -344,6 +361,8 @@ export interface RuleModel {
   source: string
   category: string
   path_pattern: string
+  // Comma-separated, or empty for any file.
+  technologies: string
   sample_count: number
   created_by: string
   updated_at: number

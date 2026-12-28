@@ -6,3 +6,4 @@ pub mod inventory;
 pub mod links;
 pub mod review;
 pub mod scheduler;
+pub mod technology;

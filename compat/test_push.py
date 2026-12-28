@@ -145,6 +145,23 @@ def test_a_push_updates_only_what_changed(serve, repo):  # noqa: F811
         assert finish(sim, 0)[1]["updated"] == 0
 
 
+def test_exclusions_of_a_repository_leave_its_index(serve, repo):  # noqa: F811
+    url, app, index = repo
+    app._exec("""UPDATE repos SET exclude_patterns = '["a/*"]' WHERE repo = 'repo'""")
+    with serve(publish=True, database=url) as sim:
+        sim.files = {path: code(path) for path in ("a/app.py", "a/new.py", "b/same.py")}
+        push(sim, {"added": ["a/new.py"]}, forced=True)
+        report = finish(sim, 0)[1]
+        assert (report["updated"], report["removed"]) == (0, 2)
+        assert index.all_paths() == {"b/same.py"}
+
+        sim.expected_error = "index not updated for demo/repo: invalid stored exclusions"
+        app._exec("UPDATE repos SET exclude_patterns = 'not json' WHERE repo = 'repo'")
+        push(sim, {"added": ["a/new.py"]}, forced=True)
+        time.sleep(0.5)
+        assert index.all_paths() == {"b/same.py"} and sim.calls.empty()
+
+
 def test_summaries_think_as_much_as_they_are_told(serve, repo):  # noqa: F811
     url, app, _ = repo
     llm = {"indexing_reasoning_effort": "low", "max_tokens": 65536}

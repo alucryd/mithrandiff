@@ -947,6 +947,53 @@ def test_one_list_of_rules(serve, history, clean, pages):  # noqa: F811
                 call(admin, method, path, body, 404)
 
 
+def test_scope_of_a_repository(serve, history, clean, pages):  # noqa: F811
+    url, _ = history
+    clean[1].create_user("ann", PASSWORD)
+    path = "/api/repos/demo/repo/scope"
+    wanted = {"exclude_patterns": [" tests/*.xml ", "", "*.snap"], "technologies": {"rust": False}}
+    saved = {"exclude_patterns": ["tests/*.xml", "*.snap"], "technologies": {"rust": False}}
+    with serve(database=url, pages=pages) as sim, rust_client(sim)() as admin:
+        sign_in(admin)
+        sim.files = {"finance/dbt_project.yml": "", "a.rs": ""}
+        assert admin.get(path).json() == {
+            "exclude_patterns": [],
+            "technologies": {},
+            "detected": ["dbt", "rust"],
+        }
+        assert admin.put(path, json=wanted).json() == saved
+        sim.branch_status = 500
+        sim.expected_error = "technologies not detected for demo/repo"
+        assert admin.get(path).json() == saved | {"detected": None}
+        for body, status in [
+            (saved | {"exclude_patterns": ["[z-a]"]}, 400),
+            (saved | {"technologies": {"cobol": True}}, 422),
+            ({}, 422),
+        ]:
+            assert admin.put(path, json=body).status_code == status, body
+        assert admin.put("/api/repos/gone/repo/scope", json=saved).status_code == 404
+        assert admin.get("/api/repos/gone/repo/scope").status_code == 404
+        with rust_client(sim)() as ann:
+            sign_in(ann, "ann")
+            assert ann.put(path, json=saved).status_code == 403
+            # Only admins make the server ask GitHub.
+            assert ann.get(path).json() == saved
+        damage = "UPDATE repos SET {} = 'not json' WHERE repo = 'repo'"
+        for column in ("exclude_patterns", "technologies"):
+            clean[1]._exec(damage.format(column))
+            response = admin.get(path)
+            assert (response.status_code, "damaged" in response.text) == (500, True)
+            assert admin.put(path, json=saved).json() == saved
+
+        rule = {"content": "Declare the grain", "technologies": ["rust", "dbt", "dbt"]}
+        made = admin.post("/api/rules", json=rule).json()
+        assert made["technologies"] == "dbt,rust"
+        changed = admin.put(f"/api/rules/{made['id']}", json=rule | {"technologies": ["dbt"]})
+        assert changed.json()["technologies"] == "dbt"
+        rule["technologies"] = ["cobol"]
+        assert admin.post("/api/rules", json=rule).status_code == 422
+
+
 STEPS = ("security", "critique", "walkthrough", "indexing")
 
 

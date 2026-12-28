@@ -10,6 +10,9 @@ use std::{
     time::Duration,
 };
 
+/// Of the tables. Raise it together with `migrate`.
+const VERSION: i64 = 2;
+
 fn directory() -> Option<PathBuf> {
     std::env::var_os("MITHRANDIFF_INDEX_DIR")
         .or_else(|| std::env::var_os("MIRA_INDEX_DIR"))
@@ -54,7 +57,7 @@ pub async fn open(create: bool) -> Result<SqlitePool> {
             .fetch_one(&pool)
             .await
             .map_err(failed)?;
-        if version != 1 {
+        if version != VERSION {
             return Err("unsupported SQLite schema. Start the server to update it first");
         }
     }
@@ -83,23 +86,23 @@ pub async fn migrate(pool: &SqlitePool) -> Result<()> {
                 .execute(&mut *tx)
                 .await
                 .map_err(failed)?;
-            sqlx::query("PRAGMA user_version=1")
-                .execute(&mut *tx)
-                .await
-                .map_err(failed)?;
         }
-        1 => (),
+        1 | VERSION => (),
         _ => {
             return Err(
                 "the database was updated by another version of Mithrandiff. Use the newest one",
             );
         }
     }
-    // Only creates what is missing, so it needs no version of its own.
-    sqlx::raw_sql(include_str!("../migrations/0006_open_checks.sql"))
-        .execute(&mut *tx)
-        .await
-        .map_err(failed)?;
+    if version < 2 {
+        for sql in [
+            include_str!("../migrations/0006_open_checks.sql"),
+            include_str!("../migrations/0007_technologies.sql"),
+            "PRAGMA user_version=2",
+        ] {
+            sqlx::raw_sql(sql).execute(&mut *tx).await.map_err(failed)?;
+        }
+    }
     tx.commit().await.map_err(failed)
 }
 

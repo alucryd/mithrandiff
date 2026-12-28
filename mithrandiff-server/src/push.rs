@@ -225,7 +225,7 @@ async fn turn(
         repo: update.repo.clone(),
         job,
     });
-    let scope = Scope::new(&settings.config.filter.exclude_patterns)?;
+    let scope = Scope::new(settings.excluded()?)?;
     let size = match settings.index.max_file_size {
         0 => 64 * MIB,
         size => size,
