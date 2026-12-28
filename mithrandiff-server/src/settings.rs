@@ -87,7 +87,8 @@ pub(crate) struct Settings {
     pub unscoped: Option<&'static str>,
 }
 
-/// A value of the Scope tab. Empty if it was never set.
+/// A value of the Scope tab. Empty if it was never set, also for repositories that are
+/// not in the dashboard, such as those on Forgejo or the command line. They have no tab.
 pub(crate) fn stored<T: Default + DeserializeOwned>(raw: Option<&str>) -> Result<T> {
     match raw {
         None | Some("") => Ok(T::default()),

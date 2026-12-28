@@ -24,6 +24,7 @@ from mira.platforms.github import webhook as python_webhook
 from mira.platforms.webhook_skips import SkipReason, _record
 from mira.review_logs import read_diagnostics
 from mira.review_outcome import ReviewOutcome
+from test_dashboard import pages, rust_client, sign_in  # noqa: F401
 from test_server import (  # noqa: F401
     DIFF,
     MANIFEST,
@@ -645,7 +646,7 @@ def test_scope_applies_to_its_repository_only(serve, database, dashboard):  # no
         app._exec("DELETE FROM rules")
 
 
-def test_an_outage_does_not_read_excluded_files(serve, database, dashboard):  # noqa: F811
+def test_an_outage_does_not_read_excluded_files(serve, database, dashboard, pages):  # noqa: F811
     url, app, _ = database
     app.register_repo("demo", "repo", 17)
     exclude = "UPDATE repos SET exclude_patterns = '{}' WHERE repo = 'repo'"
@@ -664,10 +665,18 @@ def test_an_outage_does_not_read_excluded_files(serve, database, dashboard):  # 
         call.reply('{"comments":[]}')
         assert sim.result()["result"]["status"] == "completed"
 
-    with serve(database=url, review={"walkthrough": False}) as sim:
+    def save():
+        scope = {"exclude_patterns": ["*.rs"], "technologies": {}}
+        assert admin.put("/api/repos/demo/repo/scope", json=scope).status_code == 200
+
+    options = {"database": url, "review": {"walkthrough": False}, "pages": pages}
+    with serve(**options) as sim, rust_client(sim)() as admin:
+        sign_in(admin)
         sim.expected_error = "using the last known: database query failed"
         sim.diff = DIFF + DIFF.replace("src/cart.rs", "src/cart.py")
-        for number, check in ((730, refused), (732, reviewed)):
+        for number, check in ((730, refused), (732, reviewed), (736, refused)):
+            if number == 736:
+                save()  # What was known before is outdated.
             app._exec("ALTER TABLE settings RENAME COLUMN value TO moved")
             try:
                 check(number)
