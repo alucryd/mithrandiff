@@ -197,18 +197,23 @@ def test_analysis_keeps_what_it_found(server):
         assert "did not answer" in last["error"] and last["done"] == 0
         assert sim.calls.empty()
 
-        # Nor does it go on for a repository that was renamed.
-        assert admin.post(API, json={}).status_code == 200
-        call = sim.call()
-        execute("UPDATE analyses SET repo = 'renamed' WHERE status = 'running'")
-        answer(call, finding("a.rs", "Lost"))
-        for _ in range(200):
-            if not admin.get("/api/activity/running").json():
-                break
-            time.sleep(0.02)
-        assert admin.get("/api/activity/running").json() == [] and sim.calls.empty()
+        # Nor does it go on for a repository that was renamed or removed.
+        for change in (
+            "UPDATE analyses SET repo = 'renamed' WHERE status = 'running'",
+            "DELETE FROM repos",
+        ):
+            assert admin.post(API, json={}).status_code == 200
+            call = sim.call()
+            execute(change)
+            answer(call, finding("a.rs", "Lost"))
+            for _ in range(200):
+                if not admin.get("/api/activity/running").json():
+                    break
+                time.sleep(0.02)
+            assert admin.get("/api/activity/running").json() == [] and sim.calls.empty()
 
         # A killed server leaves it as running.
+        execute(REPOSITORY.format("true"))
         execute(
             "INSERT INTO analyses (owner, repo, id, folder, status, created_by) "
             "VALUES ('demo', 'repo', 9999999999999, '', 'running', 'admin')"

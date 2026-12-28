@@ -347,12 +347,17 @@ impl Store {
         let (owner, repo) = self.analyzed(&on.repo)?;
         let mut tx = self.pool.begin().await.map_err(failed)?;
         let known = tx
-            .query("UPDATE analyses SET done=$4, tokens=$5 WHERE owner=$1 AND repo=$2 AND id=$3")
+            .query(
+                "UPDATE analyses SET done=$4, tokens=$5 WHERE owner=$1 AND repo=$2 AND id=$3 \
+                 AND EXISTS (SELECT 1 FROM repos WHERE platform=$6 AND owner||'/'||repo=$7)",
+            )
             .bind(&owner)
             .bind(repo)
             .bind(on.id)
             .bind(int(done))
             .bind(i64::try_from(tokens).unwrap_or(i64::MAX))
+            .bind(self.platform.as_str())
+            .bind(&on.repo)
             .execute()
             .await
             .map_err(failed)?;
