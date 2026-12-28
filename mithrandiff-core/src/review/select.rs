@@ -87,7 +87,8 @@ fn ignored(patterns: &GlobSet, path: &str) -> bool {
     patterns.is_match(path) || patterns.is_match(path.rsplit('/').next().unwrap())
 }
 
-/// The diff without the files these patterns exclude.
+/// The diff without the files these patterns exclude. As in reviews and the index, only
+/// their present path counts, or nobody would see code moved out of an excluded folder.
 pub fn without_excluded(text: &str, patterns: &[String]) -> Result<String, &'static str> {
     let ignore = globs(patterns)?;
     let mut kept = String::with_capacity(text.len());
