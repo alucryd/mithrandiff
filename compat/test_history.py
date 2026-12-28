@@ -238,10 +238,12 @@ def test_new_repositories_and_read_only(serve, github, pages):  # noqa: F811
     body = json.dumps(event).encode()
     for publish in (False, True):
         with serve(app=True, publish=publish, database=url, pages=pages) as sim:
-            record(sim, PULLS[:1])
+            record(sim, PULLS[:1], commits=[commit("a" * 40, "author")])
             sim.deliver("installation_repositories", body)
             if publish:
-                wait(lambda: app._rows("SELECT 1 FROM contributions WHERE kind='pr_merged'"))
+                # Commits are read last. Stopping before that would be reported.
+                wait(lambda: app._rows("SELECT 1 FROM contributions WHERE kind='commit'"))
+                assert app._rows("SELECT 1 FROM contributions WHERE kind='pr_merged'")
             else:
                 assert refresh(sim).status_code == 501
                 time.sleep(0.3)

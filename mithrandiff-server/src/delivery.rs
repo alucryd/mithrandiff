@@ -248,12 +248,15 @@ impl<'a> Review<'a> {
             .iter()
             .filter(|t| !t.outdated)
             .collect();
+        // The self-check may have lowered a warning this time.
+        let same = |old: Option<Severity>, new: Severity| {
+            old == Some(new) || (old, new) == (Some(Severity::Warning), Severity::Suggestion)
+        };
         let (repeated, comments): (Vec<_>, Vec<_>) = outcome.comments.iter().partition(|c| {
             threads.iter().any(|t| {
                 t.path == c.path
                     && t.line == c.end_line.unwrap_or(c.line)
-                    // The self-check may have lowered it this time.
-                    && severity(&t.body) >= Some(c.severity)
+                    && same(severity(&t.body), c.severity)
                     && !c.title.is_empty()
                     && t.body.lines().nth(3) == Some(format!("**{}**", c.title).as_str())
             })

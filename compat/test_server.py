@@ -2095,9 +2095,15 @@ def test_rare_problems_are_suggestions(serve):
         # As a suggestion it needs proof.
         assert graded(2, drafts[:1], Outage=yes | {"evidence": "plausible"}) == {}
         assert graded(3, drafts[:1], Outage={"evidence": "plausible"}) == {"src/a.rs": "warning"}
+        old_answer = yes | {"evidence": None, "keep": True}
+        assert graded(4, drafts[:1], Outage=old_answer) == {}
         # An earlier review reported it as a warning.
         add_thread(sim, "Outage", "src/a.rs", line=first["line"])
-        assert graded(4, drafts[:2], Outage=yes) == {"src/b.rs": "warning"}
+        assert graded(5, drafts[:2], Outage=yes) == {"src/b.rs": "warning"}
+    with serve(publish=True, review=review, filters={"max_comments": 1}) as sim:
+        sim.diff = diff
+        posted = graded(1, drafts, Outage=yes, Sum=yes)
+        assert sorted(posted.values()) == ["blocker", "suggestion"]
     with serve(publish=True, review=review, filters={"min_severity": "warning"}) as sim:
         sim.diff = diff
         assert graded(1, drafts[:2], Outage=yes) == {"src/b.rs": "warning"}

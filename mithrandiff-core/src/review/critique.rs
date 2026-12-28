@@ -126,6 +126,8 @@ pub struct Critic {
     rules: String,
     show_unverified: bool,
     minimum: Severity,
+    /// How many suggestions and nitpicks to post.
+    most: usize,
 }
 
 impl Critic {
@@ -134,6 +136,7 @@ impl Critic {
         Self {
             show_unverified: config.review.show_unverified_findings,
             minimum: minimum(config),
+            most: config.filter.max_comments,
             rules: if rules.is_empty() {
                 String::new()
             } else {
@@ -232,10 +235,14 @@ impl Critic {
                 && let Some(comment) = drafts.get_mut(i)
             {
                 // Blockers stay, as losing data once is enough.
-                if verdict["rare"] == true && comment.severity == Severity::Warning {
+                let rare = verdict["rare"] == true && comment.severity == Severity::Warning;
+                if rare {
                     comment.severity = Severity::Suggestion;
                 }
-                kept[i] |= keep(verdict, comment);
+                kept[i] |= match rare {
+                    true => verdict["evidence"] == "proven",
+                    false => keep(verdict, comment),
+                };
                 plausible[i] |= verdict["evidence"] == "plausible";
                 let grade = verdict["evidence"].as_str().unwrap_or("dropped");
                 let reason = verdict["reason"].as_str().unwrap_or_default().trim();
@@ -253,6 +260,7 @@ impl Critic {
         }
         let mut verdicts = kept.into_iter().zip(reasons);
         let comments = &mut outcome.comments;
+        let mut minor = 0;
         for comment in std::mem::take(comments) {
             match (!comment.certain).then(|| verdicts.next()).flatten() {
                 Some((false, reason)) => {
@@ -263,14 +271,21 @@ impl Critic {
                     let dropped = Dropped::new(comment, "self_check", reason);
                     outcome.dropped.push(dropped);
                 }
-                // The filter ran before it became a suggestion.
+                // The filter ran before warnings became suggestions.
                 Some((true, reason)) if comment.severity < self.minimum => {
                     let reason =
                         format!("Rare, and below the minimum severity. Self-check, {reason}");
                     let dropped = Dropped::new(comment, "severity", reason);
                     outcome.dropped.push(dropped);
                 }
-                _ => comments.push(comment),
+                Some((true, _)) if comment.severity < Severity::Warning && minor == self.most => {
+                    let reason = "Over the maximum of comments";
+                    outcome.dropped.push(Dropped::new(comment, "limit", reason));
+                }
+                _ => {
+                    minor += usize::from(comment.severity < Severity::Warning);
+                    comments.push(comment);
+                }
             }
         }
         if comments.is_empty() && outcome.failed_chunks == 0 && !outcome.summary.is_empty() {
