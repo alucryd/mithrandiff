@@ -139,6 +139,16 @@ impl Github {
         at: &Snapshot,
         token: &Token,
     ) -> Result<BTreeSet<String>> {
+        Ok(self.sizes(repo, at, token).await?.into_keys().collect())
+    }
+
+    /// The same with their sizes in bytes.
+    pub async fn sizes(
+        &self,
+        repo: &str,
+        at: &Snapshot,
+        token: &Token,
+    ) -> Result<BTreeMap<String, usize>> {
         #[derive(Deserialize)]
         struct Tree {
             truncated: bool,
@@ -148,6 +158,7 @@ impl Github {
         struct Entry {
             path: String,
             mode: String,
+            size: Option<usize>,
             #[serde(rename = "type")]
             kind: String,
         }
@@ -160,7 +171,8 @@ impl Github {
         Ok(tree
             .into_iter()
             .filter(|entry| entry.kind == "blob" && entry.mode != "120000")
-            .map(|entry| entry.path)
+            // An unknown size counts as too large.
+            .map(|entry| (entry.path, entry.size.unwrap_or(usize::MAX)))
             .collect())
     }
 

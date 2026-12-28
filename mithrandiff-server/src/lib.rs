@@ -1,5 +1,6 @@
 //! Server preview. Only an explicit command-line flag enables GitHub writes.
 mod admin;
+mod analysis;
 mod bench;
 mod command;
 mod context;
@@ -117,6 +118,9 @@ struct Shared {
     /// Index runs take turns.
     indexing: Semaphore,
     jobs: indexing::Jobs,
+    /// Analyses take turns too, as each can last hours.
+    analyzing: Semaphore,
+    analyses: indexing::Jobs,
     board: progress::Board,
     history: history::Queue,
     /// Work for the dispatcher.
@@ -315,6 +319,8 @@ async fn prepare(
         answering: Semaphore::new(1),
         indexing: Semaphore::new(1),
         jobs: indexing::Jobs::default(),
+        analyzing: Semaphore::new(1),
+        analyses: indexing::Jobs::default(),
         board: progress::Board::default(),
         history: history::Queue::default(),
         tx,

@@ -1,7 +1,7 @@
 //! Serialize webhook decisions and worker completions. A cancellation is only
 //! a request to stop. Capacity is returned when JoinSet confirms cleanup.
 use crate::{
-    Result, Shared, command, context,
+    Result, Shared, analysis, command, context,
     delivery::{self, Check, Delivery, Receipt, Review},
     fetch::Snapshot,
     github::{State, Target, Thread},
@@ -47,6 +47,8 @@ pub(crate) enum Command {
     Index(Box<Push>, skips::From),
     /// An admin asked to index this repository.
     Update(Box<Update>, Arc<Indexing>),
+    /// An admin asked to analyze this repository.
+    Analyze(Box<analysis::Request>, Arc<Indexing>),
     Installed(Change),
 }
 
@@ -337,6 +339,7 @@ pub(crate) async fn serve(
                 Command::Review(pr,installation,rest,origin)=>dispatcher.apply(Event::Request{pr},Job{installation,manual:true,rest,origin,..Job::default()}),
                 Command::Index(push,origin)=>dispatcher.background(|shared,alive|push::run(shared,*push,origin,alive)),
                 Command::Update(update,job)=>dispatcher.background(|shared,alive|push::index(shared,*update,job,alive)),
+                Command::Analyze(request,job)=>dispatcher.background(|shared,alive|analysis::run(shared,*request,job,alive)),
                 Command::Installed(change)=>dispatcher.background(|shared,alive|installs::run(shared,change,alive)),
             },
             Some(joined)=dispatcher.tasks.join_next_with_id(),if !dispatcher.tasks.is_empty()=>match joined{
@@ -757,10 +760,6 @@ async fn applicable(
     plan: &Plan,
 ) -> Vec<String> {
     let changed = plan.selected();
-    let names = |only: &str| -> Vec<String> {
-        let names = only.split(',').filter(|name| !name.is_empty());
-        names.map(Into::into).collect()
-    };
     let mut wanted = rules.iter().flat_map(|(_, only)| names(only));
     // Rust files are known by their names.
     let search = wanted.any(|name| name != "rust" && !decided.contains_key(&name));
@@ -790,6 +789,22 @@ async fn applicable(
     }
     // It can also add a project, whose marker may be left out of this review.
     let projects = Projects::find(listed.iter().chain(plan.paths()).map(String::as_str));
+    matching(rules, decided, &projects, unknown, changed)
+}
+
+fn names(only: &str) -> Vec<String> {
+    let names = only.split(',').filter(|name| !name.is_empty());
+    names.map(Into::into).collect()
+}
+
+/// The rules for these files. `unknown` if the projects could not be found.
+pub(crate) fn matching(
+    rules: Vec<(String, String)>,
+    decided: &BTreeMap<String, bool>,
+    projects: &Projects,
+    unknown: bool,
+    changed: &[String],
+) -> Vec<String> {
     let applies = |name: &String| match decided.get(name) {
         Some(&on) => on,
         // Better a rule too many, as the model reads what it is for.

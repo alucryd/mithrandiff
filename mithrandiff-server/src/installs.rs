@@ -219,7 +219,7 @@ async fn count(shared: &Shared, repo: &str, installation: i32) -> Result<()> {
 
 /// Every other table with an owner and a repository. `test_indexing.py` checks that
 /// none is missing.
-const RENAMED: [&str; 20] = [
+const RENAMED: [&str; 22] = [
     "files",
     "symbols",
     "imports",
@@ -240,6 +240,8 @@ const RENAMED: [&str; 20] = [
     "pull_requests",
     "pr_reviewers",
     "rules",
+    "analyses",
+    "analysis_findings",
 ];
 
 /// Clear skipped webhooks with one of these scopes. The marks stop decisions

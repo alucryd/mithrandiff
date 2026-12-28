@@ -2,7 +2,7 @@
 //! statistics. They only show repositories in the registry, like Python.
 use crate::db::sql;
 use crate::{
-    Result,
+    Result, analysis,
     dashboard::{App, Failure, Reply, missing, store},
     links, rules,
     store::{Store, User, failed, now},
@@ -258,6 +258,7 @@ struct Page {
     pr_number: Option<i32>,
     failures_only: Option<bool>,
     changed_paths: Option<String>,
+    folder: Option<String>,
 }
 
 /// Owner, repository and view. GitLab owners can contain slashes, so this
@@ -271,6 +272,8 @@ fn split(path: &str) -> Option<(&str, &str, &str)> {
             | "vulnerabilities"
             | "branch-policy"
             | "scope"
+            | "analysis"
+            | "analysis-estimate"
             | "review-logs"
             | "blast-radius"
             // Not served here.
@@ -374,7 +377,7 @@ async fn repo(
     let Some((owner, repo, view)) = split(&path) else {
         return not_found(format!("Repo {path} not found"));
     };
-    if view == "review-logs" {
+    if matches!(view, "review-logs" | "analysis" | "analysis-estimate") {
         rules::admin(&user)?;
     }
     let store = store(&app)?;
@@ -389,6 +392,13 @@ async fn repo(
     };
     if view == "scope" {
         return rules::scope(&app, &user, owner, repo).await;
+    }
+    if view == "analysis" {
+        return analysis::last(&app, owner, repo).await;
+    }
+    if view == "analysis-estimate" {
+        let folder = page.folder.unwrap_or_default();
+        return analysis::estimate(&app, owner, repo, &folder).await;
     }
     let rows = match view {
         "" => {

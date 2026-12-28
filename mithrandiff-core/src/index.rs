@@ -34,14 +34,19 @@ impl Scope {
         })
     }
 
+    /// Whether `exclude` names this file.
+    pub fn excludes(&self, path: &str) -> bool {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        self.exclude.is_match(path) || self.exclude.is_match(name)
+    }
+
     pub fn contains(&self, path: &str) -> bool {
         let name = path.rsplit('/').next().unwrap_or(path);
         let language = language(name);
         !language.is_empty()
             && !DATA.unindexed.iter().any(|l| l == language)
-            && ![&self.skip, &self.exclude]
-                .iter()
-                .any(|globs| globs.is_match(path) || globs.is_match(name))
+            && !(self.skip.is_match(path) || self.skip.is_match(name))
+            && !self.excludes(path)
     }
 }
 

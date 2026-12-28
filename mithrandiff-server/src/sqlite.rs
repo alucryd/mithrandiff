@@ -11,7 +11,7 @@ use std::{
 };
 
 /// Of the tables. Raise it together with `migrate`.
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 fn directory() -> Option<PathBuf> {
     std::env::var_os("MITHRANDIFF_INDEX_DIR")
@@ -87,7 +87,7 @@ pub async fn migrate(pool: &SqlitePool) -> Result<()> {
                 .await
                 .map_err(failed)?;
         }
-        1 | VERSION => (),
+        1..=VERSION => (),
         _ => {
             return Err(
                 "the database was updated by another version of Mithrandiff. Use the newest one",
@@ -99,6 +99,14 @@ pub async fn migrate(pool: &SqlitePool) -> Result<()> {
             include_str!("../migrations/0006_open_checks.sql"),
             include_str!("../migrations/0007_technologies.sql"),
             "PRAGMA user_version=2",
+        ] {
+            sqlx::raw_sql(sql).execute(&mut *tx).await.map_err(failed)?;
+        }
+    }
+    if version < 3 {
+        for sql in [
+            include_str!("../migrations/0008_analyses.sql"),
+            "PRAGMA user_version=3",
         ] {
             sqlx::raw_sql(sql).execute(&mut *tx).await.map_err(failed)?;
         }

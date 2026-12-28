@@ -1,0 +1,245 @@
+"""An admin analyzes existing code and opens issues for some of the findings."""
+
+import json
+import sqlite3
+import time
+
+import pytest
+
+from conftest import upgrade
+from test_dashboard import PASSWORD, pages, rust_client, sign_in  # noqa: F401
+from test_server import serve  # noqa: F401
+
+API = "/api/repos/demo/repo/analysis"
+REPOSITORY = (
+    "INSERT INTO repos (platform, owner, repo, installation_id, private, exclude_patterns) "
+    "VALUES ('github', 'demo', 'repo', 17, {}, '[\"old/*\"]')"
+)
+TABLES = ("analyses", "analysis_findings", "rules", "repos")
+
+
+@pytest.fixture(params=["postgres", "sqlite"])
+def server(request, mithrandiff, serve, database, pages, tmp_path):  # noqa: F811
+    """Start a server with a repository, and run SQL on its database."""
+    url, app, _ = database
+
+    def execute(sql):
+        if request.param == "postgres":
+            app._exec(sql)
+            return
+        with sqlite3.connect(tmp_path / "indexes" / "_app.db", timeout=5) as db:
+            db.execute(sql)
+
+    def clear():
+        for table in TABLES:
+            app._exec(f"DELETE FROM {table}")
+
+    clear()
+    options = {"database": url} if request.param == "postgres" else {}
+    if request.param == "sqlite":
+        env = {"MIRA_INDEX_DIR": str(tmp_path / "indexes"), "ADMIN_PASSWORD": PASSWORD}
+        assert "listening on" in upgrade(mithrandiff, tmp_path, "", **env)
+    review = {"self_critique": False}
+    yield lambda **more: serve(publish=True, pages=pages, review=review, **options, **more), execute
+    clear()
+
+
+def finding(path, title, line=1, category="bug", quote="one"):
+    return {
+        "path": path,
+        "line": line,
+        "severity": "warning",
+        "category": category,
+        "title": title,
+        "body": f"{title} in {path}",
+        "confidence": 0.9,
+        "existing_code": quote,
+        "suggestion": "fixed()",
+    }
+
+
+def answer(call, *findings):
+    call.reply(json.dumps({"comments": findings, "summary": ""}))
+
+
+def ended(client, status="completed"):
+    for _ in range(200):
+        last = client.get(API).json()
+        if last["status"] != "running":
+            break
+        time.sleep(0.02)
+    assert last["status"] == status, last
+    return last
+
+
+def test_analysis_and_issues(server):
+    start, execute = server
+    with start() as sim, rust_client(sim)() as admin:
+        sign_in(admin)
+        assert admin.post(API, json={}).status_code == 404
+        execute(REPOSITORY.format("false"))
+        execute(
+            "INSERT INTO rules (owner, repo, content, state, technologies) "
+            "VALUES ('', '', 'Check the grain', 'active', 'dbt')"
+        )
+        assert admin.get(API).json() is None
+        sim.files = {
+            "src/a.rs": "one\ntwo\n",
+            "src/b.rs": "one\n",
+            "src/AGENTS.md": "Never panic",
+            "old/c.rs": "excluded-canary\n",
+            "old/AGENTS.md": "excluded-canary",
+            "docs/d.rs": "one\n",
+            "dbt/dbt_project.yml": "name: x\n",
+            "dbt/e.sql": "one\n",
+        }
+        size = admin.get(f"{API}-estimate", params={"folder": "/src/"}).json()
+        assert size == {"files": 2, "too_large": 0, "tokens": 3}
+
+        # Only the folder. The conventions and the rules for its files apply.
+        assert admin.post(API, json={"folder": "src"}).json() == {"status": "running"}
+        call = sim.call()
+        prompt = str(call.body["messages"])
+        assert "src/a.rs" in prompt and "src/b.rs" in prompt and "docs/d.rs" not in prompt
+        assert "not a pull request" in prompt and "Never panic" in prompt
+        assert "excluded-canary" not in prompt and "Check the grain" not in prompt
+        assert admin.post(API, json={}).status_code == 409
+        found = [
+            finding("src/a.rs", "Panics"),
+            finding("src/a.rs", "Leaks", 2, quote="two"),
+            finding("src/b.rs", "Injection", category="security"),
+        ]
+        answer(call, *found)
+        last = ended(admin)
+        assert (last["files"], last["done"], last["sha"]) == (2, 2, sim.sha)
+        assert last["tokens"] > 0 and last["created_by"] == "admin"
+        shown = {f["title"]: f for f in last["findings"]}
+        assert {title: f["blocked"] for title, f in shown.items()} == {
+            "Panics": False,
+            "Leaks": False,
+            "Injection": True,
+        }
+        assert sim.writes == []
+
+        def choose(*titles):
+            chosen = {"analysis": last["id"], "findings": [shown[t]["number"] for t in titles]}
+            return admin.post(f"{API}/issues", json=chosen).json()
+
+        # Public, so this one stays here, but does not hold up the others.
+        both = choose("Injection", "Panics")
+        assert both["opened"] == 1 and "public repository" in both["error"]
+        path, body, _ = sim.writes[0]
+        assert (path, body["title"]) == ("/repos/demo/repo/issues", "Panics")
+        link = f"https://github.com/demo/repo/blob/{sim.sha}/src/a.rs#L1"
+        assert link in body["body"] and "```\nfixed()\n```" in body["body"]
+        # Not twice.
+        assert choose("Panics") == {"opened": 0, "error": None}
+        assert len(sim.writes) == 1
+
+        # A refusal can be repeated. Without an answer, the issue may exist.
+        for status, state in ((403, ""), (502, "opening")):
+            sim.issue_status = status
+            assert choose("Leaks")["error"]
+            now = {f["title"]: f["issue"] for f in admin.get(API).json()["findings"]}
+            assert now == {
+                "Panics": "https://github.com/demo/repo/issues/1",
+                "Leaks": state,
+                "Injection": "",
+            }
+        sim.has_issues = False
+        assert "turned off" in choose("Leaks")["error"]
+
+        # The next analysis recognises what has an issue, and reads everything else.
+        assert admin.post(API, json={}).status_code == 200
+        call = sim.call()
+        prompt = str(call.body["messages"])
+        assert "docs/d.rs" in prompt and "Only for dbt files: Check the grain" in prompt
+        assert "excluded-canary" not in prompt
+        answer(call, finding("src/a.rs", "May panic"), finding("docs/d.rs", "Panics"))
+        similar = {f["path"]: f["similar"] for f in ended(admin)["findings"]}
+        assert similar == {"src/a.rs": "https://github.com/demo/repo/issues/1", "docs/d.rs": None}
+
+
+def test_analysis_keeps_what_it_found(server):
+    start, execute = server
+    with start() as sim, rust_client(sim)() as admin:
+        sign_in(admin)
+        execute(REPOSITORY.format("true"))
+        # Each is a batch of its own.
+        sim.files = {f"{name}.rs": "one\n" + "x = 1\n" * 13_000 for name in "abcde"}
+        assert admin.post(API, json={}).status_code == 200
+        answer(sim.call(), finding("a.rs", "Panics", category="security"))
+        waiting = sim.call()
+        last = admin.get(API).json()
+        assert (last["status"], last["done"], last["files"]) == ("running", 1, 5)
+        assert [f["blocked"] for f in last["findings"]] == [False]
+        assert admin.delete(API).json() == {"status": "cancelling"}
+        assert [f["title"] for f in ended(admin, "cancelled")["findings"]] == ["Panics"]
+        assert waiting.disconnected.wait(3)
+        assert admin.delete(API).json() == {"status": "not_running"}
+
+        # Excluded conventions do not reach the model either.
+        execute("UPDATE repos SET exclude_patterns = '[\"src/AGENTS.md\"]'")
+        sim.files = {"src/a.rs": "one\n", "src/AGENTS.md": "excluded-canary"}
+        assert admin.post(API, json={}).status_code == 200
+        call = sim.call()
+        assert "excluded-canary" not in str(call.body["messages"])
+        answer(call)
+        ended(admin)
+
+        # Stop when the model is gone, not after every file.
+        sim.expected_error = "analysis of demo/repo failed"
+        sim.files = {f"{name}.rs": "x = 1\n" * 13_000 for name in "abcde"}
+        assert admin.post(API, json={}).status_code == 200
+        for _ in range(3):
+            sim.call().reply("private-canary", 400)
+        last = ended(admin, "failed")
+        assert "did not answer" in last["error"] and last["done"] == 0
+        assert sim.calls.empty()
+
+        # Nor does it go on for a repository that was renamed or removed.
+        for change in (
+            "UPDATE analyses SET repo = 'renamed' WHERE status = 'running'",
+            "DELETE FROM repos",
+        ):
+            assert admin.post(API, json={}).status_code == 200
+            call = sim.call()
+            execute(change)
+            answer(call, finding("a.rs", "Lost"))
+            for _ in range(200):
+                if not admin.get("/api/activity/running").json():
+                    break
+                time.sleep(0.02)
+            assert admin.get("/api/activity/running").json() == [] and sim.calls.empty()
+
+        # A killed server leaves it as running.
+        execute(REPOSITORY.format("true"))
+        execute(
+            "INSERT INTO analyses (owner, repo, id, folder, status, created_by) "
+            "VALUES ('demo', 'repo', 9999999999999, '', 'running', 'admin')"
+        )
+        ended(admin, "interrupted")
+
+
+def test_only_admins_analyze(serve, database, pages):  # noqa: F811
+    url, app, _ = database
+    app.register_repo("demo", "repo", 17)
+    app.create_user("ann", PASSWORD)
+    try:
+        with serve(database=url, pages=pages, publish=True) as sim, rust_client(sim)() as ann:
+            sign_in(ann, "ann")
+            for method, path in [
+                ("GET", API),
+                ("GET", f"{API}-estimate"),
+                ("POST", API),
+                ("DELETE", API),
+                ("POST", f"{API}/issues"),
+            ]:
+                body = {"analysis": 1, "findings": [1]} if method == "POST" else None
+                assert ann.request(method, path, json=body).status_code == 403, path
+        with serve(database=url, pages=pages) as sim, rust_client(sim)() as admin:
+            sign_in(admin)
+            assert admin.post(API, json={}).status_code == 501
+    finally:
+        app._exec("DELETE FROM users WHERE username = 'ann'")
+        app._exec("DELETE FROM repos")

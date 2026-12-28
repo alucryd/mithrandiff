@@ -23,7 +23,7 @@ use crate::confidence::Severity;
 pub use context::{Dependent, Entry, Nearby};
 pub use critique::Critic;
 pub use diagram::diagram;
-pub use findings::{Comment, Dropped, KeyIssue, review_object, without_thoughts};
+pub use findings::{Comment, Dropped, KeyIssue, review_object, sensitive, without_thoughts};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 pub use operator::instruct;
 pub use packages::Package;

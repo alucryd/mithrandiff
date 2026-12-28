@@ -6,7 +6,7 @@ use mithrandiff_core::review::{
     tools::{Search, clean, missing, window},
 };
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use tokio::sync::OnceCell;
 
@@ -16,6 +16,8 @@ const READS: usize = 8;
 pub(crate) enum Source<'a> {
     Github(&'a Target<'a>),
     Branch(&'a Branch),
+    /// The contents by path.
+    Files(&'a BTreeMap<String, String>),
 }
 
 impl Source<'_> {
@@ -23,6 +25,7 @@ impl Source<'_> {
         match self {
             Source::Branch(branch) => branch.read(path).await,
             Source::Github(target) => target.file(path).await.ok(),
+            Source::Files(files) => files.get(path).cloned(),
         }
     }
 }
@@ -64,6 +67,7 @@ impl<'a> Tools<'a> {
     async fn tree(&self) -> &BTreeSet<String> {
         let list = async || match &self.source {
             Source::Branch(branch) => branch.files.keys().cloned().collect(),
+            Source::Files(files) => files.keys().cloned().collect(),
             Source::Github(target) => {
                 // GitHub also accepts the commit here.
                 let at = Snapshot {

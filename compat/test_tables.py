@@ -36,6 +36,8 @@ OURS = {
     "rules",
     "review_runs",
     "open_checks",
+    "analyses",
+    "analysis_findings",
     "_sqlx_migrations",
 }
 ROW = "INSERT INTO repos (owner, repo, status) VALUES ('demo', 'kept', 'ready')"
@@ -196,6 +198,7 @@ def test_servers_can_start_together(mithrandiff, tmp_path, python):
             (5, True),
             (6, True),
             (7, True),
+            (8, True),
         ]
 
 

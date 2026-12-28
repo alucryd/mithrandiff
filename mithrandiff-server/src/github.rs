@@ -352,6 +352,87 @@ impl Github {
     }
 }
 
+/// What a repository says about itself.
+#[derive(Deserialize)]
+pub(crate) struct Home {
+    pub private: bool,
+    #[serde(default = "yes")]
+    pub has_issues: bool,
+    html_url: String,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Github {
+    pub async fn home(&self, repo: &str, token: &Token) -> Result<Home> {
+        fetch::json(self.read(repo, &[], "", token).await?).await
+    }
+
+    /// The page with the lines of a finding.
+    pub fn link(&self, home: &Home, sha: &str, finding: &Value) -> String {
+        let Ok(mut url) = Url::parse(&home.html_url) else {
+            return String::new();
+        };
+        let folders: &[&str] = match self.is_forgejo() {
+            true => &["src", "commit"],
+            false => &["blob"],
+        };
+        let path = finding["path"].as_str().unwrap_or_default();
+        if let Ok(mut segments) = url.path_segments_mut() {
+            segments.extend(folders).push(sha).extend(path.split('/'));
+        }
+        let first = finding["line"].as_u64().unwrap_or(1);
+        let last = finding["end_line"].as_u64().filter(|last| *last > first);
+        let last = last.map(|last| format!("-L{last}")).unwrap_or_default();
+        url.set_fragment(Some(&format!("L{first}{last}")));
+        url.into()
+    }
+
+    /// Returns its address. An error says whether the issue may exist anyway.
+    pub async fn open_issue(
+        &self,
+        repo: &str,
+        title: &str,
+        body: &str,
+        token: &Token,
+    ) -> std::result::Result<String, (&'static str, bool)> {
+        #[derive(Deserialize)]
+        struct Issue {
+            html_url: String,
+        }
+        let mut url = self.repo_url(repo).map_err(|reason| (reason, false))?;
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.push("issues");
+        }
+        let authorization = self.authorization(token).await;
+        let authorization = authorization.map_err(|reason| (reason, false))?;
+        let response = self
+            .client
+            .post(url)
+            .header("Authorization", authorization)
+            .timeout(Duration::from_secs(10))
+            .json(&json!({"title":title,"body":body}))
+            .send()
+            .await
+            .map_err(|_| ("No answer. Check whether the issue was opened", true))?;
+        match response.status().as_u16() {
+            200..300 => (),
+            401 | 403 | 404 => {
+                let reason = "Refused. The App or token needs permission to write issues";
+                return Err((reason, false));
+            }
+            500.. => return Err(("No answer. Check whether the issue was opened", true)),
+            _ => return Err(("The issue was rejected", false)),
+        }
+        let issue: Result<Issue> = fetch::json(response).await;
+        let issue =
+            issue.map_err(|_| ("The issue was opened, but its address is unknown", true))?;
+        Ok(issue.html_url)
+    }
+}
+
 impl Target<'_> {
     /// The changes since this commit. None if it is no longer part of the branch, as
     /// after a rebase.
