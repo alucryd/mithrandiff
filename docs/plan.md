@@ -119,6 +119,9 @@ what it needs to ask twice is slow. Replay past reviews with
 25. **Call links from the code.** The indexing model lists the calls today, and can miss or
     invent some. First measure how often they are wrong on one repository, as that decides
     whether this is worth it. The model keeps writing the summaries.
+    - **Done for [Rust](guide.md#keep-the-index-up-to-date)**, except for calls of methods. Of
+      the 427 links by path between the files of this repository that rust-analyzer finds, it
+      misses 3.
     - Use the `tree-sitter` crate with a grammar for each language, the most used ones first.
       Other languages keep the links from the model. dbt (`ref`, `source`) and MuleSoft
       (`flow-ref`) only need patterns.

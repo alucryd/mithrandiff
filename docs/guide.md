@@ -447,6 +447,12 @@ needs read access to **Contents**. Admins start the first index
 - Files that could not be read or summarized keep their old entries, and the next push
   tries them again. The list of repositories shows **Incomplete** until then, with the number
   of files. After a restart during a run, the next push checks every file.
+- The model also lists the functions and types of a file, and what they use in other files.
+  In **Rust** files, both come from the code instead, and the model only describes them. A call
+  such as `store.save()` does not say where `save` is, so there the model's answer counts, if
+  the file has such a call. A crate is found by the name of its folder. A file that was
+  indexed before an upgrade gets this when it changes, or when an admin
+  [summarizes every file again](#index-repositories-from-the-dashboard).
 - Repositories take turns. Summaries can run next to reviews and add up to
   `index.llm_concurrency` model requests, 8 by default. **For a local model, set
   [the requests at once](#controlling-load) instead.**
