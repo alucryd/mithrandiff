@@ -965,9 +965,7 @@ impl Model {
                 } else {
                     let args = serde_json::from_str(&raw).unwrap_or_default();
                     let answer = tools.run(name, &args).await;
-                    if name == "read_file" {
-                        usage.read();
-                    }
+                    usage.looked(name, &answer);
                     let fits = answer.chars().take(left.min(room)).collect::<String>();
                     left = left.saturating_sub(fits.chars().count());
                     room = room.saturating_sub(fits.chars().count());

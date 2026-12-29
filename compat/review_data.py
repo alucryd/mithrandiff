@@ -31,6 +31,14 @@ RUST = [
     "**`Eq`, `Hash` and `Ord` that disagree** — a manual `PartialEq` next to a derived `Hash`, or a `cmp` that ignores a field, loses entries in maps, sets and `dedup`.",
 ]
 
+_suffix = passes._tools_system_suffix
+
+
+def tools_suffix(turns):
+    """Python's text, which does not say that a turn can hold several calls."""
+    ours = "rather than browsing, and ask for all of it in one turn, which can hold several calls;"
+    return _suffix(turns).replace("rather than browsing;", ours)
+
 
 def vocabulary():
     return {
@@ -59,7 +67,7 @@ def vocabulary():
         "index_skip": indexer._SKIP_PATTERNS,
         "tools": {
             "definitions": [*agentic_tools.AGENTIC_TOOLS, SUBMIT_REVIEW_TOOL],
-            "instructions": passes._tools_system_suffix("{turns}"),
+            "instructions": tools_suffix("{turns}"),
             "submit": passes._FORCED_SUBMIT_PROMPT,
             "second_look": passes._SECOND_LOOK_PROMPT,
             "skip_extensions": agentic_tools._SKIP_EXTS,

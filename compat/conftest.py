@@ -14,12 +14,14 @@ import pytest
 from jinja2 import FileSystemLoader
 
 import review_data
+from mira.core import passes
 from mira.llm.prompts import footguns, review
 
 HERE = Path(__file__).parent
 PAUSED = "mithrandiff-paused"
 # Our own addition, so that the rest of the prompts can be compared.
 footguns._FOOTGUNS["rust"] = review_data.RUST
+passes._tools_system_suffix = review_data.tools_suffix
 
 
 class Loader(FileSystemLoader):

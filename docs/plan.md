@@ -109,9 +109,9 @@ The model can read files and search them. Every turn sends the whole conversatio
 what it needs to ask twice is slow. Replay past reviews with
 [`mithrandiff bench`](guide.md#compare-models-on-past-reviews) after each step, to see fewer turns and no lost findings.
 
-22. **Count what it asks for.** Record the searches and reads of each review, and how many come
-    back empty. Also tell the model to ask for several things in one turn. That already works,
-    but its instructions do not say so.
+22. **Done.** **[Count what it asks for](guide.md#see-what-is-running).** Each step has its
+    searches and reads, and how many came back empty. The instructions also say that one turn
+    can hold several calls, which already worked.
 23. **Search every file.** A search opens the 40 files that rank best, so "nobody calls this"
     can be wrong, and it shows lines without the function around them, so a read follows.
     Download the repository once for each review, as indexing does.

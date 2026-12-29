@@ -79,7 +79,7 @@
   },
   {
     "name": "list_review_logs",
-    "description": "Diagnose failed or incomplete reviews and delivery issues (admin). Search the latest\n200 runs or one PR's history. Set failures_only=false to compare successes. Diagnostics\nshow each failed chunk's path, hops and ordered submit attempts. Null means unavailable.\nSteps have the time, tokens and model of each part of a review.",
+    "description": "Diagnose failed or incomplete reviews and delivery issues (admin). Search the latest\n200 runs or one PR's history. Set failures_only=false to compare successes. Diagnostics\nshow each failed chunk's path, hops and ordered submit attempts. Null means unavailable.\nSteps have the time, tokens and model of each part of a review, and its file reads,\nsearches and how many of both were empty.",
     "inputSchema": {
       "properties": {
         "owner": {
