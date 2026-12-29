@@ -552,6 +552,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   "race-condition": "Race Conditions",
   "resource-leak": "Resource Leaks",
   maintainability: "Maintainability",
+  simplification: "Simplification",
+  style: "Style",
   clarity: "Clarity",
   configuration: "Configuration",
   other: "Other",
