@@ -389,15 +389,13 @@ export function ReviewSettings() {
 
   const slots =
     overrides.review?.model_slots ?? loaded?.configured.review?.model_slots
+  const hidden = ({ section, key }: Field) =>
+    REPLACED.includes(key) &&
+    (!!slots || loaded?.overrides[section]?.[key] === undefined)
   const row = (field: Field) => {
     const { section, key, label, help } = field
     const limits = loaded?.limits[section]?.fields[key]
-    if (!limits) return null
-    if (
-      REPLACED.includes(key) &&
-      (slots || loaded?.overrides[section]?.[key] === undefined)
-    )
-      return null
+    if (!limits || hidden(field)) return null
     const id = `${section}.${key}`
     const override = overrides[section]?.[key]
     const value = override ?? loaded?.configured[section]?.[key]
@@ -505,9 +503,10 @@ export function ReviewSettings() {
     ([name]) =>
       !GROUPS.some(({ fields }) =>
         fields.some(
-          ({ section, key }) =>
-            name === `${section}.${key}` ||
-            name.startsWith(`${section}.${key}.`)
+          (field) =>
+            !hidden(field) &&
+            (name === `${field.section}.${field.key}` ||
+              name.startsWith(`${field.section}.${field.key}.`))
         )
       )
   )
