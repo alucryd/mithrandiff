@@ -76,7 +76,8 @@ Publishing or setting a positive minimum turns on the walkthrough unless
 explicitly disabled. It adds a sequential model call after chunk reviews.
 The model returns a PR summary and an integer `confidence_score.score`.
 Mithrandiff adjusts this score using retained findings, coverage and unresolved
-bot threads. A blocker caps an optimistic score at 2. A missing score,
+bot threads. A blocker caps an optimistic score at 2, three warnings cap it at 3, and one or
+two at 4, so a minimum of 5 allows no open warning. A missing score,
 disabled walkthrough or unavailable thread history fails an enabled gate.
 
 ## Use Forgejo

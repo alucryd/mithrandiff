@@ -106,6 +106,10 @@ def reference_verdict(engine, case):
         security_failed=case.get("security_failed", False),
         open_threads=threads,
     )
+    # Python lets the best score stand next to one or two new warnings. We do not.
+    found = case.get("comments", []) + case.get("open", [])
+    if initial and "warning" in found:
+        wt.confidence_score.score = min(wt.confidence_score.score, 4)
     result = ReviewResult(
         walkthrough=wt, skipped_reason="empty diff" if case.get("skipped") else None
     )
