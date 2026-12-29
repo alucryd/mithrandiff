@@ -103,6 +103,35 @@ webhook URLs and MCP clients. It may change the database, as nobody has to go ba
     them limit the score. The self-check now makes those suggestions. Lowering the score only for
     blockers after the first review was left out, as it could hide what a fix breaks.
 
+## Looking around in the code
+
+The model can read files and search them. Every turn sends the whole conversation again, so
+what it needs to ask twice is slow. Replay past reviews with
+[`mithrandiff bench`](guide.md#compare-models-on-past-reviews) after each step, to see fewer turns and no lost findings.
+
+22. **Count what it asks for.** Record the searches and reads of each review, and how many come
+    back empty. Also tell the model to ask for several things in one turn. That already works,
+    but its instructions do not say so.
+23. **Search every file.** A search opens the 40 files that rank best, so "nobody calls this"
+    can be wrong, and it shows lines without the function around them, so a read follows.
+    Download the repository once for each review, as indexing does.
+24. **Read a function or type by its name**, instead of guessing its lines.
+25. **Call links from the code.** The indexing model lists the calls today, and can miss or
+    invent some. First measure how often they are wrong on one repository, as that decides
+    whether this is worth it. The model keeps writing the summaries.
+    - Use the `tree-sitter` crate with a grammar for each language, the most used ones first.
+      Other languages keep the links from the model. dbt (`ref`, `source`) and MuleSoft
+      (`flow-ref`) only need patterns.
+    - Tree-sitter only knows the syntax, not which `save()` a call means. Look in the same
+      file, then in imported ones, then for a name that exists once. Leave out what stays
+      unclear.
+26. **Find callers.** Each call with its code and the function around it, from these links.
+27. **Read a file as it was before the pull request**, to compare behaviour.
+
+Not planned: a shell, running code or web access, as a malicious pull request could misuse
+them. Git history rarely decides whether a finding is right, and the self-check already has the
+results of CI.
+
 ## Embeddings: not now
 
 - Grouping chunks: recent reviews fit in one chunk. For larger ones, the index already
