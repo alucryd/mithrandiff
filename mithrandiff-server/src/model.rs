@@ -1328,6 +1328,11 @@ impl Model {
                     {
                         return Err(refusal(failure));
                     }
+                    // A proxy gave up waiting. As with our own timeout, the same request
+                    // would most likely take as long again.
+                    if status == StatusCode::GATEWAY_TIMEOUT {
+                        return Err(failure.into());
+                    }
                     if let Some(retry) = response
                         .headers()
                         .get("retry-after")

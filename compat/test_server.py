@@ -2791,7 +2791,7 @@ def test_push_interrupts_every_extra_request(serve, stage):
         assert all("check-runs" in path for path, _, _ in sim.writes)
 
 
-@pytest.mark.parametrize("first", [("private-canary", 503), ("not json", 200), ("", 200)])
+@pytest.mark.parametrize("first", [("private-canary", 504), ("not json", 200), ("", 200)])
 def test_fallback_model_steps_in(serve, first):
     llm = {"fallback_model": "vendor/spare", "max_retries": 1}
     with serve(llm=llm, review={"walkthrough": False}) as sim:
@@ -2804,6 +2804,14 @@ def test_fallback_model_steps_in(serve, first):
         assert call.body["model"] == "spare"
         call.reply()
         assert sim.result()["result"]["status"] == "completed"
+
+
+def test_does_not_repeat_a_request_that_a_proxy_gave_up_on(serve):
+    with serve(llm={"max_retries": 3}, review={"walkthrough": False}) as sim:
+        sim.webhook(1)
+        sim.call().reply("private-canary", 504)
+        (error,) = sim.result()["result"]["model_errors"]
+        assert error["reason"] == "model HTTP 504" and sim.calls.empty()
 
 
 def test_fallback_model_cannot_fix_a_refused_request(serve):
