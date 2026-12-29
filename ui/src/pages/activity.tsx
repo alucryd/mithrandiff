@@ -339,9 +339,12 @@ export function ActivityPage() {
   // content doesn't vanish before the panel finishes sliding out.
   const [selected, setSelected] = useState<PRGroup | null>(null)
   const [panelOpen, setPanelOpen] = useState(false)
+  // Each opening loads the timeline again, as a review may have ended since.
+  const [openings, setOpenings] = useState(0)
 
   const openDetail = (g: PRGroup) => {
     setSelected(g)
+    setOpenings((n) => n + 1)
     setPanelOpen(true)
   }
   const closeDetail = () => setPanelOpen(false)
@@ -421,7 +424,7 @@ export function ActivityPage() {
       selected
         ? api.getActivityDetail(selected.owner, selected.repo, selected.pr_number)
         : Promise.resolve(null),
-    [selected?.owner, selected?.repo, selected?.pr_number, refreshKey, skipped],
+    [selected?.owner, selected?.repo, selected?.pr_number, openings],
   )
 
   const events = useMemo(() => activity?.events ?? [], [activity?.events])
