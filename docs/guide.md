@@ -500,7 +500,8 @@ default and takes several model requests** for each part of a diff, one after th
   matches. The first search of a review downloads the repository once and keeps it in memory
   until the review ends, up to 256 MiB of text. If that fails, a search reads the 40 files that
   fit best, and says so.
-- It can also read a function or type by its name, wherever it is defined.
+- It can also read a function or type by its name, wherever it is defined, and a file as it
+  was before the pull request.
 - `review.agentic_max_hops` is how often the model may ask, 10 by default. After that it
   has to submit what it has.
 - `review.security_agentic: false` turns this off for the security pass only, and

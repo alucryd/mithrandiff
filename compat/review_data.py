@@ -39,7 +39,7 @@ def tools_suffix(turns):
     helpers = {
         "You have two helpers": "You have three helpers",
         "checks: `read_file(path, start_line?, end_line?)` and `grep_repo(": "checks: "
-        "`read_symbol(name, path?)`, `read_file(path, start_line?, end_line?)` and `grep_repo(",
+        "`read_symbol(name, path?)`, `read_file(path, start_line?, end_line?, before?)` and `grep_repo(",
     }
     ours = "rather than browsing, and ask for all of it in one turn, which can hold several calls;"
     text = _suffix(turns).replace("rather than browsing;", ours)
@@ -83,6 +83,11 @@ def lookups():
     }
     # Already there when a test loads this a second time.
     theirs = [t for t in json.loads(text) if t["function"]["name"] != "read_symbol"]
+    theirs[0]["function"]["parameters"]["properties"]["before"] = {
+        "type": ["boolean", "null"],
+        "description": "If true, return the file as it was before the pull request, also if it was "
+        "deleted or renamed. Use this to compare behaviour.",
+    }
     return [*theirs, {"type": "function", "function": by_name}]
 
 

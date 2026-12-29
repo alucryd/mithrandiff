@@ -849,6 +849,13 @@
           "name": "read_file",
           "parameters": {
             "properties": {
+              "before": {
+                "description": "If true, return the file as it was before the pull request, also if it was deleted or renamed. Use this to compare behaviour.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "end_line": {
                 "description": "Last line to return (inclusive). Defaults to as much as fits in one window.",
                 "type": [
@@ -1082,7 +1089,7 @@
         "type": "function"
       }
     ],
-    "instructions": "\n\n## Tools\n\nYou have three helpers for cross-file checks: `read_symbol(name, path?)`, `read_file(path, start_line?, end_line?)` and `grep_repo(pattern, path_glob?, path_only?)`. Use them to verify a cross-file claim before filing it (*does the called function actually raise X?*, *do all implementations of this interface take the new parameter?*, *does the consumer handle the new value?*). Fetch what you specifically need rather than browsing, and ask for all of it in one turn, which can hold several calls; `read_file` returns a window of the file, so pass `start_line`/`end_line` to read a specific function in a large file. Skip the tools entirely when the diff alone is enough. You have at most {turns} investigation turns; when they run out you will be asked to submit, so start filing once your evidence is in hand. Finish by calling `submit_review` with ALL your findings — findings written in prose and never submitted are lost.",
+    "instructions": "\n\n## Tools\n\nYou have three helpers for cross-file checks: `read_symbol(name, path?)`, `read_file(path, start_line?, end_line?, before?)` and `grep_repo(pattern, path_glob?, path_only?)`. Use them to verify a cross-file claim before filing it (*does the called function actually raise X?*, *do all implementations of this interface take the new parameter?*, *does the consumer handle the new value?*). Fetch what you specifically need rather than browsing, and ask for all of it in one turn, which can hold several calls; `read_file` returns a window of the file, so pass `start_line`/`end_line` to read a specific function in a large file. Skip the tools entirely when the diff alone is enough. You have at most {turns} investigation turns; when they run out you will be asked to submit, so start filing once your evidence is in hand. Finish by calling `submit_review` with ALL your findings — findings written in prose and never submitted are lost.",
     "second_look": "Second pass before this review is posted. Re-read your own analysis above and list every concrete defect you examined but did not file — including anything you set aside as minor, not user-facing, speculative, pre-existing in spirit, or outside the PR's intent. For each one, if the code you have already seen shows a specific mismatch, file it now:\n- a check performed on one value while the code below uses a different, derived value;\n- behaviour present on the removed lines (a guard, a logged field, an error wrap, an invalidation) that the added lines no longer perform;\n- a caller or implementer that does not match a changed signature;\n- a lookup, predicate or fallback that can never match or is dead;\n- a value (nil/None/undefined/0/empty) that reaches a use which assumes it cannot.\nSeverity expresses impact and confidence expresses certainty — a real defect with small impact is a `suggestion` with honest confidence, not an omission. Do not re-submit comments you already filed and do not add style or test-coverage remarks. Call `submit_review` with only the additional comments (an empty list is a valid answer); the summary may be a single sentence.",
     "skip_extensions": [
       ".png",

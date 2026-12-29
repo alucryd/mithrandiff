@@ -159,6 +159,24 @@ def test_reads_functions_by_name(review, github, shop):  # noqa: F811
         run.finish()
 
 
+def test_reads_files_as_they_were(review, github, shop):  # noqa: F811
+    def before(path):
+        return read(path, before=True)
+
+    with review(base="main", config=settings(github)) as run:
+        looks = [before("src/cart.rs"), read("src/cart.rs"), before("src/total.rs"), before("x")]
+        use(github.call(), *looks)
+        call = github.call()
+        old, new, added, absent = answers(call)
+        base = git(shop, "show", "main:src/cart.rs")
+        shown = [line[7:] for line in old.split("\n")[2:-1]]
+        assert "\n".join(shown).strip() == base.strip() and old != new
+        assert added == "[the pull request adds `src/total.rs`]"
+        assert absent.startswith("[file not found")
+        use(call, ("submit_review", CLEAN))
+        run.finish()
+
+
 def test_same_conversation_as_python(review, github, shop):  # noqa: F811
     talks, results = [], []
     for command in (None, PYTHON):
