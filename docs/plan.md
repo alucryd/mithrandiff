@@ -115,7 +115,8 @@ what it needs to ask twice is slow. Replay past reviews with
 23. **Done.** **[Search every file](guide.md#let-the-model-look-around).** A search opened the 40
     files that ranked best, so "nobody calls this" could be wrong, and it showed lines without
     the function around them, so a read followed.
-24. **Read a function or type by its name**, instead of guessing its lines.
+24. **Done.** **[Read a function or type by its name](guide.md#let-the-model-look-around)**,
+    instead of guessing its lines.
 25. **Call links from the code.** The indexing model lists the calls today, and can miss or
     invent some. First measure how often they are wrong on one repository, as that decides
     whether this is worth it. The model keeps writing the summaries.

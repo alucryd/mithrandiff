@@ -36,12 +36,20 @@ _suffix = passes._tools_system_suffix
 
 def tools_suffix(turns):
     """Python's text, which does not say that a turn can hold several calls."""
+    helpers = {
+        "You have two helpers": "You have three helpers",
+        "checks: `read_file(path, start_line?, end_line?)` and `grep_repo(": "checks: "
+        "`read_symbol(name, path?)`, `read_file(path, start_line?, end_line?)` and `grep_repo(",
+    }
     ours = "rather than browsing, and ask for all of it in one turn, which can hold several calls;"
-    return _suffix(turns).replace("rather than browsing;", ours)
+    text = _suffix(turns).replace("rather than browsing;", ours)
+    for theirs, ours in helpers.items():
+        text = text.replace(theirs, ours)
+    return text
 
 
 def lookups():
-    """Python's definitions, but a search reads every file and shows functions."""
+    """Python's definitions, but a search reads every file and shows functions. One tool more."""
     text = json.dumps(agentic_tools.AGENTIC_TOOLS)
     for theirs, ours in {
         "scans the files most related to the PR first (same directories, same language, "
@@ -53,7 +61,28 @@ def lookups():
         "when there are more.",
     }.items():
         text = text.replace(theirs, ours)
-    return json.loads(text)
+    by_name = {
+        "name": "read_symbol",
+        "description": "Read a function, method or type by its name, without knowing its file or "
+        "lines. Returns the whole definition from wherever it is, those nearest to the PR first. "
+        "Prefer this over searching for a definition and then reading the file.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "For example `parse_config`, `Cart`, or `Cart.add` for a method.",
+                },
+                "path": {
+                    "type": ["string", "null"],
+                    "description": "Optional repo-relative file to look in, if several define it.",
+                },
+            },
+            "required": ["name"],
+        },
+    }
+    theirs = [t for t in json.loads(text) if t["function"]["name"] != "read_symbol"]
+    return [*theirs, {"type": "function", "function": by_name}]
 
 
 def vocabulary():
