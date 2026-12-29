@@ -419,7 +419,11 @@ export function ActivityPage() {
   const activity = reviews.data
 
   // Full per-PR detail (reviews + comments + files + replies) for the panel.
-  const { data: detail, loading: detailLoading } = useAsync(
+  const {
+    data: detail,
+    loading: detailLoading,
+    error: detailError,
+  } = useAsync(
     () =>
       selected
         ? api.getActivityDetail(selected.owner, selected.repo, selected.pr_number)
@@ -969,7 +973,10 @@ export function ActivityPage() {
                   Timeline
                 </h3>
                 {(() => {
+                  // Data from before stays while it loads again, or if that fails.
                   const matched =
+                    !detailLoading &&
+                    !detailError &&
                     detail &&
                     detail.owner === selected.owner &&
                     detail.pr_number === selected.pr_number &&
@@ -979,7 +986,11 @@ export function ActivityPage() {
                   if (!matched) {
                     return (
                       <div className="text-xs text-muted-foreground">
-                        {detailLoading ? "Loading timeline…" : "No timeline recorded."}
+                        {detailLoading
+                          ? "Loading timeline…"
+                          : detailError
+                            ? "Couldn't load the timeline."
+                            : "No timeline recorded."}
                       </div>
                     )
                   }
