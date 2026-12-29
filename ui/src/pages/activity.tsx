@@ -10,7 +10,7 @@ import {
   Search,
   X,
 } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Area, AreaChart, CartesianGrid, XAxis } from "recharts"
 
 import { ReviewSteps } from "@/components/dashboard/review-steps"
@@ -383,6 +383,15 @@ export function ActivityPage() {
     return () => clearInterval(id)
   }, [ticking])
 
+  // A finished review belongs in the graph and the table. This waits for an open
+  // detail panel too.
+  const [stale, setStale] = useState(false)
+  const onReviewEnd = useCallback(() => setStale(true), [])
+  if (stale && !panelOpen) {
+    setStale(false)
+    setRefreshKey((k) => k + 1)
+  }
+
   const { data: timeseries, loading: chartLoading } = useAsync(
     () => (skipped ? Promise.resolve(null) : api.getTimeseries(period)),
     [skipped, period, refreshKey],
@@ -554,7 +563,7 @@ export function ActivityPage() {
         </div>
       </div>
 
-      {!skipped && <RunningWork />}
+      {!skipped && <RunningWork onReviewEnd={onReviewEnd} />}
 
       {/* Top graph: reviews + issues found over time */}
       <Card className="shrink-0" hidden={skipped}>

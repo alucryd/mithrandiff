@@ -2,26 +2,34 @@ import { useEffect, useState } from "react"
 
 import { Card } from "@/components/ui/card"
 import { api, type WorkModel } from "@/lib/api"
-import { workState } from "@/lib/steps"
+import { reviewEnded, workState } from "@/lib/steps"
 
 const REFRESH_MS = 3000
 
-/** Reviews, index runs and answers that are waiting or running. */
-export function RunningWork() {
+/** Reviews, index runs and answers that are waiting or running. `onReviewEnd` must be stable. */
+export function RunningWork({ onReviewEnd }: { onReviewEnd: () => void }) {
   const [works, setWorks] = useState<WorkModel[] | null>(null)
   const [error, setError] = useState(false)
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
     let closed = false
+    let before: WorkModel[] = []
+    let missed = false
     const load = async () => {
       // A tab in the background asks again once somebody looks at it.
-      if (!document.hidden) {
+      if (document.hidden) {
+        missed = true
+      } else {
         try {
           const running = await api.listRunning()
           if (!closed) {
             setWorks(running)
             setError(false)
+            // A review can start and end while nobody looks.
+            if (missed || reviewEnded(before, running)) onReviewEnd()
+            before = running
+            missed = false
           }
         } catch {
           if (!closed) setError(true)
@@ -34,7 +42,7 @@ export function RunningWork() {
       closed = true
       clearTimeout(timer)
     }
-  }, [])
+  }, [onReviewEnd])
 
   return (
     <Card className="shrink-0 gap-2 px-6 py-3" role="region" aria-label="In progress">

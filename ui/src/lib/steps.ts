@@ -46,6 +46,18 @@ export function effortCounts(steps: StepModel[]): string {
     .join(", ")
 }
 
+/** Whether a review ended between two looks at what is running. */
+export function reviewEnded(before: WorkModel[], now: WorkModel[]): boolean {
+  const same = (a: WorkModel, b: WorkModel) =>
+    a.kind === b.kind && a.owner === b.owner && a.repo === b.repo && a.pr_number === b.pr_number
+  // One that ran for less time than before is a new review of the same pull request.
+  return before.some(
+    (old) =>
+      old.kind === "review" &&
+      !now.some((work) => same(work, old) && work.duration_ms >= old.duration_ms),
+  )
+}
+
 /** What this is doing right now, in one line. */
 export function workState(work: WorkModel): string {
   const active = work.steps.filter((step) => step.active)
