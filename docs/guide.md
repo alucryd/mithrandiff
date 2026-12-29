@@ -382,7 +382,8 @@ an admin approves it. Subscribe to **Pull requests** so merges reach the server.
 - Once an admin approved or rejected a suggestion, new feedback does not change its text.
 - An admin can delete a rule in its panel on the Rules page, or all those listed with the
   status **Off**. A deleted suggestion does not come back: the database keeps it, hidden, with
-  the state `deleted`. Reviews no longer follow it.
+  the state `deleted`. Reviews no longer follow it. Only the request that looks for patterns in
+  human comments still names it, as rejected, so that the model does not suggest it again.
 - If the merge added human comments, the review model looks for patterns in the
   50 most recent ones. This is one request, queued with
   [questions and replies](#reply-to-findings). Older comments are left out if they

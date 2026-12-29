@@ -475,10 +475,11 @@ async fn delete_rule(
     admin(&user)?;
     let pool = &store(&app)?.pool;
     let written = pool.query("DELETE FROM rules WHERE id=$1 AND source='manual'");
-    read(written.bind(id).execute()).await?;
-    // The feedback behind a suggestion stays, and would lead to the same one again.
-    let suggested = pool.query("UPDATE rules SET state='deleted' WHERE id=$1");
-    read(suggested.bind(id).execute()).await?;
+    if read(written.bind(id).execute()).await? == 0 {
+        // The feedback behind a suggestion stays, and would lead to the same one again.
+        let suggested = pool.query("UPDATE rules SET state='deleted' WHERE id=$1");
+        read(suggested.bind(id).execute()).await?;
+    }
     done()
 }
 
