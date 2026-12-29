@@ -861,7 +861,7 @@ def test_counts_feedback_like_python_after_a_review(serve, database, pages):  # 
     signals = [
         ("bug", "src/a.rs", 4, 0),  # one directory
         ("bug", "a.rs", 0, 16),  # and accepted often enough
-        ("style", "lib/a.rs", 5, 9),  # everywhere
+        ("style", "lib/a.rs", 5, 4),  # everywhere
         ("clarity", "a.rs", 4, 0),  # no directory
         ("security", "src/a.rs", 1, 7),  # 87.5%
         ("performance", "src/a.rs", 2, 7),  # below 80%
@@ -903,12 +903,17 @@ def test_counts_feedback_like_python_after_a_review(serve, database, pages):  # 
     app._exec("UPDATE rules SET state='active', content='Edited' WHERE category='style'")
     add_rule(app, "By hand", category="style")
     index.record_bulk_feedback([event("style", "lib/a.rs")])
+    # What leads to no rule does not push findings out of those that count.
+    index.record_bulk_feedback([event("style", "lib/a.rs", "human_review")] * 2000)
+    index.record_bulk_feedback([event("unknown", "lib/a.rs")] * 2000)
+    # Accepted since, so no longer worth a rule.
+    index.record_bulk_feedback([event("bug", "src/a.rs", "accepted")] * 4)
     with serve(publish=True, database=url, review={"walkthrough": False}) as sim:
         sim.webhook(54)
         sim.call().reply()
         assert sim.result()["result"]["history_saved"] is True
     rows = [(r[0][:7], r[4], r[5]) for r in learned(index)]
-    assert rows == [("Avoid '", 4, "suggested"), ("By hand", 0, "active"), ("Edited", 6, "active")]
+    assert rows == [("By hand", 0, "active"), ("Edited", 6, "active")]
 
     # One that was deleted does not come back, although its feedback is still there.
     options = {"database": url, "pages": pages, "review": {"walkthrough": False}}
@@ -924,7 +929,7 @@ def test_counts_feedback_like_python_after_a_review(serve, database, pages):  # 
         assert admin.get("/api/rules").json() == []
         assert admin.get("/api/learned-rules").json() == []
     # What a person wrote is gone.
-    assert [r[5] for r in learned(index)] == ["deleted", "deleted"]
+    assert [r[5] for r in learned(index)] == ["deleted"]
     forget(index)
 
 

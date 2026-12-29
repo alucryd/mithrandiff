@@ -14,7 +14,7 @@ use mithrandiff_core::{
     confidence::Severity,
     review::{
         Comment,
-        learn::{Decided, HumanComment, Rejection, Suggestion, patterns},
+        learn::{Decided, HumanComment, Judged, Suggestion, patterns},
     },
     scheduler::{Platform, PullRequest},
 };
@@ -1402,11 +1402,12 @@ impl Store {
 }
 
 async fn count_patterns(tx: &mut Transaction, owner: &str, repo: &str) -> Result<()> {
-    let events: Vec<(String, String)> = tx
+    let events: Vec<(String, String, bool)> = tx
         .query_as(
-            "SELECT comment_category, comment_path FROM \
+            "SELECT comment_category, comment_path, signal='rejected' FROM \
          (SELECT * FROM feedback_events WHERE owner=$1 AND repo=$2 \
-         ORDER BY created_at DESC LIMIT 2000) recent WHERE signal='rejected'",
+         AND signal IN ('rejected','accepted') AND comment_category NOT IN ('','unknown') \
+         ORDER BY created_at DESC, id DESC LIMIT 2000) recent",
         )
         .bind(owner)
         .bind(repo)
@@ -1415,10 +1416,40 @@ async fn count_patterns(tx: &mut Transaction, owner: &str, repo: &str) -> Result
         .map_err(failed)?;
     let events: Vec<_> = events
         .into_iter()
-        .map(|(category, path)| Rejection { category, path })
+        .map(|(category, path, rejected)| Judged {
+            category,
+            path,
+            rejected,
+        })
         .collect();
-    for rule in patterns(&events) {
-        upsert(tx, owner, repo, &rule).await?;
+    let rules = patterns(&events);
+    for rule in &rules {
+        upsert(tx, owner, repo, rule).await?;
+    }
+    // Findings count as accepted only once merged, so a suggestion can turn out wrong.
+    // One that the latest findings no longer support is not worth a decision either.
+    let waiting: Vec<(i32, String, String)> = tx
+        .query_as(
+            "SELECT id, category, path_pattern FROM rules WHERE owner=$1 AND repo=$2 \
+             AND state='suggested' AND source='reject_pattern'",
+        )
+        .bind(owner)
+        .bind(repo)
+        .fetch_all()
+        .await
+        .map_err(failed)?;
+    for (id, category, pattern) in waiting {
+        if !rules
+            .iter()
+            .any(|r| r.category == category && r.pattern == pattern)
+        {
+            // An admin may have just approved it.
+            tx.query("DELETE FROM rules WHERE id=$1 AND state='suggested'")
+                .bind(id)
+                .execute()
+                .await
+                .map_err(failed)?;
+        }
     }
     Ok(())
 }
