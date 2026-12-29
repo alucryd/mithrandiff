@@ -273,8 +273,8 @@ const GROUPS: { title: string; fields: Field[] }[] = [
     fields: [
       review(
         "model_slots",
-        "Model slots",
-        "How many requests your model server handles at once. Reviews and indexing share them evenly, and further reviews wait. Replaces the limits below. 0 turns it off."
+        "Requests at once",
+        "How many your model server handles. As many reviews run at once and share them evenly, also with indexing. Others wait. 0 uses the separate limits of the configuration file."
       ),
       review(
         "max_concurrent_reviews",
@@ -289,6 +289,10 @@ const GROUPS: { title: string; fields: Field[] }[] = [
     ],
   },
 ]
+
+// "Requests at once" replaces these. They only show if somebody set them here
+// before, and they still apply.
+const REPLACED = ["max_concurrent_reviews", "max_concurrent_chunks"]
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -383,10 +387,17 @@ export function ReviewSettings() {
     }
   }
 
+  const slots =
+    overrides.review?.model_slots ?? loaded?.configured.review?.model_slots
   const row = (field: Field) => {
     const { section, key, label, help } = field
     const limits = loaded?.limits[section]?.fields[key]
     if (!limits) return null
+    if (
+      REPLACED.includes(key) &&
+      (slots || loaded?.overrides[section]?.[key] === undefined)
+    )
+      return null
     const id = `${section}.${key}`
     const override = overrides[section]?.[key]
     const value = override ?? loaded?.configured[section]?.[key]

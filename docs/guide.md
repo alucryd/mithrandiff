@@ -438,7 +438,7 @@ needs read access to **Contents**. Admins start the first index
   of files. After a restart during a run, the next push checks every file.
 - Repositories take turns. Summaries can run next to reviews and add up to
   `index.llm_concurrency` model requests, 8 by default. **For a local model, set
-  [the model slots](#controlling-load) instead.**
+  [the requests at once](#controlling-load) instead.**
 - Requests use the dashboard's indexing model and temperature, then
   `llm.indexing_model`, then `llm.model`. `index.max_file_size` and
   `filter.exclude_patterns` apply too.
@@ -564,7 +564,7 @@ admins, looks for problems in the code that is already there.
   file with the title, or with the category and the lines nearby, so check before you open
   another one.
 - The GitHub App or token needs permission to write **Issues**. One analysis runs at a time,
-  over all repositories, and it shares the [model slots](#controlling-load) with reviews.
+  over all repositories, and it shares the [requests at once](#controlling-load) with reviews.
 
 ### See what is running
 
@@ -753,7 +753,7 @@ else changed. Findings join the review and go through the same filters.
   merge score is at most 3. `model_errors` has the reason. Use the `review`
   command to retry, because `review-rest` only covers failed review chunks.
 - The pass adds at least one model request to every review. These count towards
-  `max_concurrent_chunks` or the [model slots](#controlling-load), so with a limit of one
+  `max_concurrent_chunks` or the [requests at once](#controlling-load), so with a limit of one
   they run after the review. More follow
   if the model [looks around](#let-the-model-look-around).
 - Set `review.security_pass: false` in the YAML, or turn it off in the
@@ -930,7 +930,7 @@ retried, up to `llm.max_retries` attempts.
 ### Controlling load
 
 A local model server such as gufo or llama.cpp handles a fixed number of requests at once and
-queues the rest. Set **Model slots** in the dashboard, or `review.model_slots` in the YAML,
+queues the rest. Set **Requests at once** in the dashboard, or `review.model_slots` in the YAML,
 to that number, up to 20:
 
 - A review or an index run on its own can use every slot. A free slot goes to whatever has
@@ -942,7 +942,8 @@ to that number, up to 20:
 - `llm.request_timeout` starts when a request gets its slot. Times in the dashboard include
   the wait. Requests at the same time can make each one slower, so allow for that.
 - It replaces `max_concurrent_reviews`, `max_concurrent_chunks` and
-  `index.llm_concurrency`. With 0, the default, those apply as described below.
+  `index.llm_concurrency`. With 0, the default, those apply as described below. The dashboard
+  only shows the first two if somebody set them there before and this is 0.
 - Mithrandiff does not see requests from other programs, or from its own command line. If they
   use the same server, leave them some slots. All models share one number, even on
   different servers.
