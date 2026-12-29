@@ -2049,6 +2049,66 @@ def test_checks_findings_like_python(serve):
         assert [c["path"] for c in review["comments"]] == ["src/cart.rs", "long.rs"]
 
 
+def test_rare_problems_are_suggestions(serve):
+    """They count neither as one of the warnings that cap the score, nor twice."""
+    first = json.loads(REPLY)["comments"][0]
+    # Apart, as the same place and category would count as one finding.
+    names = {"Outage": "a", "Sum": "b", "Panic": "c"}
+    drafts = [
+        {**first, "path": f"src/{path}.rs", "title": title, "category": path, "severity": level}
+        for (title, path), level in zip(
+            names.items(), ("warning", "warning", "blocker"), strict=True
+        )
+    ]
+    for draft in drafts:
+        draft.pop("suggestion", None)
+
+    def graded(number, chosen, **rare):
+        sim.webhook(number)
+        sim.call().reply(json.dumps({"comments": chosen}))
+        call = sim.call()
+        prompt = call.body["messages"][0]["content"]
+        assert "rare (true or false)" in prompt
+        # The prompt numbers them, the most severe first.
+        order = sorted(chosen, key=lambda d: prompt.index(f"Title: {d['title']}\n"))
+        grades = [
+            {"index": i, "evidence": "proven", "reason": "R.", **rare.get(d["title"], {})}
+            for i, d in enumerate(order)
+        ]
+        call.reply(json.dumps({"verdicts": grades}))
+        sim.result()
+        reviews = [w[1] for w in sim.writes if w[0].endswith(f"/pulls/{number}/reviews")]
+        return {
+            c["path"]: re.search(r"finding (\w+)", c["body"])[1]
+            for review in reviews
+            for c in review["comments"]
+        }
+
+    diff = "".join(DIFF.replace("src/cart.rs", f"src/{path}.rs") for path in names.values())
+    review = {**CHECKED, "walkthrough": False}
+    yes, no = {"rare": True}, {"rare": "true"}
+    with serve(publish=True, review=review) as sim:
+        sim.diff = diff
+        # A blocker stays one, and so does an unclear answer.
+        posted = graded(1, drafts, Outage=yes, Sum=no, Panic=yes)
+        assert posted == {"src/a.rs": "suggestion", "src/b.rs": "warning", "src/c.rs": "blocker"}
+        # As a suggestion it needs proof.
+        assert graded(2, drafts[:1], Outage=yes | {"evidence": "plausible"}) == {}
+        assert graded(3, drafts[:1], Outage={"evidence": "plausible"}) == {"src/a.rs": "warning"}
+        old_answer = yes | {"evidence": None, "keep": True}
+        assert graded(4, drafts[:1], Outage=old_answer) == {}
+        # An earlier review reported it as a warning.
+        add_thread(sim, "Outage", "src/a.rs", line=first["line"])
+        assert graded(5, drafts[:2], Outage=yes) == {"src/b.rs": "warning"}
+    with serve(publish=True, review=review, filters={"max_comments": 1}) as sim:
+        sim.diff = diff
+        posted = graded(1, drafts, Outage=yes, Sum=yes)
+        assert sorted(posted.values()) == ["blocker", "suggestion"]
+    with serve(publish=True, review=review, filters={"min_severity": "warning"}) as sim:
+        sim.diff = diff
+        assert graded(1, drafts[:2], Outage=yes) == {"src/b.rs": "warning"}
+
+
 def test_dropped_blocker_does_not_lower_the_score(serve):
     with serve(publish=True, review={**CHECKED, "min_merge_confidence": 4}) as sim:
         sim.webhook(1)

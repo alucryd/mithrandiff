@@ -135,6 +135,14 @@ impl Comment {
     pub fn is_simplification(&self) -> bool {
         self.category == SIMPLIFICATION && self.severity <= Severity::Suggestion
     }
+
+    /// Whether it matters less if it hardly ever happens. Losing data once is enough for a
+    /// blocker, and an attacker does not wait for chance.
+    pub(super) fn can_be_rare(&self) -> bool {
+        self.severity == Severity::Warning
+            && self.category != SIMPLIFICATION
+            && !sensitive(&self.category, &format!("{} {}", self.title, self.body))
+    }
 }
 
 impl Dropped {
@@ -461,14 +469,29 @@ pub(super) fn duplicate(a: &Comment, b: &Comment) -> bool {
     title >= 0.6 || (title >= 0.2 && a.line <= end_b && b.line <= end_a)
 }
 
+/// The most severe first, then the surest.
+pub(super) fn by_importance(a: &Comment, b: &Comment) -> std::cmp::Ordering {
+    b.severity
+        .cmp(&a.severity)
+        .then_with(|| b.confidence.total_cmp(&a.confidence))
+}
+
+/// The least severe findings a review posts.
+pub(super) fn minimum(config: &Config) -> Severity {
+    let minimum = severity(&config.filter.min_severity);
+    match config.round {
+        0 | 1 => minimum,
+        _ => minimum.max(Severity::Warning),
+    }
+}
+
 /// What to post, and the rest.
 pub(super) fn filter(comments: Vec<Comment>, config: &Config) -> (Vec<Comment>, Vec<Dropped>) {
     let filter = &config.filter;
     let mut floor = filter.confidence_threshold;
-    let mut minimum = severity(&filter.min_severity);
+    let minimum = minimum(config);
     if config.round >= 2 {
         floor = floor.max(if config.round >= 3 { 0.85 } else { 0.8 });
-        minimum = minimum.max(Severity::Warning);
     }
     let mut dropped = vec![];
     let (mut comments, weak): (Vec<_>, Vec<_>) =
@@ -484,11 +507,7 @@ pub(super) fn filter(comments: Vec<Comment>, config: &Config) -> (Vec<Comment>, 
         let reason = format!("Confidence {:.2} is below {:.2}", c.confidence, needed(&c));
         dropped.push(Dropped::new(c, "confidence", reason));
     }
-    comments.sort_by(|a, b| {
-        b.severity
-            .cmp(&a.severity)
-            .then_with(|| b.confidence.total_cmp(&a.confidence))
-    });
+    comments.sort_by(by_importance);
     let mut retained: Vec<Comment> = vec![];
     let mut remaining = filter.max_comments;
     let mut simpler = 0;

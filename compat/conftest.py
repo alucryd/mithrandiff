@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -71,7 +72,8 @@ def mithrandiff():
 
 def upgrade(mithrandiff, root, url, **env):
     """Start the server once, which creates or updates the tables. Returns its messages."""
-    config = root / "upgrade.yaml"
+    # Its own, as another server may be reading one.
+    config = root / f"upgrade-{threading.get_ident()}.yaml"
     config.write_text("llm: {base_url: 'http://127.0.0.1:9/v1', model: test}")
     secrets = {
         "MITHRANDIFF_GIT_TOKEN": "x",
