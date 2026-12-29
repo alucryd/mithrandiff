@@ -274,7 +274,7 @@ const GROUPS: { title: string; fields: Field[] }[] = [
       review(
         "model_slots",
         "Requests at once",
-        "How many your model server handles. As many reviews run at once and share them evenly, also with indexing. Others wait. 0 uses the separate limits of the configuration file."
+        "How many your model server handles. As many reviews run at once and share them evenly, also with indexing. Others wait. 0 uses separate limits for reviews and for each review instead."
       ),
       review(
         "max_concurrent_reviews",
@@ -391,7 +391,7 @@ export function ReviewSettings() {
     overrides.review?.model_slots ?? loaded?.configured.review?.model_slots
   const hidden = ({ section, key }: Field) =>
     REPLACED.includes(key) &&
-    (!!slots || loaded?.overrides[section]?.[key] === undefined)
+    (!!slots || overrides[section]?.[key] === undefined)
   const row = (field: Field) => {
     const { section, key, label, help } = field
     const limits = loaded?.limits[section]?.fields[key]
