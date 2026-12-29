@@ -855,7 +855,7 @@ def test_failed_or_read_only_merges_record_nothing(serve, database):  # noqa: F8
         assert sim.gets == [] and sim.graphql == [] and index.list_feedback() == []
 
 
-def test_counts_feedback_like_python_after_a_review(serve, database):  # noqa: F811
+def test_counts_feedback_like_python_after_a_review(serve, database, pages):  # noqa: F811
     url, app, index = database
     forget(index)
     signals = [
@@ -913,6 +913,22 @@ def test_counts_feedback_like_python_after_a_review(serve, database):  # noqa: F
         assert sim.result()["result"]["history_saved"] is True
     rows = [(r[0][:7], r[4], r[5]) for r in learned(index)]
     assert rows == [("By hand", 0, "active"), ("Edited", 6, "active")]
+
+    # One that was deleted does not come back, although its feedback is still there.
+    options = {"database": url, "pages": pages, "review": {"walkthrough": False}}
+    with serve(publish=True, **options) as sim, rust_client(sim)() as admin:
+        sign_in(admin)
+        for rule in admin.get("/api/rules").json():
+            assert admin.delete(f"/api/rules/{rule['id']}").status_code == 200
+            path = f"/api/learned-rules/{rule['owner']}/{rule['repo']}/{rule['id']}"
+            assert admin.get(path).status_code == 404
+        sim.webhook(55)
+        sim.call().reply()
+        assert sim.result()["result"]["history_saved"] is True
+        assert admin.get("/api/rules").json() == []
+        assert admin.get("/api/learned-rules").json() == []
+    # What a person wrote is gone.
+    assert [r[5] for r in learned(index)] == ["deleted"]
     forget(index)
 
 

@@ -13,6 +13,7 @@ import {
   Power,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
@@ -21,6 +22,7 @@ import { useNavigate, useSearchParams } from "react-router"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { ConfirmButton } from "@/components/ui/confirm-button"
 import { GitHubIcon } from "@/components/ui/github-icon"
 import { Input } from "@/components/ui/input"
 import { UserAvatar } from "@/components/ui/user-avatar"
@@ -216,13 +218,13 @@ export function RulesPage() {
         }),
       )
 
-  // After approving/rejecting in the queue, advance to the next suggested rule
-  // so the admin can clear the queue without reopening the panel — close only
+  // After approving, rejecting or deleting, advance to the next rule of the list
+  // so the admin can clear it without reopening the panel — close only
   // when none are left. The next rule is computed before the API call (the
   // list is refreshed by then) and applied once the action resolves.
-  const computeNextSuggested = () => {
+  const computeNext = () => {
     if (!selected) return () => {}
-    const list = applyFilter(suggested)
+    const list = applyFilter(selected.state === "suggested" ? suggested : decided)
     const idx = list.findIndex((r) => r.id === selected.id)
     const remaining = list.filter((r) => r.id !== selected.id)
     const next = remaining.length ? remaining[Math.min(idx, remaining.length - 1)] : null
@@ -244,9 +246,32 @@ export function RulesPage() {
         ? "Turned on"
         : "Turned off"
     const next = suggested
-      ? computeNextSuggested()
+      ? computeNext()
       : () => setSelected({ ...selected, state })
     act(() => api.setRuleState(selected.id, state).then(next), done)
+  }
+  const remove = async () => {
+    if (!selected) return
+    const next = computeNext()
+    await act(() => api.deleteRule(selected.id).then(next), "Deleted")
+  }
+  // Only what the filters leave, so that the admin sees what goes.
+  const off = isAdmin && enabledFilter === "off" ? applyFilter(decided) : []
+  const removeOff = async () => {
+    closeDetail()
+    let count = 0
+    try {
+      for (const rule of off) {
+        await api.deleteRule(rule.id)
+        count += 1
+      }
+      toast.success(`Deleted ${count}`)
+    } catch (e) {
+      toast.error(`Deleted ${count} of ${off.length}`, {
+        description: e instanceof Error ? e.message : String(e),
+      })
+    }
+    refresh()
   }
   // Suggested rules are neither active nor off, so only offer it there.
   const showEnabledFilter = !isAdmin || tab === "rules"
@@ -382,6 +407,20 @@ export function RulesPage() {
                 <ChevronRight className="h-3.5 w-3.5 shrink-0" />
               </button>
             )}
+            {off.length > 0 && (
+              <ConfirmButton
+                variant="outline"
+                size="sm"
+                className="self-start text-destructive"
+                destructive
+                dialogTitle={off.length === 1 ? "Delete this rule?" : `Delete these ${off.length} rules?`}
+                dialogDescription="Every rule listed here, on all pages of the table. This cannot be undone."
+                confirmLabel="Delete"
+                onConfirm={removeOff}
+              >
+                <Trash2 className="mr-1 h-4 w-4" /> Delete all {off.length} listed
+              </ConfirmButton>
+            )}
             <RulesTable
               rows={applyFilter(decided)}
               onSelect={openDetail}
@@ -461,6 +500,19 @@ export function RulesPage() {
                   <Button variant="outline" onClick={() => navigate(`/rules/edit?id=${selected.id}`)}>
                     <Pencil className="mr-1 h-4 w-4" /> Edit
                   </Button>
+                )}
+                {isAdmin && (
+                  <ConfirmButton
+                    variant="ghost"
+                    className="text-destructive"
+                    destructive
+                    dialogTitle="Delete rule?"
+                    dialogDescription="This permanently removes the rule. This cannot be undone."
+                    confirmLabel="Delete"
+                    onConfirm={remove}
+                  >
+                    <Trash2 className="mr-1 h-4 w-4" /> Delete
+                  </ConfirmButton>
                 )}
               </div>
             )}

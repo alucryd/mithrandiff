@@ -1081,7 +1081,8 @@ impl Store {
         tx.commit().await.map_err(failed)
     }
 
-    /// Recent human comments, newest first, and the rules admins decided on.
+    /// Recent human comments, newest first, and the rules admins decided on. Deleted
+    /// ones count as rejected, or the model would suggest them again in other words.
     pub async fn human_reviews(
         &self,
         pr: &PullRequest,

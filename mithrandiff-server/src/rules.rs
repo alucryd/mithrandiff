@@ -317,7 +317,7 @@ async fn rules(State(app): State<App>, Query(wanted): Query<Wanted>) -> Reply {
             "SELECT ",
             object,
             shown!(),
-            " FROM rules WHERE $1='' OR state=$1 ORDER BY updated_at DESC, id DESC"
+            " FROM rules WHERE state<>'deleted' AND ($1='' OR state=$1) ORDER BY updated_at DESC, id DESC"
         ))
         .bind(wanted.state);
     Ok(Json(read(query.fetch_all()).await?).into_response())
@@ -412,7 +412,7 @@ async fn update_rule(
         .query_scalar::<Value>(sql!(
             "UPDATE rules SET owner=$2, repo=$3, title=$4, content=$5, updated_at=$6, \
          technologies=$9 \
-         WHERE id=$1 AND ($7 OR (created_by=$8 AND state='suggested')) RETURNING ",
+         WHERE id=$1 AND state<>'deleted' AND ($7 OR (created_by=$8 AND state='suggested')) RETURNING ",
             object,
             shown!()
         ))
@@ -454,7 +454,7 @@ async fn decide_rule(
     let query = store(&app)?
         .pool
         .query_scalar::<Value>(sql!(
-            "UPDATE rules SET state=$2, updated_at=$3 WHERE id=$1 RETURNING ",
+            "UPDATE rules SET state=$2, updated_at=$3 WHERE id=$1 AND state<>'deleted' RETURNING ",
             object,
             shown!()
         ))
@@ -473,11 +473,13 @@ async fn delete_rule(
     Path(id): Path<i32>,
 ) -> Reply {
     admin(&user)?;
-    let query = store(&app)?
-        .pool
-        .query("DELETE FROM rules WHERE id=$1")
-        .bind(id);
-    read(query.execute()).await?;
+    let pool = &store(&app)?.pool;
+    let written = pool.query("DELETE FROM rules WHERE id=$1 AND source='manual'");
+    if read(written.bind(id).execute()).await? == 0 {
+        // The feedback behind a suggestion stays, and would lead to the same one again.
+        let suggested = pool.query("UPDATE rules SET state='deleted' WHERE id=$1");
+        read(suggested.bind(id).execute()).await?;
+    }
     done()
 }
 
@@ -502,7 +504,7 @@ async fn learnings(State(app): State<App>, Query(filter): Query<Filter>) -> Repl
                     concat!(", ", rule_repo!())
                 )
             ],
-            " FROM rules WHERE repo<>'' AND ($1='' OR state=$1) ORDER BY updated_at DESC, id DESC \
+            " FROM rules WHERE repo<>'' AND state<>'deleted' AND ($1='' OR state=$1) ORDER BY updated_at DESC, id DESC \
          LIMIT $2"
         ))
         .bind(match filter.status.as_str() {
@@ -548,7 +550,7 @@ impl<'a> Learning<'a> {
                 learned!("state<>'off'"),
                 learned!("json(CASE WHEN state<>'off' THEN 'true' ELSE 'false' END)")
             ],
-            " FROM rules WHERE owner=$1 AND repo=$2 AND id=$3"
+            " FROM rules WHERE owner=$1 AND repo=$2 AND id=$3 AND state<>'deleted'"
         ));
         let query = query.bind(&self.key).bind(self.repo).bind(self.id);
         match read(query.fetch_optional()).await? {
@@ -562,7 +564,10 @@ impl<'a> Learning<'a> {
         let query = self
             .store
             .pool
-            .query("UPDATE rules SET state=$4, updated_at=$5 WHERE owner=$1 AND repo=$2 AND id=$3")
+            .query(
+                "UPDATE rules SET state=$4, updated_at=$5 \
+                 WHERE owner=$1 AND repo=$2 AND id=$3 AND state<>'deleted'",
+            )
             .bind(&self.key)
             .bind(self.repo)
             .bind(self.id)
