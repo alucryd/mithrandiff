@@ -121,12 +121,13 @@ pub(crate) fn rejects(reply: &str) -> bool {
         .any(|c| REJECT.contains(&&*c[2].to_lowercase()))
 }
 
-/// What a reply that dismisses a finding says after that word, on one line.
-pub(crate) fn rejection(reply: &str) -> Option<String> {
-    let word = WORD
-        .captures_iter(reply)
-        .find(|c| REJECT.contains(&&*c[2].to_lowercase()))?
-        .get(2)?;
+/// What a reply that tells us to dismiss a finding says after that word, on one line.
+pub(crate) fn rejection(reply: &str, names: &[&str]) -> Option<String> {
+    let mut mentions = WORD.captures_iter(reply);
+    let word = mentions.find(|c| is_bot(names, c))?.get(2)?;
+    if !REJECT.contains(&&*word.as_str().to_lowercase()) {
+        return None;
+    }
     let reason = reply[word.end()..].trim_start_matches([':', ',', '.', '-', ' ']);
     Some(reason.split_whitespace().collect::<Vec<_>>().join(" "))
 }

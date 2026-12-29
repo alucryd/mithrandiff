@@ -736,20 +736,26 @@ async fn since(shared: &Shared, target: &Target<'_>) -> Result<Option<Since>> {
 
 /// What the model is told not to raise again. With a personal token, the badge
 /// separates our findings from comments that person wrote.
-fn earlier(threads: Vec<Thread>) -> Vec<Earlier> {
+async fn earlier(shared: &Shared, threads: Vec<Thread>) -> Vec<Earlier> {
     let ours = threads
         .into_iter()
         .filter(|t| delivery::severity(&t.body).is_some());
+    let mut found = vec![];
     // The code under an open but outdated one changed, so look again.
-    ours.filter(|t| t.resolved || !t.outdated)
-        .map(|t| Earlier {
+    for t in ours.filter(|t| t.resolved || !t.outdated) {
+        let mut rejected = None;
+        for text in &t.trusted {
+            rejected = command::rejection(text, &shared.names(text).await).or(rejected);
+        }
+        found.push(Earlier {
             path: t.path,
             line: t.line,
             body: t.body,
             resolved: t.resolved,
-            rejected: t.rejected,
-        })
-        .collect()
+            rejected,
+        });
+    }
+    found
 }
 
 /// The rules for what this pull request changes.
@@ -940,7 +946,7 @@ async fn analyze(
     // After that, so that threads it just closed count as resolved.
     if !plan.selected().is_empty() {
         match target.all_threads().await {
-            Ok(threads) => plan.set_earlier(earlier(threads)),
+            Ok(threads) => plan.set_earlier(earlier(shared, threads).await),
             Err(reason) => eprintln!(
                 "Mithrandiff earlier findings not loaded for {}#{}: {reason}",
                 pr.repo, pr.number

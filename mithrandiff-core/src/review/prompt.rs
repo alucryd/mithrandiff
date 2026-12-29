@@ -213,7 +213,7 @@ fn earlier(config: &Config, resolved: bool) -> Vec<Value> {
                 Some("") => description += " (A maintainer rejected this.)",
                 Some(why) => {
                     let why: String = why.chars().take(400).collect();
-                    description += &format!(" (A maintainer rejected this: {why})");
+                    description += &format!(" (A maintainer rejected this: {})", json!(why));
                 }
                 None => {}
             }
