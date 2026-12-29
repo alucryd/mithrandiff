@@ -86,7 +86,7 @@ struct Draft {
     agent_prompt: Option<String>,
 }
 /// Category of what the quality pass finds.
-pub(super) const SIMPLIFICATION: &str = "simplification";
+const SIMPLIFICATION: &str = "simplification";
 /// How many of them one review posts.
 pub(super) const SIMPLIFICATIONS: usize = 3;
 
@@ -134,6 +134,13 @@ impl Comment {
     /// Whether it only says that working code could be smaller.
     pub fn is_simplification(&self) -> bool {
         self.category == SIMPLIFICATION && self.severity <= Severity::Suggestion
+    }
+
+    /// Whether it matters less if it hardly ever happens. Losing data once is enough for a
+    /// blocker, and an attacker does not wait for chance.
+    pub(super) fn can_be_rare(&self) -> bool {
+        self.severity == Severity::Warning
+            && !["security", SIMPLIFICATION].contains(&self.category.as_str())
     }
 }
 

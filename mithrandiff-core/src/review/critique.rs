@@ -3,7 +3,7 @@
 use super::{
     Comment, Config, Message, Outcome,
     diff::{File, Hunk},
-    findings::{Dropped, SIMPLIFICATION, minimum},
+    findings::{Dropped, minimum},
     prompt::redact,
     review_object,
 };
@@ -238,10 +238,7 @@ impl Critic {
             if let Some(i) = index
                 && let Some(comment) = drafts.get_mut(i)
             {
-                // Blockers stay, as losing data once is enough.
-                let rare = verdict["rare"] == true
-                    && comment.severity == Severity::Warning
-                    && comment.category != SIMPLIFICATION;
+                let rare = verdict["rare"] == true && comment.can_be_rare();
                 if rare {
                     comment.severity = Severity::Suggestion;
                 }
@@ -367,7 +364,9 @@ mod tests {
         assert_eq!(rare(strict, "plausible", vec![warning("a")]), ["", ""]);
 
         // Those have a limit of their own, and are not about what can go wrong.
-        let simpler = comment("s", SIMPLIFICATION, Severity::Warning, false);
+        let simpler = comment("s", "simplification", Severity::Warning, false);
         assert_eq!(rare(strict, "proven", vec![simpler]), ["s", ""]);
+        let hole = comment("h", "security", Severity::Warning, false);
+        assert_eq!(rare(strict, "proven", vec![hole]), ["h", ""]);
     }
 }
