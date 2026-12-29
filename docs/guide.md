@@ -377,8 +377,9 @@ an admin approves it. Subscribe to **Pull requests** so merges reach the server.
 - When a pull request is merged, findings nobody rejected count as accepted.
   Comments people left on the diff are stored too.
 - Counting rejections leads to rules after each merge and each published review. For
-  example, five in one category suggest raising the bar for it. Unlike Python,
-  accepted findings lead to no rule.
+  example, five in one category suggest raising the bar for it. Unlike Python, this takes
+  more rejected than accepted findings there, and a suggestion that waits goes away once that
+  is no longer so. Accepted findings lead to no rule.
 - Once an admin approved or rejected a suggestion, new feedback does not change its text.
 - If the merge added human comments, the review model looks for patterns in the
   50 most recent ones. This is one request, queued with
