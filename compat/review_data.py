@@ -40,6 +40,22 @@ def tools_suffix(turns):
     return _suffix(turns).replace("rather than browsing;", ours)
 
 
+def lookups():
+    """Python's definitions, but a search reads every file and shows functions."""
+    text = json.dumps(agentic_tools.AGENTIC_TOOLS)
+    for theirs, ours in {
+        "scans the files most related to the PR first (same directories, same language, "
+        "names mentioning the pattern) and returns up to 30 line-level hits": "reads every "
+        "text file and returns up to 30 matching lines, those most related to the PR first. If "
+        "there are no more than that, the functions around them follow, so you need not read "
+        "those again",
+        "Narrow with `path_glob` when a search comes back empty.": "Narrow with `path_glob` "
+        "when there are more.",
+    }.items():
+        text = text.replace(theirs, ours)
+    return json.loads(text)
+
+
 def vocabulary():
     return {
         "extensions": file_types.EXTENSION_LANGUAGES | {".dwl": "dataweave"},
@@ -66,7 +82,7 @@ def vocabulary():
         "style": severity._STYLE_KEYWORDS,
         "index_skip": indexer._SKIP_PATTERNS,
         "tools": {
-            "definitions": [*agentic_tools.AGENTIC_TOOLS, SUBMIT_REVIEW_TOOL],
+            "definitions": [*lookups(), SUBMIT_REVIEW_TOOL],
             "instructions": tools_suffix("{turns}"),
             "submit": passes._FORCED_SUBMIT_PROMPT,
             "second_look": passes._SECOND_LOOK_PROMPT,

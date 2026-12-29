@@ -1,17 +1,22 @@
 //! Lets the model read and search the repository at the reviewed commit.
-use crate::{fetch::Snapshot, git::Branch, github::Target};
+use crate::{git::Branch, github::Target};
 use futures_util::future::join_all;
 use mithrandiff_core::review::{
     Config, Plan,
-    tools::{Search, clean, missing, window},
+    tools::{SCANNED, Search, clean, missing, searchable, window},
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::OnceCell;
 
 /// Files read at once by a search.
 const READS: usize = 8;
+/// Longest file the model can see, in bytes.
+pub(crate) const LONGEST: usize = 4 * 1024 * 1024;
+/// A review does not wait longer for the whole repository.
+const DOWNLOAD: Duration = Duration::from_secs(120);
 
 pub(crate) enum Source<'a> {
     Github(&'a Target<'a>),
@@ -45,6 +50,8 @@ pub(crate) struct Tools<'a> {
     /// Characters of a whole conversation.
     pub room: usize,
     tree: OnceCell<BTreeSet<String>>,
+    /// Set once the first search tried to read everything.
+    all: OnceCell<()>,
     files: Mutex<HashMap<String, Content>>,
 }
 
@@ -59,6 +66,7 @@ impl<'a> Tools<'a> {
             second_look: config.review.second_look,
             room: config.llm.max_context_tokens.saturating_mul(4),
             tree: OnceCell::new(),
+            all: OnceCell::new(),
             files: Mutex::default(),
         })
     }
@@ -69,11 +77,7 @@ impl<'a> Tools<'a> {
             Source::Branch(branch) => branch.files.keys().cloned().collect(),
             Source::Files(files) => files.keys().cloned().collect(),
             Source::Github(target) => {
-                // GitHub also accepts the commit here.
-                let at = Snapshot {
-                    commit: target.sha.into(),
-                    tree: target.sha.into(),
-                };
+                let at = target.snapshot();
                 let found = target.github.files(&target.pr.repo, &at, target.token);
                 found.await.unwrap_or_else(|reason| {
                     eprintln!(
@@ -85,6 +89,45 @@ impl<'a> Tools<'a> {
             }
         };
         self.tree.get_or_init(list).await
+    }
+
+    /// Reads every file a search may look at. What is missing after that is
+    /// read one by one.
+    async fn load(&self, tree: &BTreeSet<String>) {
+        let load = async || {
+            let wanted = tree.iter().filter(|path| searchable(path));
+            let found = match &self.source {
+                Source::Branch(branch) => branch.read_all(wanted).await,
+                Source::Files(files) => Ok(wanted
+                    .map(|path| (path.clone(), files.get(path).cloned()))
+                    .collect()),
+                Source::Github(target) => {
+                    let at = target.snapshot();
+                    let wanted = wanted.map(|path| (path.clone(), LONGEST)).collect();
+                    let github = target.github;
+                    let archive = github.archive(&target.pr.repo, &at, wanted, target.token);
+                    let archive = tokio::time::timeout(DOWNLOAD, archive).await;
+                    archive.unwrap_or(Err("the archive took too long"))
+                }
+            };
+            let cleaned = match found {
+                Ok(found) => tokio::task::spawn_blocking(move || {
+                    let clean = |text: String| Arc::from(clean(&text));
+                    let found = found.into_iter();
+                    found
+                        .map(|(path, text)| (path, text.map(clean)))
+                        .collect::<Vec<(String, Content)>>()
+                })
+                .await
+                .map_err(|_| "could not read the files"),
+                Err(reason) => Err(reason),
+            };
+            match cleaned {
+                Ok(cleaned) => self.files.lock().unwrap().extend(cleaned),
+                Err(reason) => eprintln!("Mithrandiff searches only some files: {reason}"),
+            }
+        };
+        self.all.get_or_init(load).await;
     }
 
     async fn read(&self, path: &str) -> Content {
@@ -126,14 +169,32 @@ impl<'a> Tools<'a> {
                 if search.names {
                     return search.paths(tree);
                 }
-                let selected = search.select(tree, &self.changed);
-                let mut contents = vec![];
-                for paths in selected.paths.chunks(READS) {
-                    contents.extend(join_all(paths.iter().map(|path| self.read(path))).await);
+                self.load(tree).await;
+                let paths = search.ranked(tree, &self.changed);
+                let unread: Vec<_> = {
+                    let files = self.files.lock().unwrap();
+                    let unread = paths.iter().filter(|path| !files.contains_key(*path));
+                    unread.collect()
+                };
+                let left_out = unread.len().saturating_sub(SCANNED);
+                for paths in unread[..unread.len() - left_out].chunks(READS) {
+                    join_all(paths.iter().map(|path| self.read(path))).await;
                 }
-                let files = selected.paths.iter().zip(&contents);
-                let files = files.map(|(path, content)| (path.as_str(), content.as_deref()));
-                search.lines(files, selected.left_out)
+                let found: Vec<(String, Content)> = {
+                    let files = self.files.lock().unwrap();
+                    let known = |path: String| files.get(&path).cloned().map(|text| (path, text));
+                    paths.into_iter().filter_map(known).collect()
+                };
+                let answer = tokio::task::spawn_blocking(move || {
+                    let files = found.iter();
+                    search.lines(
+                        files.map(|(path, text)| (&**path, text.as_deref())),
+                        left_out,
+                    )
+                });
+                answer
+                    .await
+                    .unwrap_or_else(|_| "[error: the search failed]".into())
             }
             _ => format!("[error: unknown tool `{name}`]"),
         }

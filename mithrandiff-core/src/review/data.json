@@ -878,7 +878,7 @@
       },
       {
         "function": {
-          "description": "Search the repo for files whose path or content matches a pattern. Use this to find where a symbol is defined, implemented or called when you don't already know the file path. Content search scans the files most related to the PR first (same directories, same language, names mentioning the pattern) and returns up to 30 line-level hits; path search returns up to 30 matching paths. Narrow with `path_glob` when a search comes back empty.",
+          "description": "Search the repo for files whose path or content matches a pattern. Use this to find where a symbol is defined, implemented or called when you don't already know the file path. Content search reads every text file and returns up to 30 matching lines, those most related to the PR first. If there are no more than that, the functions around them follow, so you need not read those again; path search returns up to 30 matching paths. Narrow with `path_glob` when there are more.",
           "name": "grep_repo",
           "parameters": {
             "properties": {

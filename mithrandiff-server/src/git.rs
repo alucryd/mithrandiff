@@ -1,6 +1,10 @@
 //! What a branch of the local checkout changes. Only committed content is read.
 use mithrandiff_core::index::{CONVENTIONS, conventions};
-use std::{collections::BTreeMap, process::Command};
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, BufReader, Read, Write},
+    process::{Command, Stdio},
+};
 
 /// Larger files are not read, as in Python.
 const LARGEST: u64 = 1024 * 1024;
@@ -20,6 +24,60 @@ impl Branch {
         let read = tokio::task::spawn_blocking(move || text(&blob));
         read.await.ok()?.ok()?
     }
+
+    /// These files, with None for one that is not text.
+    pub async fn read_all(
+        &self,
+        paths: impl Iterator<Item = &String>,
+    ) -> crate::Result<BTreeMap<String, Option<String>>> {
+        let wanted: Vec<_> = paths
+            .filter_map(|path| Some((path.clone(), self.files.get(path)?.clone())))
+            .collect();
+        tokio::task::spawn_blocking(move || batch(wanted))
+            .await
+            .ok()
+            .flatten()
+            .ok_or("could not read the files of the branch")
+    }
+}
+
+/// Contents by path, from the ID of each.
+fn batch(wanted: Vec<(String, String)>) -> Option<BTreeMap<String, Option<String>>> {
+    let mut git = Command::new("git")
+        .args(["--no-replace-objects", "cat-file", "--batch"])
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut input = git.stdin.take()?;
+    let ids: String = wanted.iter().map(|(_, id)| format!("{id}\n")).collect();
+    // Git answers while it still reads, so both at once.
+    let writer = std::thread::spawn(move || input.write_all(ids.as_bytes()));
+    let mut output = BufReader::new(git.stdout.take()?);
+    let read = || {
+        let mut found = BTreeMap::new();
+        for (path, _) in wanted {
+            // "<ID> blob <size>", the content and a line break.
+            let mut head = String::new();
+            output.read_line(&mut head).ok()?;
+            let size: usize = head.trim_end().rsplit_once(' ')?.1.parse().ok()?;
+            let mut content = vec![0; size + 1];
+            output.read_exact(&mut content).ok()?;
+            content.pop();
+            found.insert(path, decoded(&content));
+        }
+        Some(found)
+    };
+    let found = read();
+    drop(output);
+    let _ = writer.join();
+    let done = git.wait().is_ok_and(|status| status.success());
+    found.filter(|_| done)
+}
+
+fn decoded(content: &[u8]) -> Option<String> {
+    (!content.contains(&0)).then(|| String::from_utf8_lossy(content).into_owned())
 }
 
 fn git(args: &[&str]) -> Result<Vec<u8>, String> {
@@ -38,8 +96,7 @@ fn git(args: &[&str]) -> Result<Vec<u8>, String> {
 
 /// None if it is not text.
 fn text(blob: &str) -> Result<Option<String>, String> {
-    let content = git(&["cat-file", "blob", blob])?;
-    Ok((!content.contains(&0)).then(|| String::from_utf8_lossy(&content).into_owned()))
+    Ok(decoded(&git(&["cat-file", "blob", blob])?))
 }
 
 fn id(args: &[&str]) -> Result<String, String> {

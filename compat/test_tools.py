@@ -118,6 +118,23 @@ LOOKS = [
 ]
 
 
+def matches(message):
+    """The matching lines a search found."""
+    return message["content"].partition("\n\n")[0].split("\n")[1:]
+
+
+def test_search_reads_every_file(review, github, shop):  # noqa: F811
+    with review(base="main", config=settings(github)) as run:
+        use(github.call(), grep("many = 59"), grep("cart\\(\\)"), grep("many ="))
+        call = github.call()
+        late, around, capped = answers(call)
+        assert "many/f59.py:1: many = 59" in late and "not scanned" not in late
+        assert "in `total`:\n```\n    1  fn total() {\n    2      cart()\n    3  }\n```" in around
+        assert "showing first 30 of 60" in capped and "```" not in capped
+        use(call, ("submit_review", CLEAN))
+        run.finish()
+
+
 def test_same_conversation_as_python(review, github, shop):  # noqa: F811
     talks, results = [], []
     for command in (None, PYTHON):
@@ -135,6 +152,12 @@ def test_same_conversation_as_python(review, github, shop):  # noqa: F811
         # Symbolic links are listed in Python, which then cannot read them.
         if "STYLE.md" in str(mine["content"]) and mine["role"] == "tool":
             assert "not found" in mine["content"] or "failed to read" in mine["content"]
+            continue
+        if mine["role"] == "tool" and "ontent matches" in mine["content"]:
+            # Python stops after 40 files, and shows no code around the matches.
+            assert mine["tool_call_id"] == expected["tool_call_id"]
+            found, theirs_found = matches(mine), matches(expected)
+            assert found[: len(theirs_found)] == theirs_found
             continue
         assert mine == expected
     assert ours["tools"] == theirs["tools"] and ours["tool_choice"] == "auto"
@@ -317,7 +340,8 @@ def test_unreachable_model_is_not_asked_twice(review, github, shop):  # noqa: F8
     assert github.calls.empty()
 
 
-def test_reads_the_reviewed_commit_on_github(serve):  # noqa: F811
+@pytest.mark.parametrize("archive", [200, 500])
+def test_reads_the_reviewed_commit_on_github(serve, archive):  # noqa: F811
     rules = {"agentic_tools": True, "walkthrough": False}
     files = {
         "src/cart.rs": "cart\n",
@@ -325,19 +349,31 @@ def test_reads_the_reviewed_commit_on_github(serve):  # noqa: F811
         "a b/#c.rs": "odd cart\n",
     }
     with serve(review=rules, files=files) as sim:
-        sim.unreadable.add("src/cart.rs")
+        sim.archive_status = archive
+        if archive != 200:
+            sim.expected_error = "searches only some files"
+            sim.unreadable.add("src/cart.rs")
         sim.webhook(1)
-        use(sim.call(), read("src/shop.rs"), grep("cart"), read("a b/#c.rs"), read("src/cart.rs"))
+        use(
+            sim.call(),
+            read("src/shop.rs"),
+            grep("cart"),
+            grep("odd"),
+            read("a b/#c.rs"),
+            read("src/cart.rs"),
+        )
         call = sim.call()
-        shop, found, odd, broken = answers(call)
+        shop, found, _, odd, cart = answers(call)
         assert "[REDACTED]" in shop and KEY not in str(call.body)
         assert "src/shop.rs:2: cart();" in found and "a b/#c.rs:1: odd cart" in found
-        assert "odd cart" in odd and broken == "[failed to read `src/cart.rs`]"
+        assert "odd cart" in odd
+        assert (cart == "[failed to read `src/cart.rs`]") == (archive != 200)
         call.reply(CLEAN)
         assert sim.result()["result"]["status"] == "completed"
         asked = [path for path, _ in sim.gets]
-        # Each file is read once, and only at the commit under review.
-        assert len([p for p in asked if "/contents/" in p]) == 3
+        # Everything is read once, and only at the commit under review.
+        assert len([p for p in asked if "/contents/" in p]) == (1 if archive == 200 else 3)
+        assert [p for p in asked if "/tarball/" in p] == [f"/repos/demo/repo/tarball/{sim.sha}"]
         assert [p for p in asked if "/git/trees/" in p] == [
             f"/repos/demo/repo/git/trees/{sim.sha}?recursive=1"
         ]
