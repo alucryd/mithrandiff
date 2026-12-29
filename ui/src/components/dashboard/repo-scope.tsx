@@ -105,6 +105,11 @@ function Form({
             reviewer decides which files they fit. Off sends them to none.
           </p>
         </div>
+        {!isAdmin && (
+          <p className="text-sm">
+            {chosen.length ? "All are automatic, except:" : "All are automatic."}
+          </p>
+        )}
         {isAdmin && (
           <div className="flex max-w-xl flex-wrap items-center gap-2 text-sm">
             <span>Automatic:</span>
@@ -115,7 +120,11 @@ function Form({
             ))}
             {!detected?.length && (
               <span className="text-muted-foreground">
-                {detected ? "none found" : "could not read the repository"}
+                {!detected
+                  ? "could not read the repository"
+                  : scope.detected?.length
+                    ? "no others"
+                    : "none found"}
               </span>
             )}
           </div>
