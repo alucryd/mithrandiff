@@ -140,7 +140,8 @@ impl Comment {
     /// blocker, and an attacker does not wait for chance.
     pub(super) fn can_be_rare(&self) -> bool {
         self.severity == Severity::Warning
-            && !["security", SIMPLIFICATION].contains(&self.category.as_str())
+            && self.category != SIMPLIFICATION
+            && !sensitive(&self.category, &format!("{} {}", self.title, self.body))
     }
 }
 

@@ -224,6 +224,8 @@ impl Critic {
                 .all(|verdict| verdict.get("index").is_none());
         let mut kept = vec![false; drafts.len()];
         let mut plausible = vec![false; drafts.len()];
+        let mut proven = vec![false; drafts.len()];
+        let mut rare = vec![false; drafts.len()];
         let mut reasons = vec![String::new(); drafts.len()];
         for (position, verdict) in verdicts.iter().enumerate() {
             let index = &verdict["index"];
@@ -236,22 +238,22 @@ impl Critic {
                     .or_else(|| index.as_str()?.trim().parse().ok())
             };
             if let Some(i) = index
-                && let Some(comment) = drafts.get_mut(i)
+                && let Some(comment) = drafts.get(i)
             {
-                let rare = verdict["rare"] == true && comment.can_be_rare();
-                if rare {
-                    comment.severity = Severity::Suggestion;
-                }
-                kept[i] |= match rare {
-                    true => verdict["evidence"] == "proven",
-                    false => keep(verdict, comment),
-                };
+                kept[i] |= keep(verdict, comment);
+                rare[i] |= verdict["rare"] == true && comment.can_be_rare();
+                proven[i] |= verdict["evidence"] == "proven";
                 plausible[i] |= verdict["evidence"] == "plausible";
                 let grade = verdict["evidence"].as_str().unwrap_or("dropped");
                 let reason = verdict["reason"].as_str().unwrap_or_default().trim();
                 let reason = format!("{grade}: {reason}");
                 reasons[i] = shorten(reason.trim_end_matches(": "), 500);
             }
+        }
+        // Afterwards, as a model may give several verdicts on one.
+        for (i, comment) in drafts.iter_mut().enumerate().filter(|(i, _)| rare[*i]) {
+            comment.severity = Severity::Suggestion;
+            kept[i] = proven[i];
         }
         if self.show_unverified {
             let plausible = drafts
@@ -366,7 +368,28 @@ mod tests {
         // Those have a limit of their own, and are not about what can go wrong.
         let simpler = comment("s", "simplification", Severity::Warning, false);
         assert_eq!(rare(strict, "proven", vec![simpler]), ["s", ""]);
-        let hole = comment("h", "security", Severity::Warning, false);
-        assert_eq!(rare(strict, "proven", vec![hole]), ["h", ""]);
+        let holes = vec![
+            comment("h", "Security", Severity::Warning, false),
+            comment("insecure", "bug", Severity::Warning, false),
+        ];
+        assert_eq!(rare(strict, "proven", holes), ["h insecure", ""]);
+    }
+
+    #[test]
+    fn several_verdicts_do_not_replace_proof() {
+        let verdicts = [
+            serde_json::json!({"index":0,"evidence":"plausible","rare":true}),
+            serde_json::json!({"index":0,"keep":true}),
+        ];
+        for order in [[0, 1], [1, 0]] {
+            let reply = serde_json::json!({"verdicts":order.map(|i: usize| &verdicts[i])});
+            let mut outcome = Outcome {
+                comments: vec![comment("a", "bug", Severity::Warning, false)],
+                ..Outcome::default()
+            };
+            let critic = Critic::new(&Config::default());
+            critic.apply(&reply.to_string(), &mut outcome).unwrap();
+            assert!(outcome.comments.is_empty());
+        }
     }
 }
