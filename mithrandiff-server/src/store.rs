@@ -1406,8 +1406,8 @@ async fn count_patterns(tx: &mut Transaction, owner: &str, repo: &str) -> Result
         .query_as(
             "SELECT comment_category, comment_path, signal='rejected' FROM \
          (SELECT * FROM feedback_events WHERE owner=$1 AND repo=$2 \
-         AND signal IN ('rejected','accepted') \
-         ORDER BY created_at DESC LIMIT 2000) recent",
+         AND signal IN ('rejected','accepted') AND comment_category NOT IN ('','unknown') \
+         ORDER BY created_at DESC, id DESC LIMIT 2000) recent",
         )
         .bind(owner)
         .bind(repo)
@@ -1443,7 +1443,8 @@ async fn count_patterns(tx: &mut Transaction, owner: &str, repo: &str) -> Result
             .iter()
             .any(|r| r.category == category && r.pattern == pattern)
         {
-            tx.query("DELETE FROM rules WHERE id=$1")
+            // An admin may have just approved it.
+            tx.query("DELETE FROM rules WHERE id=$1 AND state='suggested'")
                 .bind(id)
                 .execute()
                 .await
