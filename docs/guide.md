@@ -157,12 +157,19 @@ without a check. The local `conclusion` describes the intended result.
   Inspect `check_error` and stderr if GitHub did not confirm a check update.
 - Mithrandiff suppresses a finding matching an open bot thread by path,
   anchor, severity and title. The model also sees the 30 latest open and the 30 latest
-  resolved findings of the pull request, and is told not to raise them again.
+  resolved findings of the pull request, and is told not to raise them again. The security pass
+  and the search for simpler code see them too.
+- `@mithrandiff reject: <reason>` also tells the model why, so that it does not come back with the
+  same problem in other words. The reason only counts from people who may use `reject`, and
+  while the thread is resolved. The model sees its first 400 characters, as a quote. Forgejo has
+  no reasons.
 - After a push, Mithrandiff reviews the whole diff again, but tells the model which lines are
   new since the last complete review, so that it looks closely at those and at what they
   can break. This needs the shared database. After a rebase, or if somebody asks with
   `@mithrandiff review`, nothing is marked and everything gets the same attention. The step
   "Reading the pull request" in the timeline says which of the two it was.
+- Such a review of a push only posts warnings and blockers with a confidence of at least 0.8, and does
+  not look for simpler code. `@mithrandiff review` asks for everything again.
 - The model reads the pull request's description, and is told not to report a choice or
   limitation it states. It still reports security problems and code that does something
   else. The security pass and the self-check do not see the description.
@@ -676,7 +683,7 @@ It uses the same database as the dashboard and works without the dashboard pages
 - A learning is a [rule](#guide-reviews) of one repository. Rules for all repositories
   are only in the dashboard. Rejecting a learning and disabling it are the same.
 - `list_review_logs` shows no hops for reviews made by Rust, because it does not
-  record them.
+  record them. `steps` has the time, tokens and model of each part of a review.
 
 ### Over standard input and output
 

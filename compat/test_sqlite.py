@@ -63,6 +63,8 @@ def test_local_dashboard(mithrandiff, tmp_path, serve, pages):  # noqa: F811
         assert client.get("/api/rules").json()[0]["text"] == "Check docs"
         review = client.get("/api/activity/demo/repo/1").json()["reviews"][0]
         assert review["steps"] and review["comments"][0]["path"] == "src/cart.rs"
+        (log,) = client.get("/api/repos/demo/repo/review-logs?failures_only=false").json()
+        assert log["steps"] == review["steps"]
 
 
 def test_an_older_database_is_updated(mithrandiff, tmp_path):

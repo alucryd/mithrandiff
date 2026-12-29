@@ -119,8 +119,11 @@ def test_a_later_review_knows_what_is_new(serve, database):  # noqa: F811
             call = sim.call()
             call.reply(clean)
             assert sim.result()["result"]["status"] == "completed"
+            instructions = "\n".join(m["content"] for m in call.body["messages"][:-1])
+            follow_ups.append("## This is a follow-up review" in instructions)
             return call.body["messages"][-1]["content"]
 
+        follow_ups = []
         first = prompt("opened")
         assert "last review" not in first and not any("/compare/" in p for p, _ in sim.gets)
         sim.sha = "b" * 40
@@ -138,6 +141,7 @@ def test_a_later_review_knows_what_is_new(serve, database):  # noqa: F811
         sim.since_status = 404
         sim.expected_error = "reviews demo/repo#7070 in full"
         assert prompt() == first
+        assert follow_ups == [False, True, False, False, False]
 
 
 def test_failed_chunk_is_retried_by_review_rest_after_a_restart(serve, database):  # noqa: F811

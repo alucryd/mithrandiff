@@ -962,7 +962,7 @@ impl Target<'_> {
                 reviewThreads(first:100,after:$cursor){
                     pageInfo{hasNextPage endCursor}
                     nodes{id isResolved isOutdated comments(first:1){nodes{id databaseId author{login} path line originalLine body}}
-                        replies:comments(last:10){nodes{id author{__typename login ... on User{databaseId}} body}}}
+                        replies:comments(last:50){nodes{id author{__typename login ... on User{databaseId}} body}}}
                 }
             }}
         }"#;
@@ -991,6 +991,7 @@ impl Target<'_> {
                     continue;
                 }
                 let mut replies = vec![];
+                let mut said = vec![];
                 for reply in thread["replies"]["nodes"].as_array().into_iter().flatten() {
                     let text = reply["body"].as_str().unwrap_or_default();
                     if is_reply(text) {
@@ -1006,12 +1007,14 @@ impl Target<'_> {
                             id,
                             ..Actor::default()
                         };
+                        said.push((actor.clone(), text.to_owned()));
                         replies.push((actor, text.to_owned()));
                     }
                 }
                 threads.push(Thread {
                     comment: first["databaseId"].as_u64().unwrap_or_default(),
                     replies,
+                    said,
                     id: thread["id"].as_str().unwrap_or_default().into(),
                     root: first["id"].as_str().unwrap_or_default().into(),
                     resolved: thread["isResolved"] != false,
@@ -1067,6 +1070,8 @@ pub(crate) struct Thread {
     pub comment: u64,
     /// What people wrote since our last answer.
     pub replies: Vec<(Actor, String)>,
+    /// Everything that people wrote, also before that. Empty on Forgejo.
+    pub said: Vec<(Actor, String)>,
     pub resolved: bool,
     pub outdated: bool,
     pub path: String,

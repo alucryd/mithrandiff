@@ -81,6 +81,7 @@ pub(super) fn describe(file: &File) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::review::{Config, Pass, Plan, Severity, findings::minimum};
 
     #[test]
     fn only_names_new_places_in_the_diff() {
@@ -107,5 +108,23 @@ mod tests {
         );
         assert!(said[1].as_ref().unwrap().starts_with("Nothing here"));
         assert_eq!(said[2], None);
+    }
+
+    /// Its findings are all suggestions, which would be thrown away.
+    #[test]
+    fn follow_ups_do_not_look_for_simpler_code() {
+        let has_quality = |round| {
+            let mut config = Config {
+                round,
+                ..Config::default()
+            };
+            config.review.quality_pass = true;
+            assert_eq!(minimum(&config) == Severity::Warning, round > 1);
+            let diff = "--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-x\n+y\n";
+            let plan = Plan::prepare(diff, config, |s| s.len() / 4).unwrap();
+            plan.passes().iter().any(|(pass, _)| *pass == Pass::Quality)
+        };
+        assert!(has_quality(1));
+        assert!(!has_quality(2));
     }
 }

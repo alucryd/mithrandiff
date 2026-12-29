@@ -736,19 +736,46 @@ async fn since(shared: &Shared, target: &Target<'_>) -> Result<Option<Since>> {
 
 /// What the model is told not to raise again. With a personal token, the badge
 /// separates our findings from comments that person wrote.
-fn earlier(threads: Vec<Thread>) -> Vec<Earlier> {
+async fn earlier(shared: &Shared, target: &Target<'_>, threads: Vec<Thread>) -> Vec<Earlier> {
     let ours = threads
         .into_iter()
         .filter(|t| delivery::severity(&t.body).is_some());
+    let mut found = vec![];
+    let mut allowed = HashMap::new();
     // The code under an open but outdated one changed, so look again.
-    ours.filter(|t| t.resolved || !t.outdated)
-        .map(|t| Earlier {
+    for t in ours.filter(|t| t.resolved || !t.outdated) {
+        let mut rejected = None;
+        // Who opened a thread again took its rejection back.
+        for (actor, text) in t.said.iter().rev().filter(|_| t.resolved) {
+            let Some(reason) = command::rejection(text, &shared.names(text).await) else {
+                continue;
+            };
+            // Whoever may not reject a finding must not silence it with a reason either.
+            if !allowed.contains_key(&actor.login) {
+                let may = command::may_reject(shared, target, actor).await;
+                let may = may.unwrap_or_else(|reason| {
+                    eprintln!(
+                        "Mithrandiff ignores a rejection by {}: {reason}",
+                        actor.login
+                    );
+                    false
+                });
+                allowed.insert(actor.login.clone(), may);
+            }
+            if allowed[&actor.login] {
+                rejected = Some(reason);
+                break;
+            }
+        }
+        found.push(Earlier {
             path: t.path,
             line: t.line,
             body: t.body,
             resolved: t.resolved,
-        })
-        .collect()
+            rejected,
+        });
+    }
+    found
 }
 
 /// The rules for what this pull request changes.
@@ -879,6 +906,8 @@ async fn analyze(
         });
     }
     if cfg.since.is_some() {
+        // Only warnings and blockers from now on, or a pull request is never done.
+        cfg.round = 2;
         reading.note("Marked what is new since the last complete review".into());
     }
     let mut plan = Plan::prepare(&diff, cfg, |s| s.chars().count() / 4)?;
@@ -939,7 +968,7 @@ async fn analyze(
     // After that, so that threads it just closed count as resolved.
     if !plan.selected().is_empty() {
         match target.all_threads().await {
-            Ok(threads) => plan.set_earlier(earlier(threads)),
+            Ok(threads) => plan.set_earlier(earlier(shared, target, threads).await),
             Err(reason) => eprintln!(
                 "Mithrandiff earlier findings not loaded for {}#{}: {reason}",
                 pr.repo, pr.number
