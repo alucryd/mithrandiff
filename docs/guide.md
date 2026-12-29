@@ -249,22 +249,24 @@ Rules and conventions come on top of `llm.max_context_tokens`, so leave room for
 
 ### Rules for a technology
 
-A rule can be only for DataWeave, dbt, MuleSoft or Rust, in every repository or in one. A
-review gets it if it changes a file of that technology:
+A rule can be only for some of about 60 languages, frameworks and tools, in every repository
+or in one. A review gets it if it changes a file of one of them. Files can belong to several:
 
-| Technology | Files |
-|---|---|
-| dbt | Everything in a folder with `dbt_project.yml`, and below |
-| MuleSoft | Everything in a folder with `mule-artifact.json`, and below |
-| DataWeave | `.dwl` files, and XML files of a MuleSoft project |
-| Rust | `.rs` files and `Cargo.toml` |
+| Technologies | Files | Examples |
+|---|---|---|
+| Languages and file formats | By extension or name | Rust: `.rs` files and `Cargo.toml`. GitHub Actions: `.github/workflows` and `action.yml` |
+| Whole projects: dbt, MuleSoft, Helm, Android | Everything in the folder of a known file, and below | dbt: `dbt_project.yml` |
+| Frameworks such as Rails, Django or Next.js | Files of its languages in such a folder | Rails: Ruby and templates next to `bin/rails` |
+
+[`technologies.json`](../mithrandiff-core/src/technologies.json) has the complete list.
+Frameworks that only show in the contents of a file, such as Spring, are not in it.
 
 Mithrandiff looks for these folders in the base branch and in the pull request itself. The
-**Scope** tab of a repository shows what it found in the default branch, where an admin can
-also turn a technology on or off. On sends its rules to every review, marked with the
+**Scope** tab of a repository shows what it found in the default branch. An admin can add a
+technology there to turn it on or off. On sends its rules to every review, marked with the
 technology they are for, and the model decides which files they fit. Off sends them to none.
 If the files cannot be listed, stderr says so, and the review gets the rules of every
-technology that is not turned off, except Rust, which needs no list.
+technology that depends on a folder and is not turned off. The others need no list.
 
 MCP clients can limit a rule too, with `technologies` in `create_learning`.
 
@@ -579,7 +581,7 @@ admins, looks for problems in the code that is already there.
 The Activity page starts with everything that waits or runs: reviews, index runs, answers to
 comments and lessons from merges. Each has a line with its current step, for example
 "Reviewing, part 1 of 2", and the model requests, tokens, files read and time so far. It
-refreshes every three seconds.
+refreshes every three seconds. When a review ends, the graph and the table below reload too.
 
 - Several steps can be active, as the security pass runs alongside the review.
 - A review that waits for `max_concurrent_reviews` or `model_slots` is listed as waiting.

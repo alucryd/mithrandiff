@@ -1,10 +1,11 @@
-import { ChevronLeft, Loader2, Trash2 } from "lucide-react"
+import { ChevronLeft, Loader2, Trash2, X } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
 
+import { AddTechnology } from "@/components/dashboard/add-technology"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Checkbox } from "@/components/ui/checkbox"
 import { ConfirmButton } from "@/components/ui/confirm-button"
 import { Input } from "@/components/ui/input"
 import {
@@ -17,7 +18,7 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/sonner"
 import { useDocumentTitle } from "@/lib/hooks"
-import { api, TECHNOLOGIES } from "@/lib/api"
+import { api, technologyLabel } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { splitRepoKey } from "@/lib/repo-key"
 
@@ -201,22 +202,25 @@ export function RuleFormPage() {
 
               <div className="space-y-2">
                 <p className="text-sm font-medium">Only for (optional)</p>
-                <div className="flex flex-wrap gap-4">
-                  {TECHNOLOGIES.map(({ name, label }) => (
-                    <label key={name} className="flex items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={technologies.includes(name)}
-                        onCheckedChange={(on) =>
-                          setTechnologies((all) =>
-                            on === true
-                              ? [...all, name]
-                              : all.filter((one) => one !== name),
-                          )
+                <div className="flex flex-wrap items-center gap-2">
+                  {technologies.map((name) => (
+                    <Badge key={name} variant="secondary">
+                      {technologyLabel(name)}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${technologyLabel(name)}`}
+                        onClick={() =>
+                          setTechnologies((all) => all.filter((one) => one !== name))
                         }
-                      />
-                      {label}
-                    </label>
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </Badge>
                   ))}
+                  <AddTechnology
+                    taken={technologies}
+                    onAdd={(name) => setTechnologies((all) => [...all, name])}
+                  />
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Reviews that change none of these leave the rule out. Without a

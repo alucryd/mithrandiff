@@ -24,7 +24,7 @@ use crate::{
 use mithrandiff_core::{
     review::{Earlier, Plan, Since, cap, release_notes, summarize, without_thoughts},
     scheduler::{Action, Event, PullRequest, RunId, Scheduler},
-    technology::Projects,
+    technology::{Projects, has_projects},
 };
 use serde_json::{Value, json};
 use std::{
@@ -768,8 +768,8 @@ async fn applicable(
 ) -> Vec<String> {
     let changed = plan.selected();
     let mut wanted = rules.iter().flat_map(|(_, only)| names(only));
-    // Rust files are known by their names.
-    let search = wanted.any(|name| name != "rust" && !decided.contains_key(&name));
+    // Files of the others are known by their names.
+    let search = wanted.any(|name| has_projects(&name) && !decided.contains_key(&name));
     let mut listed = BTreeSet::new();
     let mut unknown = search && !changed.is_empty();
     // From the base, so that a pull request cannot remove a marker to avoid the rules.
@@ -815,7 +815,9 @@ pub(crate) fn matching(
     let applies = |name: &String| match decided.get(name) {
         Some(&on) => on,
         // Better a rule too many, as the model reads what it is for.
-        None => unknown && name != "rust" || changed.iter().any(|path| projects.uses(name, path)),
+        None => {
+            unknown && has_projects(name) || changed.iter().any(|path| projects.uses(name, path))
+        }
     };
     let rules = rules.into_iter().filter_map(|(text, only)| {
         if only.is_empty() {

@@ -611,7 +611,7 @@ def test_shows_what_is_running(serve, clean, pages):  # noqa: F811
         sim.webhook(2)
         works = running(admin, ("review", 1, ["review"]), ("review", 2, ["waiting"]))
         assert works[0]["owner"] == "demo" and works[0]["pr_title"]
-        assert works[1]["pr_title"] is None
+        assert works[1]["pr_title"] is None and works[0]["id"] != works[1]["id"]
         first.reply(status=500)
         again = sim.call()
         step = running(admin, ("review", 1, ["review"]), ("review", 2, ["waiting"]))[0]["steps"][-1]
@@ -965,11 +965,11 @@ def test_scope_of_a_repository(serve, history, clean, pages):  # noqa: F811
     saved = {"exclude_patterns": ["tests/*.xml", "*.snap"], "technologies": {"rust": False}}
     with serve(database=url, pages=pages) as sim, rust_client(sim)() as admin:
         sign_in(admin)
-        sim.files = {"finance/dbt_project.yml": "", "a.rs": ""}
+        sim.files = {"finance/dbt_project.yml": "", "finance/a.sql": "", "a.rs": ""}
         assert admin.get(path).json() == {
             "exclude_patterns": [],
             "technologies": {},
-            "detected": ["dbt", "rust"],
+            "detected": ["dbt", "rust", "sql"],
         }
         assert admin.put(path, json=wanted).json() == saved
         sim.branch_status = 500
