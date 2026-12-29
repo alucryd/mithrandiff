@@ -282,6 +282,7 @@ export interface StepModel {
 
 /** A review, an index run or an answer that is waiting or running. */
 export interface WorkModel {
+  id: number
   kind: "review" | "index" | "answer" | "learning" | "analysis"
   owner: string
   repo: string

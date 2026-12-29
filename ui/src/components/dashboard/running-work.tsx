@@ -53,10 +53,10 @@ export function RunningWork({ onReviewEnd }: { onReviewEnd: () => void }) {
         <p className="text-sm text-muted-foreground">{works ? "Nothing right now." : "Loading…"}</p>
       ) : (
         <ul className="themed-scrollbar max-h-32 space-y-1.5 overflow-y-auto text-sm">
-          {works.map((work, i) => {
+          {works.map((work) => {
             const running = work.steps.some((step) => step.active && step.name !== "waiting")
             return (
-              <li key={i} className="flex min-w-0 items-center gap-2">
+              <li key={work.id} className="flex min-w-0 items-center gap-2">
                 <span
                   aria-hidden
                   className={`h-2 w-2 shrink-0 rounded-full ${running ? "animate-pulse bg-green-500" : "bg-muted-foreground"}`}

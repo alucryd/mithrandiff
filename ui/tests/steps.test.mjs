@@ -25,12 +25,10 @@ test("describes running work in one line", () => {
 })
 
 test("notices that a review ended", () => {
-  const review = (pr_number, duration_ms, kind = "review") =>
-    ({ kind, owner: "demo", repo: "repo", pr_number, duration_ms })
-  assert.equal(reviewEnded([], [review(1, 0)]), false)
-  assert.equal(reviewEnded([review(1, 5000)], [review(1, 8000), review(2, 0)]), false)
-  assert.equal(reviewEnded([review(1, 5000), review(2, 0)], [review(2, 3000)]), true)
+  const work = (id, kind = "review") => ({ id, kind, owner: "demo", repo: "repo", pr_number: 1 })
+  assert.equal(reviewEnded([], [work(1)]), false)
+  assert.equal(reviewEnded([work(1)], [work(1), work(2)]), false)
   // The next review of the same pull request already runs.
-  assert.equal(reviewEnded([review(1, 5000)], [review(1, 1000)]), true)
-  assert.equal(reviewEnded([review(1, 5000, "answer")], []), false)
+  assert.equal(reviewEnded([work(1)], [work(2)]), true)
+  assert.equal(reviewEnded([work(1, "answer")], []), false)
 })

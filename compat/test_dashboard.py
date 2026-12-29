@@ -611,7 +611,7 @@ def test_shows_what_is_running(serve, clean, pages):  # noqa: F811
         sim.webhook(2)
         works = running(admin, ("review", 1, ["review"]), ("review", 2, ["waiting"]))
         assert works[0]["owner"] == "demo" and works[0]["pr_title"]
-        assert works[1]["pr_title"] is None
+        assert works[1]["pr_title"] is None and works[0]["id"] != works[1]["id"]
         first.reply(status=500)
         again = sim.call()
         step = running(admin, ("review", 1, ["review"]), ("review", 2, ["waiting"]))[0]["steps"][-1]
