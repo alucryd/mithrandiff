@@ -421,7 +421,7 @@ export function ActivityPage() {
       selected
         ? api.getActivityDetail(selected.owner, selected.repo, selected.pr_number)
         : Promise.resolve(null),
-    [selected?.owner, selected?.repo, selected?.pr_number],
+    [selected?.owner, selected?.repo, selected?.pr_number, refreshKey],
   )
 
   const events = useMemo(() => activity?.events ?? [], [activity?.events])
