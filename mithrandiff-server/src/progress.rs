@@ -4,10 +4,10 @@ use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 use std::{
     sync::{
-        Arc, Mutex, OnceLock, Weak,
-        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc, LazyLock, Mutex, OnceLock, Weak,
+        atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 #[derive(Default, Serialize)]
@@ -177,6 +177,8 @@ fn millis(time: Duration) -> u64 {
 
 /// A review, an index run or an answer that is waiting or running.
 pub(crate) struct Work {
+    /// Tells two runs for the same pull request apart, also after a restart.
+    id: u64,
     kind: &'static str,
     repo: String,
     number: Option<u64>,
@@ -202,7 +204,10 @@ impl Board {
     }
 
     pub fn add(&self, kind: &'static str, repo: &str, number: Option<u64>) -> Arc<Work> {
+        static NEXT: LazyLock<AtomicU64> =
+            LazyLock::new(|| AtomicU64::new(UNIX_EPOCH.elapsed().map_or(1, millis)));
         let work = Arc::new(Work {
+            id: NEXT.fetch_add(1, Relaxed),
             kind,
             repo: repo.into(),
             number,
@@ -225,7 +230,7 @@ impl Board {
         let board = self.0.lock().unwrap();
         let works = board.iter().filter_map(Weak::upgrade).map(|work| {
             let (owner, repo) = work.repo.rsplit_once('/').unwrap_or(("", &work.repo));
-            json!({"kind":work.kind,"owner":owner,"repo":repo,"pr_number":work.number,
+            json!({"id":work.id,"kind":work.kind,"owner":owner,"repo":repo,"pr_number":work.number,
                 "pr_title":work.title.get(),"duration_ms":millis(work.begun.elapsed()),
                 "steps":work.usage.steps(admin),"done":work.done.load(Relaxed),
                 "total":work.total.load(Relaxed)})

@@ -10,7 +10,7 @@ import {
   Search,
   X,
 } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Area, AreaChart, CartesianGrid, XAxis } from "recharts"
 
 import { ReviewSteps } from "@/components/dashboard/review-steps"
@@ -339,9 +339,12 @@ export function ActivityPage() {
   // content doesn't vanish before the panel finishes sliding out.
   const [selected, setSelected] = useState<PRGroup | null>(null)
   const [panelOpen, setPanelOpen] = useState(false)
+  // Each opening loads the timeline again, as a review may have ended since.
+  const [openings, setOpenings] = useState(0)
 
   const openDetail = (g: PRGroup) => {
     setSelected(g)
+    setOpenings((n) => n + 1)
     setPanelOpen(true)
   }
   const closeDetail = () => setPanelOpen(false)
@@ -383,6 +386,15 @@ export function ActivityPage() {
     return () => clearInterval(id)
   }, [ticking])
 
+  // A finished review belongs in the graph and the table. This waits for an open
+  // detail panel too.
+  const [stale, setStale] = useState(false)
+  const onReviewEnd = useCallback(() => setStale(true), [])
+  if (stale && !panelOpen) {
+    setStale(false)
+    setRefreshKey((k) => k + 1)
+  }
+
   const { data: timeseries, loading: chartLoading } = useAsync(
     () => (skipped ? Promise.resolve(null) : api.getTimeseries(period)),
     [skipped, period, refreshKey],
@@ -407,12 +419,16 @@ export function ActivityPage() {
   const activity = reviews.data
 
   // Full per-PR detail (reviews + comments + files + replies) for the panel.
-  const { data: detail, loading: detailLoading } = useAsync(
+  const {
+    data: detail,
+    loading: detailLoading,
+    error: detailError,
+  } = useAsync(
     () =>
       selected
         ? api.getActivityDetail(selected.owner, selected.repo, selected.pr_number)
         : Promise.resolve(null),
-    [selected?.owner, selected?.repo, selected?.pr_number],
+    [selected?.owner, selected?.repo, selected?.pr_number, openings],
   )
 
   const events = useMemo(() => activity?.events ?? [], [activity?.events])
@@ -554,7 +570,7 @@ export function ActivityPage() {
         </div>
       </div>
 
-      {!skipped && <RunningWork />}
+      {!skipped && <RunningWork onReviewEnd={onReviewEnd} />}
 
       {/* Top graph: reviews + issues found over time */}
       <Card className="shrink-0" hidden={skipped}>
@@ -957,7 +973,10 @@ export function ActivityPage() {
                   Timeline
                 </h3>
                 {(() => {
+                  // Data from before stays while it loads again, or if that fails.
                   const matched =
+                    !detailLoading &&
+                    !detailError &&
                     detail &&
                     detail.owner === selected.owner &&
                     detail.pr_number === selected.pr_number &&
@@ -967,7 +986,11 @@ export function ActivityPage() {
                   if (!matched) {
                     return (
                       <div className="text-xs text-muted-foreground">
-                        {detailLoading ? "Loading timeline…" : "No timeline recorded."}
+                        {detailLoading
+                          ? "Loading timeline…"
+                          : detailError
+                            ? "Couldn't load the timeline."
+                            : "No timeline recorded."}
                       </div>
                     )
                   }

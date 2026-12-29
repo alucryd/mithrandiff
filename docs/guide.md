@@ -573,7 +573,7 @@ admins, looks for problems in the code that is already there.
 The Activity page starts with everything that waits or runs: reviews, index runs, answers to
 comments and lessons from merges. Each has a line with its current step, for example
 "Reviewing, part 1 of 2", and the model requests, tokens, files read and time so far. It
-refreshes every three seconds.
+refreshes every three seconds. When a review ends, the graph and the table below reload too.
 
 - Several steps can be active, as the security pass runs alongside the review.
 - A review that waits for `max_concurrent_reviews` or `model_slots` is listed as waiting.

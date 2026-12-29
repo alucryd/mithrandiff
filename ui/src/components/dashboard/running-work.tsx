@@ -2,26 +2,34 @@ import { useEffect, useState } from "react"
 
 import { Card } from "@/components/ui/card"
 import { api, type WorkModel } from "@/lib/api"
-import { workState } from "@/lib/steps"
+import { reviewEnded, workState } from "@/lib/steps"
 
 const REFRESH_MS = 3000
 
-/** Reviews, index runs and answers that are waiting or running. */
-export function RunningWork() {
+/** Reviews, index runs and answers that are waiting or running. `onReviewEnd` must be stable. */
+export function RunningWork({ onReviewEnd }: { onReviewEnd: () => void }) {
   const [works, setWorks] = useState<WorkModel[] | null>(null)
   const [error, setError] = useState(false)
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
     let closed = false
+    let before: WorkModel[] = []
+    let missed = false
     const load = async () => {
       // A tab in the background asks again once somebody looks at it.
-      if (!document.hidden) {
+      if (document.hidden) {
+        missed = true
+      } else {
         try {
           const running = await api.listRunning()
           if (!closed) {
             setWorks(running)
             setError(false)
+            // A review can start and end while nobody looks.
+            if (missed || reviewEnded(before, running)) onReviewEnd()
+            before = running
+            missed = false
           }
         } catch {
           if (!closed) setError(true)
@@ -34,7 +42,7 @@ export function RunningWork() {
       closed = true
       clearTimeout(timer)
     }
-  }, [])
+  }, [onReviewEnd])
 
   return (
     <Card className="shrink-0 gap-2 px-6 py-3" role="region" aria-label="In progress">
@@ -45,10 +53,10 @@ export function RunningWork() {
         <p className="text-sm text-muted-foreground">{works ? "Nothing right now." : "Loading…"}</p>
       ) : (
         <ul className="themed-scrollbar max-h-32 space-y-1.5 overflow-y-auto text-sm">
-          {works.map((work, i) => {
+          {works.map((work) => {
             const running = work.steps.some((step) => step.active && step.name !== "waiting")
             return (
-              <li key={i} className="flex min-w-0 items-center gap-2">
+              <li key={work.id} className="flex min-w-0 items-center gap-2">
                 <span
                   aria-hidden
                   className={`h-2 w-2 shrink-0 rounded-full ${running ? "animate-pulse bg-green-500" : "bg-muted-foreground"}`}
