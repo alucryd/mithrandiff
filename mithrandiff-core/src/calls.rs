@@ -9,18 +9,25 @@ use tree_sitter::{Node, Parser};
 pub struct Crates(BTreeMap<String, String>);
 
 impl Crates {
-    pub fn new<'a>(paths: impl IntoIterator<Item = &'a str>) -> Self {
+    /// A crate that is the whole repository has its name.
+    pub fn new<'a>(repo: &str, paths: impl IntoIterator<Item = &'a str>) -> Self {
         let sources = paths.into_iter().filter(|path| path.ends_with(".rs"));
         let folders: BTreeSet<_> = sources
-            .filter_map(|path| Some(path.rsplit_once("/src/")?.0))
+            .filter_map(|path| match path.rsplit_once("/src/") {
+                Some((folder, _)) => Some(folder),
+                None => path.starts_with("src/").then_some(""),
+            })
             .collect();
         let mut found = BTreeMap::new();
         for folder in folders {
-            let name = folder.rsplit('/').next().unwrap_or(folder);
+            let place = if folder.is_empty() { repo } else { folder };
+            let name = place.rsplit('/').next().unwrap_or(place);
+            let source = format!("{folder}/src");
+            let source = source.trim_start_matches('/');
             found
                 .entry(name.replace('-', "_"))
                 .and_modify(String::clear)
-                .or_insert_with(|| format!("{folder}/src"));
+                .or_insert_with(|| source.to_owned());
         }
         // Two folders with one name say nothing.
         found.retain(|_, folder| !folder.is_empty());
@@ -33,17 +40,43 @@ impl Crates {
 struct Item {
     root: String,
     path: Vec<String>,
+    /// Reached by the name of its crate, so it starts at `lib.rs`.
+    library: bool,
+}
+
+/// Splits a file without its extension into the source folder of its crate and the path in
+/// it, which is empty for a file that is a crate of its own.
+fn split(file: &str) -> (&str, &str) {
+    let after = |folder: &str| {
+        let inside = file.rfind(&format!("/{folder}/")).map(|at| at + 1);
+        let at = inside.or_else(|| file.starts_with(&format!("{folder}/")).then_some(0));
+        at.map(|at| at + folder.len())
+    };
+    if let Some(end) = after("src/bin") {
+        // `src/bin/tool.rs`, or a folder with a `main.rs`.
+        return match file[end + 1..].find('/') {
+            Some(folder) => file.split_at(end + 1 + folder),
+            None => (&file[..end], ""),
+        };
+    }
+    if let Some(end) = after("src") {
+        return file.split_at(end);
+    }
+    let Some(end) = ["tests", "benches", "examples"].into_iter().find_map(after) else {
+        return file.rsplit_once('/').unwrap_or(("", file));
+    };
+    match file[end + 1..].strip_suffix("/main") {
+        Some(folder) => (&file[..end + 1 + folder.len()], ""),
+        None if file[end + 1..].contains('/') => file.split_at(end),
+        None => (&file[..end], ""),
+    }
 }
 
 impl Item {
     /// The module of a file.
     fn module(file: &str) -> Self {
         let file = file.strip_suffix(".rs").unwrap_or(file);
-        let (root, rest) = match file.rfind("/src/") {
-            Some(at) => file.split_at(at + 4),
-            None if file.starts_with("src/") => file.split_at(3),
-            None => file.rsplit_once('/').unwrap_or(("", file)),
-        };
+        let (root, rest) = split(file);
         let mut path: Vec<String> = rest
             .split('/')
             .filter(|part| !part.is_empty())
@@ -54,7 +87,11 @@ impl Item {
             path.pop();
         }
         let root = root.into();
-        Self { root, path }
+        Self {
+            root,
+            path,
+            library: false,
+        }
     }
 
     fn join(&self, path: &[String]) -> Self {
@@ -94,12 +131,16 @@ impl Token<'_> {
 
 struct File<'a> {
     source: &'a str,
+    /// Where this file's own module can be.
+    own: [String; 2],
     crates: &'a Crates,
     /// Modules in files of their own that this one declares.
     children: HashSet<&'a str>,
     imports: HashMap<String, Item>,
     /// Modules from which everything is imported.
     globs: Vec<Item>,
+    /// Functions that a plain name can mean here.
+    functions: HashSet<&'a str>,
     /// Whether another file can see it, by name.
     defined: BTreeMap<&'a str, bool>,
     symbols: Vec<Symbol>,
@@ -109,7 +150,8 @@ struct File<'a> {
 
 impl<'a> File<'a> {
     fn text(&self, node: Node) -> &'a str {
-        &self.source[node.byte_range()]
+        let text = &self.source[node.byte_range()];
+        text.strip_prefix("r#").unwrap_or(text)
     }
 
     fn name(&self, node: Node) -> Option<&'a str> {
@@ -143,8 +185,11 @@ impl<'a> File<'a> {
                     return Some(item.join(rest));
                 }
                 let root = self.crates.0.get(name)?.clone();
-                let path = rest.to_vec();
-                Some(Item { root, path })
+                Some(Item {
+                    root,
+                    path: rest.to_vec(),
+                    library: true,
+                })
             }
         }
     }
@@ -154,6 +199,14 @@ impl<'a> File<'a> {
             return;
         };
         for file in files(&item.root, module) {
+            let wrong = if item.library {
+                module.is_empty() && file.ends_with("main.rs")
+            } else {
+                self.own.contains(&file)
+            };
+            if wrong {
+                continue;
+            }
             self.used.insert((from.into(), file, name.clone()));
         }
     }
@@ -170,8 +223,8 @@ impl<'a> File<'a> {
             return self.link(from, item);
         };
         let mut method = Item {
-            root: item.root.clone(),
             path: module.to_vec(),
+            ..item.clone()
         };
         method.path.push(name.clone());
         self.link(from, &method);
@@ -186,7 +239,9 @@ impl<'a> File<'a> {
             return;
         }
         let words = |text: &str| -> Vec<String> {
-            let parts = text.split("::").map(|part| part.trim().to_owned());
+            let parts = text
+                .split("::")
+                .map(|part| part.trim().trim_start_matches("r#").to_owned());
             parts.filter(|part| !part.is_empty()).collect()
         };
         let path = |field| match node.child_by_field_name(field) {
@@ -237,7 +292,7 @@ impl<'a> File<'a> {
         let Some(name) = self.name(node) else {
             return;
         };
-        let public = kind == "macro" || is_public(node);
+        let public = kind == "macro" || self.is_public(node);
         *self.defined.entry(name).or_default() |= public;
         let end = node.child_by_field_name("body").or_else(|| {
             let value = node.child_by_field_name("value");
@@ -260,6 +315,39 @@ impl<'a> File<'a> {
         });
     }
 
+    /// The imports in a function. Those hold for the whole file here, which is enough.
+    fn inside(&mut self, function: Node<'a>) -> Vec<Node<'a>> {
+        let mut found = vec![];
+        let mut open = vec![function];
+        while let Some(node) = open.pop() {
+            match node.kind() {
+                "use_declaration" => found.push(node),
+                "function_item" => self.functions.extend(self.name(node)),
+                _ => {}
+            }
+            open.extend(node.named_children(&mut node.walk()));
+        }
+        found
+    }
+
+    fn is_public(&self, node: Node) -> bool {
+        node.children(&mut node.walk())
+            .any(|child| child.kind() == "visibility_modifier" && self.text(child) != "pub(self)")
+    }
+
+    /// Files that an import can mean.
+    fn imported(&self) -> BTreeSet<String> {
+        let mut found: BTreeSet<_> = self.used.iter().map(|(_, file, _)| file.clone()).collect();
+        for item in self.imports.values().chain(&self.globs) {
+            found.extend(files(&item.root, &item.path));
+            // A function or type is in the module before it, and a variant in the one before that.
+            for outer in item.path.len().saturating_sub(2)..item.path.len() {
+                found.extend(files(&item.root, &item.path[..outer]));
+            }
+        }
+        found
+    }
+
     /// Every token in a node, and the names it gives to variables.
     fn tokens(&self, node: Node<'a>) -> (Vec<Token<'a>>, HashSet<&'a str>) {
         let mut tokens = vec![];
@@ -276,6 +364,10 @@ impl<'a> File<'a> {
                     variables.insert(token.text);
                 }
                 tokens.push(token);
+                continue;
+            }
+            // Already read as an import.
+            if node.kind() == "use_declaration" {
                 continue;
             }
             let pattern = node.child_by_field_name("pattern").map(|n| n.id());
@@ -315,7 +407,9 @@ impl<'a> File<'a> {
                 path.push(text(at + 1).into());
                 at += 2;
             }
-            if before == "'" || before == "::" {
+            // After `a::<T>`, and not at the start of `::a`.
+            let later = before == "::" && start > 1 && text(start - 2) == ">";
+            if matches!(before, "'" | "fn") || later {
                 continue;
             }
             if path.len() > 1 {
@@ -326,25 +420,20 @@ impl<'a> File<'a> {
             }
             let name = tokens[start].text;
             // As in `let now = now()`.
-            let called = text(at) == "(";
+            // Not macros, as those of the language would link to every such module.
+            let called = text(at) == "(" || text(at) == "::" && text(at + 1) == "<";
             if !called && (variables.contains(name) || text(at) == ":") {
                 continue;
             }
             if let Some(item) = self.imports.get(name).cloned() {
                 self.uses(from, &item);
-            } else if called && !variables.contains(name) && !self.defined.contains_key(name) {
+            } else if called && !variables.contains(name) && !self.functions.contains(name) {
                 for item in self.globs.clone() {
                     self.uses(from, &item.join(&path));
                 }
             }
         }
     }
-}
-
-fn is_public(node: Node) -> bool {
-    let mut children = node.walk();
-    node.children(&mut children)
-        .any(|child| child.kind() == "visibility_modifier")
 }
 
 /// Take the symbols and links of a Rust file from its code. The summary and the
@@ -361,23 +450,28 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
         return;
     };
     let module = Item::module(&file.path);
-    let own = files(&module.root, &module.path);
     let mut code = File {
         source: &file.content,
+        own: files(&module.root, &module.path),
         crates,
         children: HashSet::new(),
         imports: HashMap::new(),
         globs: vec![],
+        functions: HashSet::new(),
         defined: BTreeMap::new(),
         symbols: vec![],
         methods: HashSet::new(),
         used: BTreeSet::new(),
     };
     let mut imports = vec![];
+    // Those of the file come last, so they win.
+    let mut local = vec![];
     let mut bodies = vec![];
     let mut open = vec![(tree.root_node(), module)];
     while let Some((node, module)) = open.pop() {
         let mut test = false;
+        let methods = node.kind() == "declaration_list"
+            && node.parent().is_some_and(|n| n.kind() != "mod_item");
         for item in node.named_children(&mut node.walk()) {
             let kind = item.kind();
             if kind == "attribute_item" {
@@ -405,6 +499,11 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
                 "function_item" | "const_item" | "static_item" => {
                     let function = kind == "function_item";
                     code.define(item, if function { "function" } else { "constant" });
+                    if function && !methods {
+                        code.functions.extend(code.name(item));
+                    }
+                    let uses = body.map(|body| code.inside(body)).unwrap_or_default();
+                    local.extend(uses.into_iter().map(|item| (item, module.clone())));
                     bodies.push((item, module.clone()));
                 }
                 "struct_item" | "union_item" => code.define(item, "struct"),
@@ -419,16 +518,19 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
             }
         }
     }
-    for (node, module) in imports {
+    for (node, module) in local.into_iter().chain(imports) {
         if let Some(argument) = node.child_by_field_name("argument") {
-            code.import(argument, &[], &module, is_public(node), 0);
+            code.import(argument, &[], &module, code.is_public(node), 0);
         }
     }
     for (node, module) in bodies {
         code.read(node, &module);
     }
 
-    let last = |name: &str| name.rsplit(['.', ':']).next().unwrap_or(name).to_owned();
+    let last = |name: &str| {
+        let name = name.rsplit(['.', ':']).next().unwrap_or(name);
+        name.trim_start_matches("r#").to_owned()
+    };
     let told: BTreeMap<_, _> = std::mem::take(&mut about.symbols)
         .into_iter()
         .map(|symbol| (last(&symbol.name), symbol.description))
@@ -449,17 +551,19 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
     let kept = kept
         .filter(|(from, _, to)| code.methods.contains(&**to) && code.defined.contains_key(&**from));
     about.calls = kept.collect();
+    // The model knows which of the files it can be exists, but also invents some.
+    let imported = code.imported();
+    about.imports.retain(|path| imported.contains(path));
     about.calls.append(&mut code.used);
-    about
-        .calls
-        .retain(|(_, path, _)| *path != file.path && !own.contains(path));
+    about.calls.retain(|(_, path, _)| *path != file.path);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const PATHS: [&str; 4] = [
+    const PATHS: [&str; 5] = [
+        "src/lib.rs",
         "app/src/main.rs",
         "my-lib/src/lib.rs",
         "x/a/src/lib.rs",
@@ -471,7 +575,7 @@ mod tests {
             path: path.into(),
             content: content.into(),
         };
-        correct(&file, &mut about, &Crates::new(PATHS));
+        correct(&file, &mut about, &Crates::new("me/whole", PATHS));
         about
     }
 
@@ -553,6 +657,62 @@ mod tests {
     }
 
     #[test]
+    fn knows_where_crates_start() {
+        let code = "mod help; fn f() { help::go(); crate::other::go(); whole::cart::add(); }";
+        for (path, folder) in [
+            ("tests/f.rs", "tests"),
+            ("tests/f/main.rs", "tests/f"),
+            ("src/bin/f.rs", "src/bin"),
+            ("a/src/bin/f/main.rs", "a/src/bin/f"),
+            ("src/tests/mod.rs", "src"),
+        ] {
+            let inner = if path == "src/tests/mod.rs" {
+                "/tests"
+            } else {
+                ""
+            };
+            let mut found = links(path, code);
+            found.sort();
+            let mut expected = [
+                format!("f {folder}{inner}/help.rs go"),
+                format!("f {folder}/other.rs go"),
+                "f src/cart.rs add".into(),
+            ];
+            expected.sort();
+            assert_eq!(found, expected, "{path}");
+        }
+        // The program of a library uses it by its name.
+        let about = read(
+            "my-lib/src/main.rs",
+            "fn main() { my_lib::run(); crate::own(); }",
+            Summary::default(),
+        );
+        let lib = ("main".into(), "my-lib/src/lib.rs".into(), "run".into());
+        assert_eq!(about.calls, [lib].into());
+    }
+
+    #[test]
+    fn follows_imports_everywhere() {
+        let code = "use crate::glob::*; mod r#type;
+            impl S { fn far(&self) {} }
+            fn f() {
+                use crate::a::{b, c as d};
+                fn near() {}
+                d(); far(); wide::<u8>(); near(); r#type::go(); ::my_lib::go(); Thing::<u8>::b();
+            }";
+        assert_eq!(
+            links("src/m.rs", code),
+            [
+                "f my-lib/src/lib.rs go",
+                "f src/a.rs c",
+                "f src/glob.rs far",
+                "f src/glob.rs wide",
+                "f src/m/type.rs go",
+            ]
+        );
+    }
+
+    #[test]
     fn corrects_the_model() {
         let symbol = |name: &str| Symbol {
             name: name.into(),
@@ -562,6 +722,9 @@ mod tests {
         let call = |from: &str, to: &str| (from.into(), "src/x.rs".into(), to.into());
         let about = Summary {
             summary: "Kept".into(),
+            imports: ["src/x.rs", "src/y/mod.rs", "src/invented.rs"]
+                .map(Into::into)
+                .into(),
             symbols: ["Tool::run", "private", "invented"].map(symbol).into(),
             calls: [
                 call("Tool.run", "Store.save"),
@@ -571,10 +734,10 @@ mod tests {
             .into(),
             ..Summary::default()
         };
-        let code = "pub(crate) struct Tool;
+        let code = "use crate::{x::Store, y}; pub(crate) struct Tool;
             impl Tool { pub fn run(&self,
                 n: u8) -> u8 { self.store.save() } }
-            fn private() {} fn hidden() {} pub const N: u8 = 1;";
+            fn private() {} pub(self) fn hidden() {} pub const N: u8 = 1;";
         let found = read("src/a.rs", code, about.clone());
         let symbols = found.symbols.iter();
         let symbols: Vec<_> = symbols.map(|s| (&*s.signature, &*s.description)).collect();
@@ -589,6 +752,8 @@ mod tests {
         );
         assert_eq!(found.calls, [call("run", "save")].into());
         assert_eq!(found.summary, "Kept");
+        let real = ["src/x.rs", "src/y/mod.rs"].map(String::from);
+        assert_eq!(found.imports, real.into());
         // Neither broken code nor other languages.
         for (path, code) in [("src/a.rs", "fn {"), ("a.py", "x = 1")] {
             assert_eq!(read(path, code, about.clone()), about);
