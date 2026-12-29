@@ -160,8 +160,9 @@ without a check. The local `conclusion` describes the intended result.
   resolved findings of the pull request, and is told not to raise them again. The security pass
   and the search for simpler code see them too.
 - `@mithrandiff reject: <reason>` also tells the model why, so that it does not come back with the
-  same problem in other words. The reason only counts from owners, members and collaborators of
-  the repository. The model sees its first 400 characters, as a quote. Forgejo has no reasons.
+  same problem in other words. The reason only counts from people who may use `reject`, and
+  while the thread is resolved. The model sees its first 400 characters, as a quote. Forgejo has
+  no reasons.
 - After a push, Mithrandiff reviews the whole diff again, but tells the model which lines are
   new since the last complete review, so that it looks closely at those and at what they
   can break. This needs the shared database. After a rebase, or if somebody asks with

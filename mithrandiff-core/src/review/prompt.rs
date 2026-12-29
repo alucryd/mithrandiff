@@ -25,6 +25,8 @@ pub(crate) static REVIEW: LazyLock<Environment<'static>> = LazyLock::new(|| {
         .expect("valid embedded security template");
     env.add_template("quality", include_str!("templates/quality_review.jinja2"))
         .expect("valid embedded quality template");
+    env.add_template("earlier", include_str!("templates/earlier.jinja2"))
+        .expect("valid embedded section of earlier findings");
     env.add_template(
         "dependency",
         include_str!("templates/dependency_review.jinja2"),

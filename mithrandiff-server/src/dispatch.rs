@@ -736,16 +736,36 @@ async fn since(shared: &Shared, target: &Target<'_>) -> Result<Option<Since>> {
 
 /// What the model is told not to raise again. With a personal token, the badge
 /// separates our findings from comments that person wrote.
-async fn earlier(shared: &Shared, threads: Vec<Thread>) -> Vec<Earlier> {
+async fn earlier(shared: &Shared, target: &Target<'_>, threads: Vec<Thread>) -> Vec<Earlier> {
     let ours = threads
         .into_iter()
         .filter(|t| delivery::severity(&t.body).is_some());
     let mut found = vec![];
+    let mut allowed = HashMap::new();
     // The code under an open but outdated one changed, so look again.
     for t in ours.filter(|t| t.resolved || !t.outdated) {
         let mut rejected = None;
-        for text in &t.trusted {
-            rejected = command::rejection(text, &shared.names(text).await).or(rejected);
+        // Who opened a thread again took its rejection back.
+        for (actor, text) in t.said.iter().rev().filter(|_| t.resolved) {
+            let Some(reason) = command::rejection(text, &shared.names(text).await) else {
+                continue;
+            };
+            // Whoever may not reject a finding must not silence it with a reason either.
+            if !allowed.contains_key(&actor.login) {
+                let may = command::may_reject(shared, target, actor).await;
+                let may = may.unwrap_or_else(|reason| {
+                    eprintln!(
+                        "Mithrandiff ignores a rejection by {}: {reason}",
+                        actor.login
+                    );
+                    false
+                });
+                allowed.insert(actor.login.clone(), may);
+            }
+            if allowed[&actor.login] {
+                rejected = Some(reason);
+                break;
+            }
         }
         found.push(Earlier {
             path: t.path,
@@ -948,7 +968,7 @@ async fn analyze(
     // After that, so that threads it just closed count as resolved.
     if !plan.selected().is_empty() {
         match target.all_threads().await {
-            Ok(threads) => plan.set_earlier(earlier(shared, threads).await),
+            Ok(threads) => plan.set_earlier(earlier(shared, target, threads).await),
             Err(reason) => eprintln!(
                 "Mithrandiff earlier findings not loaded for {}#{}: {reason}",
                 pr.repo, pr.number
