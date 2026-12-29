@@ -962,11 +962,11 @@ def test_scope_of_a_repository(serve, history, clean, pages):  # noqa: F811
     saved = {"exclude_patterns": ["tests/*.xml", "*.snap"], "technologies": {"rust": False}}
     with serve(database=url, pages=pages) as sim, rust_client(sim)() as admin:
         sign_in(admin)
-        sim.files = {"finance/dbt_project.yml": "", "a.rs": ""}
+        sim.files = {"finance/dbt_project.yml": "", "finance/a.sql": "", "a.rs": ""}
         assert admin.get(path).json() == {
             "exclude_patterns": [],
             "technologies": {},
-            "detected": ["dbt", "rust"],
+            "detected": ["dbt", "rust", "sql"],
         }
         assert admin.put(path, json=wanted).json() == saved
         sim.branch_status = 500
