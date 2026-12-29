@@ -2965,6 +2965,10 @@ def test_endpoint_without_streaming(serve):
         call = sim.call()
         assert call.body["stream"] is True
         call.reply("private: stream_options is not allowed", status=422)
+        # Remembered, even if the next request fails for another reason.
+        sim.call().reply("private: busy", status=504)
+        assert sim.result()["result"]["status"] == "incomplete"
+        sim.webhook(3, "synchronize")
         for n in (3, 4):
             call = sim.call()
             assert "stream" not in call.body and "stream_options" not in call.body

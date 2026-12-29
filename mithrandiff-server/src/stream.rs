@@ -8,7 +8,10 @@ use tokio::time::{Instant, timeout_at};
 pub(crate) const TIMEOUT: &str = "model timeout";
 const INVALID: &str = "invalid model response";
 /// Each token comes with a few hundred bytes around it.
-const LARGEST: usize = 64 * 1024 * 1024;
+const STREAMED: usize = 64 * 1024 * 1024;
+const AT_ONCE: usize = 4 * 1024 * 1024;
+/// Tool calls and the like that a stream can work on at the same time.
+const OPEN: usize = 100;
 
 /// Read a reply. Each part of a stream moves the deadline, so only a reply that
 /// comes all at once must fit in it.
@@ -18,16 +21,23 @@ pub(crate) async fn read(
     silence: Duration,
 ) -> Result<Value> {
     let mut reply = Reply::default();
-    let mut left = LARGEST;
+    let mut left = STREAMED;
     while !reply.over {
         let chunk = timeout_at(deadline, response.chunk()).await;
         let chunk = chunk.map_err(|_| TIMEOUT)?;
-        let Some(chunk) = chunk.map_err(|_| "response read failed")? else {
+        let failed = |error: reqwest::Error| match error.is_timeout() {
+            true => TIMEOUT,
+            false => "response read failed",
+        };
+        let Some(chunk) = chunk.map_err(failed)? else {
             break;
         };
         left = left.checked_sub(chunk.len()).ok_or(TOO_LARGE)?;
         if reply.feed(&chunk)? {
             deadline = Instant::now() + silence;
+        }
+        if !reply.streamed && reply.bytes.len() > AT_ONCE {
+            return Err(TOO_LARGE);
         }
     }
     reply.finish()
@@ -39,8 +49,10 @@ struct Reply {
     bytes: Vec<u8>,
     /// Where that line starts.
     line: usize,
-    /// JSON that goes on in the next line of data.
-    open: Vec<u8>,
+    /// Whether the last line ended with CR, so that LF does not end another one.
+    cr: bool,
+    /// The lines of an event, which ends at an empty one.
+    event: Vec<u8>,
     streamed: bool,
     over: bool,
     message: Map<String, Value>,
@@ -63,8 +75,13 @@ impl Reply {
             let line = self.bytes[self.line..from + n].to_vec();
             from += n + 1;
             self.line = from;
-            news |= self.take(&line)?;
+            let cr = std::mem::replace(&mut self.cr, self.bytes[from - 1] == b'\r');
+            if !(cr && line.is_empty() && self.bytes[from - 1] == b'\n') {
+                news |= self.take(&line)?;
+            }
         }
+        // A long line counts before it is complete.
+        news |= !data(&self.bytes[self.line..]).is_empty();
         if self.streamed {
             self.bytes.drain(..self.line);
             self.line = 0;
@@ -73,30 +90,38 @@ impl Reply {
     }
 
     fn take(&mut self, line: &[u8]) -> Result<bool> {
-        let data = line.strip_prefix(b"data:").unwrap_or_default();
-        let data = data.trim_ascii();
+        if line.is_empty() {
+            self.end_event()?;
+        }
+        let data = data(line);
         if data.is_empty() {
             return Ok(false);
         }
         self.streamed = true;
         if data == b"[DONE]" {
+            self.end_event()?;
             self.over = true;
-            return Ok(true);
+        } else {
+            self.event.extend_from_slice(data);
+            self.event.push(b'\n');
         }
-        self.open.extend_from_slice(data);
-        let mut part: Value = match serde_json::from_slice(&self.open) {
-            Ok(part) => part,
-            Err(error) if error.is_eof() => {
-                self.open.push(b'\n');
-                return Ok(true);
-            }
-            Err(_) => return Err(INVALID),
-        };
-        self.open.clear();
+        Ok(true)
+    }
+
+    /// Some servers leave out the empty line, so there can be several parts.
+    fn end_event(&mut self) -> Result<()> {
+        let event = std::mem::take(&mut self.event);
+        for part in serde_json::Deserializer::from_slice(&event).into_iter() {
+            self.add(part.map_err(|_| INVALID)?);
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, mut part: Value) {
         if !part["error"].is_null() {
             self.error = part["error"].take();
             self.over = true;
-            return Ok(true);
+            return;
         }
         if part["usage"].is_object() {
             self.usage = part["usage"].take();
@@ -110,7 +135,6 @@ impl Reply {
         if let Some(Value::Object(delta)) = part.pointer_mut("/choices/0/delta") {
             merge(&mut self.message, std::mem::take(delta));
         }
-        Ok(true)
     }
 
     /// The reply as an endpoint that does not stream would have sent it.
@@ -120,11 +144,9 @@ impl Reply {
             self.bytes.extend(last);
             return serde_json::from_slice(&self.bytes).map_err(|_| INVALID);
         }
+        self.end_event()?;
         if !self.error.is_null() {
             return Ok(json!({"error":self.error}));
-        }
-        if !self.open.is_empty() {
-            return Err(INVALID);
         }
         if !self.over && self.reason.is_null() {
             return Err("model reply ended early");
@@ -139,6 +161,11 @@ impl Reply {
         let choice = json!({"message":self.message,"finish_reason":self.reason});
         Ok(json!({"choices":[choice],"usage":self.usage}))
     }
+}
+
+fn data(line: &[u8]) -> &[u8] {
+    let data = line.strip_prefix(b"data:").unwrap_or_default();
+    data.trim_ascii()
 }
 
 fn merge(whole: &mut Map<String, Value>, part: Map<String, Value>) {
@@ -173,7 +200,7 @@ fn add(items: &mut Vec<Value>, item: Value) {
         let (index, kind) = (&item["index"], &item["type"]);
         !index.is_null() && old["index"] == *index && (kind.is_null() || old["type"] == *kind)
     };
-    match (items.iter_mut().find(same), item) {
+    match (items.iter_mut().rev().take(OPEN).find(same), item) {
         (Some(Value::Object(old)), Value::Object(new)) => merge(old, new),
         (_, item) => items.push(item),
     }
@@ -301,6 +328,9 @@ mod tests {
             let reply = whole(&text.replace('\n', end)).unwrap();
             assert_eq!(reply["choices"][0]["message"], json!({"content":"a b"}));
         }
+        // Without the empty lines in between.
+        let two = whole(&format!("data: {part}\ndata: {part}\n")).unwrap();
+        assert_eq!(two["choices"][0]["message"]["content"], "a ba b");
     }
 
     #[test]
@@ -309,5 +339,7 @@ mod tests {
         let mut feed = |text: &str| reply.feed(text.as_bytes()).unwrap();
         assert!(!feed(": wait") && !feed("ing\n") && !feed("\ndata:\n\n"));
         assert!(feed(": waiting\n\ndata: {}\n\n") && !feed("\n: waiting\n"));
+        assert!(!feed("data: ") && feed("{\"a\":") && feed("1") && feed("}\n: wai"));
+        assert!(!feed("ting\n"));
     }
 }

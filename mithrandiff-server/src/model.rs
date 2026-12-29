@@ -1198,6 +1198,7 @@ impl Model {
         usage.using(self.name(), effort);
         let mut cut_off = false;
         let mut lowered = 0;
+        let mut unstreamed = false;
         let mut attempt = 0;
         let mut wait = settings.retry_min_wait.min(settings.retry_max_wait);
         loop {
@@ -1223,10 +1224,6 @@ impl Model {
                             });
                         }
                     } else {
-                        if base["stream"].is_null() {
-                            let name = self.name().to_owned();
-                            self.lacks.lock().unwrap().insert((name, "stream"));
-                        }
                         let count = |name: &str| data["usage"][name].as_u64().unwrap_or(0);
                         usage.add(count("prompt_tokens"), count("completion_tokens"));
                         let choice = &data["choices"][0];
@@ -1337,17 +1334,24 @@ impl Model {
                             body[field] = json!(budget);
                             continue;
                         }
-                        // After the errors with a better answer. Remembered once it helped.
+                        // After the errors with a better answer.
                         if !base["stream"].is_null()
                             && lower.replace("upstream", "").contains("stream")
                         {
                             eprintln!("Mithrandiff model refused to stream, continuing without it");
+                            lacks("stream");
+                            unstreamed = true;
                             for request in [&mut base, &mut body] {
                                 let request = request.as_object_mut().unwrap();
                                 request.remove("stream");
                                 request.remove("stream_options");
                             }
                             continue;
+                        }
+                        if unstreamed {
+                            // It was about something else.
+                            let name = self.name().to_owned();
+                            self.lacks.lock().unwrap().remove(&(name, "stream"));
                         }
                         // Not if it is about the size of the conversation, or if
                         // the model already used tools in it.
