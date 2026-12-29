@@ -208,7 +208,16 @@ fn earlier(config: &Config, resolved: bool) -> Vec<Value> {
     let found = found.filter(|e| e.resolved == resolved).take(EARLIER);
     found
         .map(|e| {
-            json!({"path": e.path, "line": e.line, "description": verify::description(&e.body)})
+            let mut description = verify::description(&e.body);
+            match e.rejected.as_deref() {
+                Some("") => description += " (A maintainer rejected this.)",
+                Some(why) => {
+                    let why: String = why.chars().take(400).collect();
+                    description += &format!(" (A maintainer rejected this: {why})");
+                }
+                None => {}
+            }
+            json!({"path": e.path, "line": e.line, "description": description})
         })
         .collect()
 }
@@ -236,7 +245,11 @@ pub(super) fn security(files: &[File], config: &Config) -> Result<Vec<Message>, 
     let rendered = REVIEW
         .get_template("security")
         .unwrap()
-        .render(context!(file_paths=>Serde(paths), pr_title=>config.title.as_str()))
+        .render(context!(
+            file_paths=>Serde(paths),
+            pr_title=>config.title.as_str(),
+            earlier=>Serde([earlier(config, false), earlier(config, true)].concat()),
+        ))
         .map_err(|_| "could not render security prompt")?;
     Ok(assemble(&rendered, files, config))
 }

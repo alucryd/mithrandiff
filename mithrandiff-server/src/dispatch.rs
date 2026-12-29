@@ -747,6 +747,7 @@ fn earlier(threads: Vec<Thread>) -> Vec<Earlier> {
             line: t.line,
             body: t.body,
             resolved: t.resolved,
+            rejected: t.rejected,
         })
         .collect()
 }
@@ -877,6 +878,8 @@ async fn analyze(
         });
     }
     if cfg.since.is_some() {
+        // Only warnings and blockers from now on, or a pull request is never done.
+        cfg.round = 2;
         reading.note("Marked what is new since the last complete review".into());
     }
     let mut plan = Plan::prepare(&diff, cfg, |s| s.chars().count() / 4)?;

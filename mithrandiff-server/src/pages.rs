@@ -338,8 +338,13 @@ async fn review_logs(
             "SELECT ",
             object,
             "('review_id', id, 'pr_number', pr_number, \
-         'created_at', created_at, 'duration_ms', duration_ms, 'tokens_used', tokens_used), \
-         outcome_json FROM review_events WHERE owner=$1 AND repo=$2 \
+         'created_at', created_at, 'duration_ms', duration_ms, 'tokens_used', tokens_used, 'steps', ",
+            // Reviews by Python have none.
+            ["(SELECT steps", "json((SELECT steps"],
+            " FROM review_runs w WHERE w.owner=e.owner AND w.repo=e.repo \
+             AND w.pr_number=e.pr_number AND w.review_id=e.id ORDER BY w.id LIMIT 1)",
+            ["", ")"],
+            "), outcome_json FROM review_events e WHERE owner=$1 AND repo=$2 \
          AND (CAST($3 AS INT) IS NULL OR pr_number=$3) ORDER BY created_at DESC, id \
          LIMIT CASE WHEN CAST($3 AS INT) IS NULL THEN 200 ELSE 2147483647 END"
         ))

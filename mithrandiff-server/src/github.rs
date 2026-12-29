@@ -3,7 +3,7 @@
 mod forgejo;
 use crate::{
     Result, base_url,
-    command::{Actor, is_reply},
+    command::{Actor, is_reply, rejection},
     fetch, limited_body,
     progress::Usage,
 };
@@ -962,7 +962,7 @@ impl Target<'_> {
                 reviewThreads(first:100,after:$cursor){
                     pageInfo{hasNextPage endCursor}
                     nodes{id isResolved isOutdated comments(first:1){nodes{id databaseId author{login} path line originalLine body}}
-                        replies:comments(last:10){nodes{id author{__typename login ... on User{databaseId}} body}}}
+                        replies:comments(last:10){nodes{id authorAssociation author{__typename login ... on User{databaseId}} body}}}
                 }
             }}
         }"#;
@@ -991,6 +991,7 @@ impl Target<'_> {
                     continue;
                 }
                 let mut replies = vec![];
+                let mut rejected = None;
                 for reply in thread["replies"]["nodes"].as_array().into_iter().flatten() {
                     let text = reply["body"].as_str().unwrap_or_default();
                     if is_reply(text) {
@@ -1006,12 +1007,19 @@ impl Target<'_> {
                             id,
                             ..Actor::default()
                         };
+                        // The model takes the reason as settled, so not from just anybody.
+                        let trusted = ["OWNER", "MEMBER", "COLLABORATOR"];
+                        let role = reply["authorAssociation"].as_str();
+                        if role.is_some_and(|role| trusted.contains(&role)) {
+                            rejected = rejection(text).or(rejected);
+                        }
                         replies.push((actor, text.to_owned()));
                     }
                 }
                 threads.push(Thread {
                     comment: first["databaseId"].as_u64().unwrap_or_default(),
                     replies,
+                    rejected,
                     id: thread["id"].as_str().unwrap_or_default().into(),
                     root: first["id"].as_str().unwrap_or_default().into(),
                     resolved: thread["isResolved"] != false,
@@ -1067,6 +1075,8 @@ pub(crate) struct Thread {
     pub comment: u64,
     /// What people wrote since our last answer.
     pub replies: Vec<(Actor, String)>,
+    /// Why a maintainer rejected the finding.
+    pub rejected: Option<String>,
     pub resolved: bool,
     pub outdated: bool,
     pub path: String,

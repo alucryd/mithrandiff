@@ -658,6 +658,9 @@ def test_shows_how_each_review_went(serve, clean, pages):  # noqa: F811
         assert (step["model"], step["effort"], step["requests"]) == ("reviewer", "high", 1)
         assert not step["active"] and step["tokens"] > 0
         assert run["status"] == "cancelled" and run["steps"][-1]["name"] == "review"
+        logs = "/api/repos/demo/repo/review-logs?failures_only=false&pr_number=61"
+        (log,) = admin.get(logs).json()
+        assert log["steps"] == review["steps"]
 
         sim.sha = "c" * 40
         sim.webhook(61, "synchronize")
@@ -1292,6 +1295,8 @@ def test_mcp_answers_like_python(mithrandiff, serve, history, clean, pages, monk
         for tool in listed:
             if tool.name == "review_learning":  # Rejected and off are the same here.
                 tool.description = ""
+            if tool.name == "list_review_logs":  # Python has no steps.
+                tool.description = tool.description.partition("\nSteps have")[0]
             # Python does not have it.
             tool.inputSchema["properties"].pop("technologies", None)
         await session.send_ping()
@@ -1325,6 +1330,7 @@ def test_mcp_answers_like_python(mithrandiff, serve, history, clean, pages, monk
             for row in [*rows, *(t for t in texts if isinstance(t, dict))]:
                 drop_steps(row)
                 drop_ours(row)
+                row.pop("steps", None)
                 if row.get("rule_text"):
                     row["updated_at"] = 0
                 if row.get("last_indexed"):

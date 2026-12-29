@@ -220,6 +220,8 @@ pub struct Earlier {
     pub line: u64,
     pub body: String,
     pub resolved: bool,
+    /// Why a maintainer rejected it, or empty if they did not say.
+    pub rejected: Option<String>,
 }
 
 impl Default for Config {
@@ -375,7 +377,8 @@ impl Plan {
         } else {
             vec![]
         };
-        let quality = if config.review.quality_pass {
+        // It only makes suggestions, and follow-up reviews post none.
+        let quality = if config.review.quality_pass && config.round < 2 {
             select::code(&files, false, limit, &count_tokens)
         } else {
             vec![]
