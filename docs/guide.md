@@ -379,7 +379,8 @@ an admin approves it. Subscribe to **Pull requests** so merges reach the server.
 - Counting rejections leads to rules after each merge and each published review. For
   example, five in one category suggest raising the bar for it. Unlike Python, this takes
   more rejected than accepted findings there, and a suggestion that waits goes away once that
-  is no longer so. Accepted findings lead to no rule.
+  is no longer so. The latest 2000 findings of the repository count. Accepted findings lead to
+  no rule.
 - Once an admin approved or rejected a suggestion, new feedback does not change its text.
 - If the merge added human comments, the review model looks for patterns in the
   50 most recent ones. This is one request, queued with

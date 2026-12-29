@@ -903,6 +903,8 @@ def test_counts_feedback_like_python_after_a_review(serve, database):  # noqa: F
     app._exec("UPDATE rules SET state='active', content='Edited' WHERE category='style'")
     add_rule(app, "By hand", category="style")
     index.record_bulk_feedback([event("style", "lib/a.rs")])
+    # What people write does not push findings out of those that count.
+    index.record_bulk_feedback([event("style", "lib/a.rs", "human_review")] * 2000)
     # Accepted since, so no longer worth a rule.
     index.record_bulk_feedback([event("bug", "src/a.rs", "accepted")] * 4)
     with serve(publish=True, database=url, review={"walkthrough": False}) as sim:

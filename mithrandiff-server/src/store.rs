@@ -1405,7 +1405,8 @@ async fn count_patterns(tx: &mut Transaction, owner: &str, repo: &str) -> Result
         .query_as(
             "SELECT comment_category, comment_path, signal='rejected' FROM \
          (SELECT * FROM feedback_events WHERE owner=$1 AND repo=$2 \
-         ORDER BY created_at DESC LIMIT 2000) recent WHERE signal IN ('rejected','accepted')",
+         AND signal IN ('rejected','accepted') \
+         ORDER BY created_at DESC LIMIT 2000) recent",
         )
         .bind(owner)
         .bind(repo)
@@ -1425,6 +1426,7 @@ async fn count_patterns(tx: &mut Transaction, owner: &str, repo: &str) -> Result
         upsert(tx, owner, repo, rule).await?;
     }
     // Findings count as accepted only once merged, so a suggestion can turn out wrong.
+    // One that the latest findings no longer support is not worth a decision either.
     let waiting: Vec<(i32, String, String)> = tx
         .query_as(
             "SELECT id, category, path_pattern FROM rules WHERE owner=$1 AND repo=$2 \
