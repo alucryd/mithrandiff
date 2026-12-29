@@ -32,8 +32,6 @@ export function RunningWork({ onReviewEnd }: { onReviewEnd: () => void }) {
             missed = false
           }
         } catch {
-          // After a restart, the IDs start again.
-          missed = true
           if (!closed) setError(true)
         }
       }
