@@ -2945,7 +2945,8 @@ def test_broken_stream_is_no_review(serve):
 
 
 def test_endpoint_without_streaming(serve):
-    with serve(review={"walkthrough": False}) as sim:
+    # Longer than time itself, which must not matter.
+    with serve(llm={"request_timeout": 2**63}, review={"walkthrough": False}) as sim:
         sim.streams = False
         sim.webhook(1)
         sim.call().reply()
@@ -2965,10 +2966,11 @@ def test_endpoint_without_streaming(serve):
         call = sim.call()
         assert call.body["stream"] is True
         call.reply("private: stream_options is not allowed", status=422)
-        # Remembered, even if the next request fails for another reason.
-        sim.call().reply("private: busy", status=504)
-        assert sim.result()["result"]["status"] == "incomplete"
-        sim.webhook(3, "synchronize")
+        # Remembered, even if the next request fails too.
+        for reason, status in (("busy", 504), ("still no stream", 400)):
+            sim.call().reply(f"private: {reason}", status=status)
+            assert sim.result()["result"]["status"] == "incomplete"
+            sim.webhook(3, "synchronize")
         for n in (3, 4):
             call = sim.call()
             assert "stream" not in call.body and "stream_options" not in call.body

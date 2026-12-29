@@ -26,6 +26,7 @@ use tokio::time::timeout_at;
 const RETRY_TOKENS: u32 = 16384;
 /// Output budget if an endpoint refuses ours without naming a usable limit.
 const FLOOR_TOKENS: u32 = 4096;
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// As in Python.
 const WALKTHROUGH_ATTEMPTS: u32 = 3;
 
@@ -639,7 +640,7 @@ impl Model {
             .post(&self.url)
             .json(body)
             // `exchange` limits the silence. This ends a stream that never does.
-            .timeout(Duration::from_secs(24 * 60 * 60));
+            .timeout(DAY);
         if let Some(key) = &self.key {
             request = request.bearer_auth(key)
         }
@@ -1181,7 +1182,7 @@ impl Model {
         usage: &Usage,
     ) -> std::result::Result<Value, Refusal> {
         let settings = &self.settings;
-        let silence = Duration::from_secs(settings.request_timeout);
+        let silence = Duration::from_secs(settings.request_timeout).min(DAY);
         if !self.lacks("stream") {
             base["stream"] = json!(true);
             base["stream_options"] = json!({"include_usage":true});
@@ -1335,9 +1336,8 @@ impl Model {
                             continue;
                         }
                         // After the errors with a better answer.
-                        if !base["stream"].is_null()
-                            && lower.replace("upstream", "").contains("stream")
-                        {
+                        let streaming = lower.replace("upstream", "").contains("stream");
+                        if streaming && !base["stream"].is_null() {
                             eprintln!("Mithrandiff model refused to stream, continuing without it");
                             lacks("stream");
                             unstreamed = true;
@@ -1348,7 +1348,7 @@ impl Model {
                             }
                             continue;
                         }
-                        if unstreamed {
+                        if unstreamed && !streaming {
                             // It was about something else.
                             let name = self.name().to_owned();
                             self.lacks.lock().unwrap().remove(&(name, "stream"));

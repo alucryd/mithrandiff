@@ -33,11 +33,11 @@ pub(crate) async fn read(
             break;
         };
         left = left.checked_sub(chunk.len()).ok_or(TOO_LARGE)?;
+        if !reply.streamed && reply.bytes.len() + chunk.len() > AT_ONCE {
+            return Err(TOO_LARGE);
+        }
         if reply.feed(&chunk)? {
             deadline = Instant::now() + silence;
-        }
-        if !reply.streamed && reply.bytes.len() > AT_ONCE {
-            return Err(TOO_LARGE);
         }
     }
     reply.finish()
