@@ -2867,21 +2867,36 @@ def test_long_reply_only_needs_to_keep_coming(serve):
         )
         (error,) = sim.result()["result"]["model_errors"]
         assert error["reason"] == "model timeout" and sim.calls.empty()
+        # Nor does a reply without a stream get more time because it comes in pieces.
+        sim.webhook(3)
+        sim.call().response.put((200, [*['{"choices":\n', 0.4] * 4, "[]}"]))
+        (error,) = sim.result()["result"]["model_errors"]
+        assert error["reason"] == "model timeout" and sim.calls.empty()
 
 
 def test_broken_stream_is_no_review(serve):
-    with serve(llm={"max_retries": 2}, review={"walkthrough": False}) as sim:
+    llm = {"max_retries": 2, "request_timeout": 1, "fallback_model": "spare"}
+    with serve(llm=llm, review={"walkthrough": False}) as sim:
+        sim.expected_error = "trying the fallback"
         sim.webhook(1)
         sim.call().response.put((200, [event(REPLY)]))
+        call = sim.call()
+        assert call.body["model"] == "spare"
+        call.response.put((200, [event(REPLY)]))
         (error,) = sim.result()["result"]["model_errors"]
-        assert error["reason"] == "model reply ended early" and sim.calls.empty()
-        # An error of the server is worth another try, a refusal is not.
-        for n, (code, again) in enumerate([(503, True), (None, True), (504, False), (400, False)]):
+        reason = "model reply ended early"
+        assert error["reason"] == f"{reason}, fallback: {reason}" and sim.calls.empty()
+        # As with a status: ask again, ask the fallback, or neither.
+        cases = [(503, "reviewer"), (None, "reviewer"), (504, "spare"), (400, None)]
+        for n, (code, again) in enumerate(cases):
             error = {"error": {"code": code, "message": "private-canary"}}
             sim.webhook(n + 2)
-            sim.call().response.put((200, [event("{"), f"data: {json.dumps(error)}\n\n"]))
+            # The connection stays open for longer than the timeout.
+            sim.call().response.put((200, [event("{"), f"data: {json.dumps(error)}\n\n", 1.5]))
             if again:
-                sim.call().reply()
+                call = sim.call()
+                assert call.body["model"] == again
+                call.reply()
             result = sim.result()["result"]
             assert result["status"] == ("completed" if again else "incomplete")
             if not again:
@@ -2895,9 +2910,15 @@ def test_endpoint_without_streaming(serve):
         sim.webhook(1)
         sim.call().reply()
         assert sim.result()["result"]["status"] == "completed"
-        # Another refusal does not turn it off.
+        # Other refusals do not turn it off, whatever they mention.
         sim.webhook(2)
         sim.call().reply("private: upstream refused", status=400)
+        assert sim.result()["result"]["status"] == "incomplete"
+        sim.webhook(2, "synchronize")
+        sim.call().reply("private: broken stream", status=400)
+        call = sim.call()
+        assert "stream" not in call.body
+        call.reply("private: broken", status=400)
         assert sim.result()["result"]["status"] == "incomplete"
         sim.expected_error = "refused to stream"
         sim.webhook(3)
@@ -2933,9 +2954,9 @@ def test_refused_output_budget_is_lowered_and_remembered(serve):
         sim.webhook(1)
         call = sim.call()
         assert call.body["max_tokens"] == 16384
-        call.reply("private: max_tokens must be at most 8192", status=400)
+        call.reply("private: stream max_tokens must be at most 8192", status=400)
         call = sim.call()
-        assert call.body["max_tokens"] == 8192
+        assert call.body["max_tokens"] == 8192 and call.body["stream"] is True
         # The named limit can be wrong too.
         call.reply("private: max_tokens is too large", status=400)
         call = sim.call()

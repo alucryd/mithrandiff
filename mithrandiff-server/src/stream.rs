@@ -8,91 +8,145 @@ use tokio::time::{Instant, timeout_at};
 pub(crate) const TIMEOUT: &str = "model timeout";
 const INVALID: &str = "invalid model response";
 /// Each token comes with a few hundred bytes around it.
-// shortcut: a reply is held in memory until it ends, join it while it arrives if
-// replies get much longer than 100,000 tokens.
-pub(crate) const LARGEST: usize = 64 * 1024 * 1024;
+const LARGEST: usize = 64 * 1024 * 1024;
 
-/// Read a body that may take any time, but is never silent for longer than `silence`.
+/// Read a reply. Each part of a stream moves the deadline, so only a reply that
+/// comes all at once must fit in it.
 pub(crate) async fn read(
     mut response: Response,
-    limit: usize,
+    mut deadline: Instant,
     silence: Duration,
-) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    let mut deadline = Instant::now() + silence;
-    loop {
+) -> Result<Value> {
+    let mut reply = Reply::default();
+    let mut left = LARGEST;
+    while !reply.over {
         let chunk = timeout_at(deadline, response.chunk()).await;
         let chunk = chunk.map_err(|_| TIMEOUT)?;
         let Some(chunk) = chunk.map_err(|_| "response read failed")? else {
-            return Ok(bytes);
+            break;
         };
-        if chunk.len() > limit - bytes.len() {
-            return Err(TOO_LARGE);
-        }
-        // A comment keeps the connection open, but says nothing about the model.
-        if !chunk.starts_with(b":") {
+        left = left.checked_sub(chunk.len()).ok_or(TOO_LARGE)?;
+        if reply.feed(&chunk)? {
             deadline = Instant::now() + silence;
         }
-        bytes.extend_from_slice(&chunk);
-        // Some servers leave the connection open. JSON has no raw line breaks in text.
-        if bytes.trim_ascii_end().ends_with(b"\ndata: [DONE]") {
-            return Ok(bytes);
-        }
     }
+    reply.finish()
 }
 
-/// The reply as an endpoint that does not stream would have sent it.
-pub(crate) fn whole(bytes: &[u8]) -> Result<Value> {
-    if bytes.trim_ascii_start().starts_with(b"{") {
-        return serde_json::from_slice(bytes).map_err(|_| INVALID);
-    }
-    let mut message = json!({"role":"assistant","content":null});
-    let (mut usage, mut reason, mut done) = (Value::Null, Value::Null, false);
-    for line in bytes.split(|b| *b == b'\n') {
-        let Some(data) = line.strip_prefix(b"data:") else {
-            continue;
-        };
-        let data = data.trim_ascii();
-        if data == b"[DONE]" {
-            done = true;
-            break;
+#[derive(Default)]
+struct Reply {
+    /// What is not taken in yet: an unfinished line, or all of a reply without a stream.
+    bytes: Vec<u8>,
+    /// Where that line starts.
+    line: usize,
+    /// JSON that goes on in the next line of data.
+    open: Vec<u8>,
+    streamed: bool,
+    over: bool,
+    message: Map<String, Value>,
+    reason: Value,
+    usage: Value,
+    error: Value,
+}
+
+impl Reply {
+    /// Whether there was anything from the model, not only signs of life from a proxy.
+    fn feed(&mut self, chunk: &[u8]) -> Result<bool> {
+        let mut news = false;
+        let mut from = self.bytes.len();
+        self.bytes.extend_from_slice(chunk);
+        while !self.over
+            && let Some(n) = self.bytes[from..]
+                .iter()
+                .position(|b| matches!(b, b'\n' | b'\r'))
+        {
+            let line = self.bytes[self.line..from + n].to_vec();
+            from += n + 1;
+            self.line = from;
+            news |= self.take(&line)?;
         }
-        let mut part: Value = serde_json::from_slice(data).map_err(|_| INVALID)?;
+        if self.streamed {
+            self.bytes.drain(..self.line);
+            self.line = 0;
+        }
+        Ok(news)
+    }
+
+    fn take(&mut self, line: &[u8]) -> Result<bool> {
+        let data = line.strip_prefix(b"data:").unwrap_or_default();
+        let data = data.trim_ascii();
+        if data.is_empty() {
+            return Ok(false);
+        }
+        self.streamed = true;
+        if data == b"[DONE]" {
+            self.over = true;
+            return Ok(true);
+        }
+        self.open.extend_from_slice(data);
+        let mut part: Value = match serde_json::from_slice(&self.open) {
+            Ok(part) => part,
+            Err(error) if error.is_eof() => {
+                self.open.push(b'\n');
+                return Ok(true);
+            }
+            Err(_) => return Err(INVALID),
+        };
+        self.open.clear();
         if !part["error"].is_null() {
-            return Ok(part);
+            self.error = part["error"].take();
+            self.over = true;
+            return Ok(true);
         }
         if part["usage"].is_object() {
-            usage = part["usage"].take();
+            self.usage = part["usage"].take();
         }
         // The part with the usage has no choices.
         if let Some(end) = part.pointer("/choices/0/finish_reason")
             && end.is_string()
         {
-            reason = end.clone();
+            self.reason = end.clone();
         }
         if let Some(Value::Object(delta)) = part.pointer_mut("/choices/0/delta") {
-            merge(&mut message, std::mem::take(delta));
+            merge(&mut self.message, std::mem::take(delta));
         }
+        Ok(true)
     }
-    if !done && reason.is_null() {
-        return Err("model reply ended early");
-    }
-    // Only says which parts belong together, and strict endpoints refuse it.
-    let calls = message.get_mut("tool_calls").and_then(Value::as_array_mut);
-    for call in calls.into_iter().flatten() {
-        if let Some(call) = call.as_object_mut() {
-            call.remove("index");
+
+    /// The reply as an endpoint that does not stream would have sent it.
+    fn finish(mut self) -> Result<Value> {
+        let last = self.bytes.split_off(self.line);
+        if !self.over && !self.take(&last)? && !self.streamed {
+            self.bytes.extend(last);
+            return serde_json::from_slice(&self.bytes).map_err(|_| INVALID);
         }
+        if !self.error.is_null() {
+            return Ok(json!({"error":self.error}));
+        }
+        if !self.open.is_empty() {
+            return Err(INVALID);
+        }
+        if !self.over && self.reason.is_null() {
+            return Err("model reply ended early");
+        }
+        // Only says which parts belong together, and strict endpoints refuse it.
+        let calls = self.message.get_mut("tool_calls");
+        for call in calls.and_then(Value::as_array_mut).into_iter().flatten() {
+            if let Some(call) = call.as_object_mut() {
+                call.remove("index");
+            }
+        }
+        let choice = json!({"message":self.message,"finish_reason":self.reason});
+        Ok(json!({"choices":[choice],"usage":self.usage}))
     }
-    Ok(json!({"choices":[{"message":message,"finish_reason":reason}],"usage":usage}))
 }
 
-fn merge(whole: &mut Value, part: Map<String, Value>) {
+fn merge(whole: &mut Map<String, Value>, part: Map<String, Value>) {
     for (key, new) in part {
-        let old = &mut whole[&key];
+        let old = whole.entry(key.as_str()).or_insert(Value::Null);
         match (old, new) {
             (_, Value::Null) => {}
-            (old @ Value::Object(_), Value::Object(new)) => merge(old, new),
+            (Value::Object(old), Value::Object(new)) => merge(old, new),
             (old @ (Value::Null | Value::Array(_)), Value::Array(new)) => {
                 if old.is_null() {
                     *old = json!([]);
@@ -120,7 +174,7 @@ fn add(items: &mut Vec<Value>, item: Value) {
         !index.is_null() && old["index"] == *index && (kind.is_null() || old["type"] == *kind)
     };
     match (items.iter_mut().find(same), item) {
-        (Some(old @ Value::Object(_)), Value::Object(new)) => merge(old, new),
+        (Some(Value::Object(old)), Value::Object(new)) => merge(old, new),
         (_, item) => items.push(item),
     }
 }
@@ -129,12 +183,28 @@ fn add(items: &mut Vec<Value>, item: Value) {
 mod tests {
     use super::*;
 
+    /// The pieces must not matter, so send all at once and byte by byte.
+    fn whole(text: &str) -> Result<Value> {
+        let read = |size| {
+            let mut reply = Reply::default();
+            for chunk in text.as_bytes().chunks(size) {
+                if !reply.over {
+                    reply.feed(chunk)?;
+                }
+            }
+            reply.finish()
+        };
+        let reply = read(usize::MAX);
+        assert_eq!(reply, read(1));
+        reply
+    }
+
     fn stream(parts: &[Value], end: &str) -> Result<Value> {
         let mut text = ": waiting\r\n\r\n".to_owned();
         for part in parts {
             text += &format!("data: {part}\r\n\r\n");
         }
-        whole((text + end).as_bytes())
+        whole(&(text + end))
     }
 
     fn delta(delta: Value) -> Value {
@@ -209,7 +279,7 @@ mod tests {
         ] {
             assert_eq!(stream(&[odd], ""), Err("model reply ended early"));
         }
-        assert_eq!(whole(b""), Err("model reply ended early"));
+        assert_eq!(whole(""), Err(INVALID));
         let error = json!({"error":{"code":502}});
         assert_eq!(stream(&[part[0].clone(), error.clone()], ""), Ok(error));
     }
@@ -217,7 +287,27 @@ mod tests {
     #[test]
     fn takes_a_reply_that_was_not_streamed() {
         let reply = json!({"choices":[{"message":{"content":"all"}}]});
-        assert_eq!(whole(reply.to_string().as_bytes()), Ok(reply));
-        assert_eq!(whole(b"{"), Err(INVALID));
+        assert_eq!(whole(&reply.to_string()), Ok(reply.clone()));
+        assert_eq!(whole(&format!("\n{reply:#}\n")), Ok(reply));
+        assert_eq!(whole("{"), Err(INVALID));
+    }
+
+    #[test]
+    fn reads_events_like_the_standard() {
+        let part = json!({"choices":[{"delta":{"content":"a b"},"finish_reason":"stop"}]});
+        let lines = format!("{part:#}").replace('\n', "\ndata: ");
+        for end in ["\n", "\r", "\r\n"] {
+            let text = format!("event: x\ndata: {lines}\n\n: hi\n\ndata:\n\ndata:[DONE]\n\n");
+            let reply = whole(&text.replace('\n', end)).unwrap();
+            assert_eq!(reply["choices"][0]["message"], json!({"content":"a b"}));
+        }
+    }
+
+    #[test]
+    fn only_the_model_makes_news() {
+        let mut reply = Reply::default();
+        let mut feed = |text: &str| reply.feed(text.as_bytes()).unwrap();
+        assert!(!feed(": wait") && !feed("ing\n") && !feed("\ndata:\n\n"));
+        assert!(feed(": waiting\n\ndata: {}\n\n") && !feed("\n: waiting\n"));
     }
 }

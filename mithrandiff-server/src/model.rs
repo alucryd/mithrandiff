@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tokio::time::timeout_at;
 
 /// Output budget for one more try after a reply was cut off.
 const RETRY_TOKENS: u32 = 16384;
@@ -1205,20 +1206,27 @@ impl Model {
             usage.attempt();
             let mut delay = wait;
             let failure;
-            let sent = tokio::time::timeout(silence, self.request(&body).send()).await;
+            let deadline = tokio::time::Instant::now() + silence;
+            let sent = timeout_at(deadline, self.request(&body).send()).await;
             // The same request would most likely take as long again.
             match sent.map_err(|_| stream::TIMEOUT)? {
                 Ok(response) if response.status().is_success() => {
-                    let data =
-                        stream::whole(&stream::read(response, stream::LARGEST, silence).await?)?;
+                    let data = stream::read(response, deadline, silence).await?;
                     if !data["error"].is_null() {
                         // Too late for a status, so the error is in the reply.
                         let code = data["error"]["code"].as_u64().unwrap_or(500);
                         failure = format!("model error {code} in its reply");
                         if !matches!(code, 408 | 429 | 500..=503 | 505..=599) {
-                            return Err(failure.into());
+                            return Err(Refusal {
+                                reason: failure,
+                                definitive: (400..500).contains(&code),
+                            });
                         }
                     } else {
+                        if base["stream"].is_null() {
+                            let name = self.name().to_owned();
+                            self.lacks.lock().unwrap().insert((name, "stream"));
+                        }
                         let count = |name: &str| data["usage"][name].as_u64().unwrap_or(0);
                         usage.add(count("prompt_tokens"), count("completion_tokens"));
                         let choice = &data["choices"][0];
@@ -1289,25 +1297,15 @@ impl Model {
                         // How OpenRouter and others say that a model has no tools.
                         || (tools && status == StatusCode::NOT_FOUND)
                     {
-                        let bytes = stream::read(response, 1024 * 1024, silence).await?;
+                        let bytes = limited_body(response, 1024 * 1024);
+                        let bytes = timeout_at(deadline, bytes).await;
+                        let bytes = bytes.map_err(|_| stream::TIMEOUT)??;
                         let text = String::from_utf8_lossy(&bytes);
                         let lower = text.to_lowercase();
                         let lacks = |what| {
                             let name = self.name().to_owned();
                             self.lacks.lock().unwrap().insert((name, what));
                         };
-                        if !base["stream"].is_null()
-                            && lower.replace("upstream", "").contains("stream")
-                        {
-                            eprintln!("Mithrandiff model refused to stream, continuing without it");
-                            lacks("stream");
-                            for request in [&mut base, &mut body] {
-                                let request = request.as_object_mut().unwrap();
-                                request.remove("stream");
-                                request.remove("stream_options");
-                            }
-                            continue;
-                        }
                         if tools && base["tool_choice"] != "auto" && lower.contains("tool_choice") {
                             lacks("tool_choice");
                             base["tool_choice"] = json!("auto");
@@ -1337,6 +1335,18 @@ impl Model {
                             lowered += 1;
                             base[field] = json!(budget);
                             body[field] = json!(budget);
+                            continue;
+                        }
+                        // After the errors with a better answer. Remembered once it helped.
+                        if !base["stream"].is_null()
+                            && lower.replace("upstream", "").contains("stream")
+                        {
+                            eprintln!("Mithrandiff model refused to stream, continuing without it");
+                            for request in [&mut base, &mut body] {
+                                let request = request.as_object_mut().unwrap();
+                                request.remove("stream");
+                                request.remove("stream_options");
+                            }
                             continue;
                         }
                         // Not if it is about the size of the conversation, or if
