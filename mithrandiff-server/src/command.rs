@@ -121,6 +121,17 @@ pub(crate) fn rejects(reply: &str) -> bool {
         .any(|c| REJECT.contains(&&*c[2].to_lowercase()))
 }
 
+/// What a reply that tells us to dismiss a finding says after that word, on one line.
+pub(crate) fn rejection(reply: &str, names: &[&str]) -> Option<String> {
+    let mut mentions = WORD.captures_iter(reply);
+    let word = mentions.find(|c| is_bot(names, c))?.get(2)?;
+    if !REJECT.contains(&&*word.as_str().to_lowercase()) {
+        return None;
+    }
+    let reason = reply[word.end()..].trim_start_matches([':', ',', '.', '-', ' ']);
+    Some(reason.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 pub(crate) fn parse_inline(inline: Inline, names: &[&str]) -> Option<Verb> {
     // With a personal token Mithrandiff's own findings look like a person's comment.
     if severity(&inline.body).is_some() {
