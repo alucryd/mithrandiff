@@ -1,6 +1,8 @@
-import { Loader2 } from "lucide-react"
+import { Loader2, X } from "lucide-react"
 import { useState } from "react"
 
+import { AddTechnology } from "@/components/dashboard/add-technology"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -11,7 +13,7 @@ import {
 } from "@/components/ui/select"
 import { toast } from "@/components/ui/sonner"
 import { Textarea } from "@/components/ui/textarea"
-import { api, TECHNOLOGIES, type RepoScope } from "@/lib/api"
+import { api, technologyLabel, type RepoScope } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync } from "@/lib/hooks"
 
@@ -40,10 +42,11 @@ function Form({
   const [technologies, setTechnologies] = useState(scope.technologies)
   const [saving, setSaving] = useState(false)
 
-  const choose = (name: string, choice: string) => {
+  const choose = (name: string, choice: string) =>
+    setTechnologies({ ...technologies, [name]: choice === "on" })
+  const reset = (name: string) => {
     const next = { ...technologies }
-    if (choice === "auto") delete next[name]
-    else next[name] = choice === "on"
+    delete next[name]
     setTechnologies(next)
   }
 
@@ -66,13 +69,10 @@ function Form({
     }
   }
 
-  const automatic = (name: string) => {
-    if (!isAdmin) return "Automatic"
-    if (!scope.detected) return "Automatic (could not check)"
-    return scope.detected.includes(name)
-      ? "Automatic (detected)"
-      : "Automatic (not detected)"
-  }
+  const chosen = Object.keys(technologies).sort((a, b) =>
+    technologyLabel(a).localeCompare(technologyLabel(b)),
+  )
+  const detected = scope.detected?.filter((name) => !(name in technologies))
 
   return (
     <div className="space-y-6">
@@ -100,30 +100,71 @@ function Form({
         <div>
           <h3 className="text-sm font-medium">Technologies</h3>
           <p className="text-xs text-muted-foreground">
-            Rules for a technology reach a review that changes its files. On sends them to
-            every review here, and the reviewer decides which files they fit. Off sends
-            them to none.
+            Rules for a technology reach a review that changes its files. This is
+            automatic, unless you add it here. On sends its rules to every review, and the
+            reviewer decides which files they fit. Off sends them to none.
           </p>
         </div>
-        {TECHNOLOGIES.map(({ name, label }) => (
-          <div key={name} className="flex items-center gap-4">
-            <span className="w-28 text-sm">{label}</span>
+        {!isAdmin && (
+          <p className="text-sm">
+            {chosen.length ? "All are automatic, except:" : "All are automatic."}
+          </p>
+        )}
+        {isAdmin && (
+          <div className="flex max-w-xl flex-wrap items-center gap-2 text-sm">
+            <span>Automatic:</span>
+            {detected?.map((name) => (
+              <Badge key={name} variant="secondary">
+                {technologyLabel(name)}
+              </Badge>
+            ))}
+            {!detected?.length && (
+              <span className="text-muted-foreground">
+                {!detected
+                  ? "could not read the repository"
+                  : scope.detected?.length
+                    ? "no others"
+                    : "none found"}
+              </span>
+            )}
+          </div>
+        )}
+        {chosen.map((name) => (
+          <div key={name} className="flex items-center gap-2">
+            <span className="w-36 text-sm">{technologyLabel(name)}</span>
             <Select
-              value={name in technologies ? (technologies[name] ? "on" : "off") : "auto"}
+              value={technologies[name] ? "on" : "off"}
               onValueChange={(choice) => choose(name, choice)}
               disabled={!isAdmin}
             >
-              <SelectTrigger aria-label={label} className="w-64">
+              <SelectTrigger aria-label={technologyLabel(name)} className="w-20">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="auto">{automatic(name)}</SelectItem>
                 <SelectItem value="on">On</SelectItem>
                 <SelectItem value="off">Off</SelectItem>
               </SelectContent>
             </Select>
+            {isAdmin && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={`Make ${technologyLabel(name)} automatic`}
+                title="Back to automatic"
+                onClick={() => reset(name)}
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            )}
           </div>
         ))}
+        {isAdmin && (
+          // Most who add one that was found want to turn it off.
+          <AddTechnology
+            taken={chosen}
+            onAdd={(name) => choose(name, detected?.includes(name) ? "off" : "on")}
+          />
+        )}
       </div>
 
       {isAdmin && (

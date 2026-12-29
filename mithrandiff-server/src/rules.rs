@@ -19,7 +19,7 @@ use axum::{
 };
 use mithrandiff_core::{
     index::Scope,
-    technology::{Projects, TECHNOLOGIES},
+    technology::{self, Projects},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -252,8 +252,7 @@ pub(crate) async fn scope(app: &App, user: &User, owner: &str, repo: &str) -> Re
         Ok(files) => {
             let files = files.unwrap_or_default();
             let projects = Projects::find(files.iter().map(String::as_str));
-            let used = |name: &&str| files.iter().any(|path| projects.uses(name, path));
-            Some(TECHNOLOGIES.into_iter().filter(used).collect::<Vec<_>>())
+            Some(projects.detected(files.iter().map(String::as_str)))
         }
         Err(reason) => {
             eprintln!("Mithrandiff technologies not detected for {name}: {reason}");
@@ -297,7 +296,7 @@ async fn set_scope(store: &Store, owner: &str, repo: &str, body: Value) -> Reply
 }
 
 fn known(technology: &str) -> Checked<()> {
-    if TECHNOLOGIES.contains(&technology) {
+    if technology::known(technology) {
         return Ok(());
     }
     let status = StatusCode::UNPROCESSABLE_ENTITY;

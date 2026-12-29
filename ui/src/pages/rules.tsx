@@ -48,7 +48,7 @@ import {
   TabsTrigger,
 } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/sonner"
-import { api, TECHNOLOGIES, type RuleModel } from "@/lib/api"
+import { api, technologyLabel, type RuleModel } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
@@ -73,9 +73,7 @@ function scope(r: RuleModel) {
 }
 
 function technologies(r: RuleModel) {
-  return TECHNOLOGIES.filter(({ name }) => r.technologies.split(",").includes(name))
-    .map(({ label }) => label)
-    .join(", ")
+  return r.technologies.split(",").filter(Boolean).map(technologyLabel).join(", ")
 }
 
 // Who added a rule: the author's avatar for written rules, a Mithrandiff mark for
