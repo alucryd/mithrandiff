@@ -1,3 +1,5 @@
+import technologies from "../../../../mithrandiff-core/src/technologies.json"
+
 // Shared API response/request types. Re-exported from `lib/api.ts`, so
 // `import { RepoListItem } from "@/lib/api"` continues to work.
 
@@ -81,12 +83,14 @@ export interface Analysis {
   findings: AnalysisFinding[]
 }
 
-export const TECHNOLOGIES = [
-  { name: "dataweave", label: "DataWeave" },
-  { name: "dbt", label: "dbt" },
-  { name: "mulesoft", label: "MuleSoft" },
-  { name: "rust", label: "Rust" },
-]
+// The server detects them with the same file.
+export const TECHNOLOGIES = technologies
+  .map(({ name, label }) => ({ name, label }))
+  .sort((a, b) => a.label.localeCompare(b.label))
+
+export function technologyLabel(name: string) {
+  return TECHNOLOGIES.find((one) => one.name === name)?.label ?? name
+}
 
 export interface RepoDetail {
   owner: string
