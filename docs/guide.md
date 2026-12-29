@@ -76,7 +76,8 @@ Publishing or setting a positive minimum turns on the walkthrough unless
 explicitly disabled. It adds a sequential model call after chunk reviews.
 The model returns a PR summary and an integer `confidence_score.score`.
 Mithrandiff adjusts this score using retained findings, coverage and unresolved
-bot threads. A blocker caps an optimistic score at 2. A missing score,
+bot threads. A blocker caps an optimistic score at 2, three warnings cap it at 3, and one or
+two at 4, so a minimum of 5 allows no open warning. A missing score,
 disabled walkthrough or unavailable thread history fails an enabled gate.
 
 ## Use Forgejo
@@ -379,6 +380,10 @@ an admin approves it. Subscribe to **Pull requests** so merges reach the server.
   example, five in one category suggest raising the bar for it. Unlike Python,
   accepted findings lead to no rule.
 - Once an admin approved or rejected a suggestion, new feedback does not change its text.
+- An admin can delete a rule in its panel on the Rules page, or all those listed with the
+  status **Off**. A deleted suggestion does not come back: the database keeps it, hidden, with
+  the state `deleted`. Reviews no longer follow it. Only the request that looks for patterns in
+  human comments still names it, as rejected, so that the model does not suggest it again.
 - If the merge added human comments, the review model looks for patterns in the
   50 most recent ones. This is one request, queued with
   [questions and replies](#reply-to-findings). Older comments are left out if they
