@@ -91,8 +91,8 @@ impl Findings {
         match self.basis() {
             Basis::Model => initial,
             Basis::Blockers { .. } => Score(2),
-            Basis::Incomplete | Basis::Warnings { .. } => Score(3),
-            Basis::StillOpen(_) => Score(initial.0.min(4)),
+            Basis::Incomplete | Basis::Warnings { total: 3.., .. } => Score(3),
+            Basis::Warnings { .. } | Basis::StillOpen(_) => Score(initial.0.min(4)),
             // Listed for a person to check. They must not fail a minimum of 5.
             Basis::Unverified | Basis::Clean => Score(5),
         }
@@ -113,7 +113,8 @@ impl Findings {
             }
         } else if self.failed_chunk || self.security_failed {
             Basis::Incomplete
-        } else if warnings >= 3 && initial > 3 {
+        } else if initial > 3 && (warnings >= 3 || warnings > 0 && !self.comments.is_empty()) {
+            // The model scores without seeing the findings, so its praise must not stand.
             Basis::Warnings {
                 total: warnings,
                 open: open(Severity::Warning),
@@ -154,6 +155,26 @@ mod tests {
         let verdict = findings.evaluate(Some(Score(3)));
         assert_eq!(verdict.score, Some(Score(2)));
         assert!(verdict.gate_failed);
+    }
+
+    #[test]
+    fn any_warning_rules_out_the_best_score() {
+        use Severity::{Suggestion, Warning};
+        let score = |initial, comments: &[Severity], open: &[Severity]| {
+            let findings = Findings {
+                initial: Some(Score(initial)),
+                comments: comments.to_vec(),
+                open: open.to_vec(),
+                ..Default::default()
+            };
+            findings.evaluate(None).score.unwrap().get()
+        };
+        assert_eq!(score(5, &[Warning], &[]), 4);
+        assert_eq!(score(5, &[], &[Warning]), 4);
+        assert_eq!(score(5, &[Suggestion], &[Warning]), 4);
+        assert_eq!(score(5, &[Warning], &[Warning, Warning]), 3);
+        assert_eq!(score(3, &[Warning], &[]), 3);
+        assert_eq!(score(5, &[Suggestion], &[]), 5);
     }
 
     #[test]

@@ -49,7 +49,9 @@ fn settled(basis: Basis) -> Option<(String, String)> {
         Basis::Warnings { total, open } => (
             "Needs review",
             format!(
-                "Found {total} warnings that need attention before merge{}.",
+                "Found {} that {} attention before merge{}.",
+                count(total, "warning"),
+                if total == 1 { "needs" } else { "need" },
                 earlier(open)
             ),
         ),

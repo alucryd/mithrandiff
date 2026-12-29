@@ -2501,6 +2501,12 @@ def test_walkthrough_comment_like_python(serve, severity):
             total_comments=len(comments),
         )
         agrees(body["body"], python, expected)
+        if severity == "warning":
+            # The model did not know of it, so its own words only stay in the hidden state.
+            shown = body["body"].partition("<!-- mithrandiff:state")[0]
+            assert "**Tread carefully.** Confidence: 4/5" in shown
+            assert "Found 1 warning that needs attention before merge." in shown
+            assert "Small change." not in shown
 
 
 @pytest.mark.parametrize("shown", [True, False])
