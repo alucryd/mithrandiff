@@ -927,6 +927,11 @@ send the same request again, as it would most likely take as long. It asks
 `llm.fallback_model` if there is one. Failed connections and server errors are still
 retried, up to `llm.max_retries` attempts.
 
+`model HTTP 504` means that a proxy in front of the model server gave up first, and is not
+retried either. Mithrandiff does not stream, so the proxy sees nothing until the whole answer is
+done. Give it more time than `llm.request_timeout`, for example with `proxy_read_timeout` in
+nginx.
+
 ### Controlling load
 
 A local model server such as gufo or llama.cpp handles a fixed number of requests at once and
