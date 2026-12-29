@@ -13,7 +13,7 @@ llm:
   # review_reasoning_effort: medium  # Or low, high, xhigh, max, off. Uses up max_tokens.
   # security_model: other-model  # For the security pass. Defaults to the review model.
   # indexing_model: other-model  # For the code index. Defaults to model.
-  request_timeout: 120
+  request_timeout: 120  # Longest silence from the model, in seconds.
   max_retries: 2
   retry_min_wait: 2
   retry_max_wait: 30

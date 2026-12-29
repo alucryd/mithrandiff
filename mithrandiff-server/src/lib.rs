@@ -35,6 +35,7 @@ mod slots;
 mod sqlite;
 mod stats;
 mod store;
+mod stream;
 mod tools;
 #[cfg(feature = "ui")]
 mod ui;

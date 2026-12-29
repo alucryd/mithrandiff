@@ -894,12 +894,12 @@ Four steps can have their own mode, also in the dashboard:
 - `llm.temperature` is not sent while thinking, because some models refuse it.
 - If the endpoint answers 400 and mentions reasoning, Mithrandiff logs it and continues
   without thinking for that model and mode until it restarts.
-- Thinking uses up `llm.max_tokens` and `llm.request_timeout`. A reply cut off by
+- Thinking uses up `llm.max_tokens`. A reply cut off by
   a budget below 16,384 tokens is retried once at 16,384. From 16,384 up, it is
   retried once without thinking, or with `low` if Mithrandiff does not know how to
   turn thinking off for the provider. If reviews still fail with "cut off by the
-  output limit", raise `llm.max_tokens`. For slow local models,
-  [raise the timeout](#slow-local-models) or set the mode to `off`.
+  output limit", raise `llm.max_tokens`. If an endpoint does not stream, thinking must
+  also fit in [the timeout](#slow-local-models).
 
 ### Hosted and fallback models
 
@@ -923,15 +923,21 @@ key only comes from the variable named in `llm.api_key_env`.
 
 ### Slow local models
 
-`llm.request_timeout` is in seconds, 120 by default. A whole answer must arrive within
-it, including thinking. To allow for the longest one, divide `llm.max_tokens` by the
-tokens per second your model writes, and add some room for reading the prompt. At 25
-tokens per second, the default 16,384 tokens take about 11 minutes:
+`llm.request_timeout` is in seconds, 120 by default. It is the longest time without
+anything new from the model. Mithrandiff streams, so an answer that keeps coming may take
+as long as it needs, up to a day. The longest silence is usually before the first token,
+while the server reads the prompt or finishes other requests. If that takes longer than two
+minutes, allow for it:
 
 ```yaml
 llm:
   request_timeout: 900
 ```
+
+An endpoint that does not stream sends its whole answer at once, so all of it must fit in
+that time, including thinking. Divide `llm.max_tokens` by the tokens per second your model
+writes: at 25 tokens per second, the default 16,384 tokens take about 11 minutes. If an
+endpoint refuses to stream, Mithrandiff asks that model without it until it restarts.
 
 If the time runs out, the diagnostics say `model timeout`. Unlike Python, Mithrandiff does not
 send the same request again, as it would most likely take as long. It asks
@@ -939,9 +945,9 @@ send the same request again, as it would most likely take as long. It asks
 retried, up to `llm.max_retries` attempts.
 
 `model HTTP 504` means that a proxy in front of the model server gave up first, and is not
-retried either. Mithrandiff does not stream, so the proxy sees nothing until the whole answer is
-done. Give it more time than `llm.request_timeout`, for example with `proxy_read_timeout` in
-nginx.
+retried either. Give the proxy more time than `llm.request_timeout`. In nginx that is
+`proxy_read_timeout`, which also counts the time without anything new. Add
+`proxy_buffering off`, so that nginx passes each part on at once.
 
 ### Controlling load
 

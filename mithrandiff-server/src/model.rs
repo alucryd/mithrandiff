@@ -7,6 +7,7 @@ use crate::{
     limited_body,
     progress::Usage,
     slots::Slots,
+    stream,
     tools::Tools,
 };
 use mithrandiff_core::confidence::Score;
@@ -19,11 +20,13 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tokio::time::timeout_at;
 
 /// Output budget for one more try after a reply was cut off.
 const RETRY_TOKENS: u32 = 16384;
 /// Output budget if an endpoint refuses ours without naming a usable limit.
 const FLOOR_TOKENS: u32 = 4096;
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// As in Python.
 const WALKTHROUGH_ATTEMPTS: u32 = 3;
 
@@ -114,7 +117,7 @@ pub(crate) struct Model {
     provider: &'static Value,
     /// Models and efforts the endpoint refused, so each is only tried once.
     refused: Arc<Mutex<HashSet<(String, String)>>>,
-    /// Models that refused "tools" or a forced "tool_choice".
+    /// Models that refused "tools", a forced "tool_choice" or to "stream".
     lacks: Arc<Mutex<HashSet<(String, &'static str)>>>,
     /// Lower output budgets that endpoints asked for, by model.
     budgets: Arc<Mutex<HashMap<String, u32>>>,
@@ -636,7 +639,8 @@ impl Model {
             .http
             .post(&self.url)
             .json(body)
-            .timeout(Duration::from_secs(self.settings.request_timeout));
+            // `exchange` limits the silence. This ends a stream that never does.
+            .timeout(DAY);
         if let Some(key) = &self.key {
             request = request.bearer_auth(key)
         }
@@ -1178,6 +1182,11 @@ impl Model {
         usage: &Usage,
     ) -> std::result::Result<Value, Refusal> {
         let settings = &self.settings;
+        let silence = Duration::from_secs(settings.request_timeout).min(DAY);
+        if !self.lacks("stream") {
+            base["stream"] = json!(true);
+            base["stream_options"] = json!({"include_usage":true});
+        }
         let field = self.budget_field();
         let key = |effort: &str| (settings.model.clone(), effort.to_owned());
         let mut effort = self
@@ -1190,6 +1199,7 @@ impl Model {
         usage.using(self.name(), effort);
         let mut cut_off = false;
         let mut lowered = 0;
+        let mut unstreamed = false;
         let mut attempt = 0;
         let mut wait = settings.retry_min_wait.min(settings.retry_max_wait);
         loop {
@@ -1198,68 +1208,80 @@ impl Model {
             usage.attempt();
             let mut delay = wait;
             let failure;
-            match self.request(&body).send().await {
+            let deadline = tokio::time::Instant::now() + silence;
+            let sent = timeout_at(deadline, self.request(&body).send()).await;
+            // The same request would most likely take as long again.
+            match sent.map_err(|_| stream::TIMEOUT)? {
                 Ok(response) if response.status().is_success() => {
-                    let bytes = limited_body(response, 4 * 1024 * 1024).await?;
-                    let Ok(data) = serde_json::from_slice::<Value>(&bytes) else {
-                        return Err("invalid model response".into());
-                    };
-                    let count = |name: &str| data["usage"][name].as_u64().unwrap_or(0);
-                    usage.add(count("prompt_tokens"), count("completion_tokens"));
-                    let choice = &data["choices"][0];
-                    let reason = choice["finish_reason"].as_str();
-                    if reason == Some("length") && !cut_off {
-                        cut_off = true;
-                        // Thinking counts against the output budget. If it used
-                        // nearly all of it, more room does not help.
-                        let used = &data["usage"];
-                        let thought = used["completion_tokens_details"]["reasoning_tokens"]
-                            .as_u64()
-                            .unwrap_or(0);
-                        let total = used["completion_tokens"].as_u64().unwrap_or(0);
-                        let mostly =
-                            thought > 0 && thought.saturating_mul(10) >= total.saturating_mul(9);
-                        let larger = RETRY_TOKENS.min(self.budget_cap());
-                        let raise = body[field].as_u64() < Some(larger.into());
-                        let switch = self.provider["reasoning_off_payload"].is_object();
-                        // Local servers rarely report how much was thinking.
-                        let less = effort.is_some() && (!raise || (mostly && switch));
-                        if less {
-                            eprintln!(
-                                "Mithrandiff model reply was cut off, retrying with less thinking"
-                            );
-                            body = if switch {
-                                self.plain(&base)
+                    let data = stream::read(response, deadline, silence).await?;
+                    if !data["error"].is_null() {
+                        // Too late for a status, so the error is in the reply.
+                        let code = data["error"]["code"].as_u64().unwrap_or(500);
+                        failure = format!("model error {code} in its reply");
+                        if !matches!(code, 408 | 429 | 500..=503 | 505..=599) {
+                            return Err(Refusal {
+                                reason: failure,
+                                definitive: (400..500).contains(&code),
+                            });
+                        }
+                    } else {
+                        let count = |name: &str| data["usage"][name].as_u64().unwrap_or(0);
+                        usage.add(count("prompt_tokens"), count("completion_tokens"));
+                        let choice = &data["choices"][0];
+                        let reason = choice["finish_reason"].as_str();
+                        if reason == Some("length") && !cut_off {
+                            cut_off = true;
+                            // Thinking counts against the output budget. If it used
+                            // nearly all of it, more room does not help.
+                            let used = &data["usage"];
+                            let thought = used["completion_tokens_details"]["reasoning_tokens"]
+                                .as_u64()
+                                .unwrap_or(0);
+                            let total = used["completion_tokens"].as_u64().unwrap_or(0);
+                            let mostly = thought > 0
+                                && thought.saturating_mul(10) >= total.saturating_mul(9);
+                            let larger = RETRY_TOKENS.min(self.budget_cap());
+                            let raise = body[field].as_u64() < Some(larger.into());
+                            let switch = self.provider["reasoning_off_payload"].is_object();
+                            // Local servers rarely report how much was thinking.
+                            let less = effort.is_some() && (!raise || (mostly && switch));
+                            if less {
+                                eprintln!(
+                                    "Mithrandiff model reply was cut off, retrying with less thinking"
+                                );
+                                body = if switch {
+                                    self.plain(&base)
+                                } else {
+                                    // Without a switch, leaving the mode out may not lower it.
+                                    effort = Some("low");
+                                    self.thinking(&base, "low")
+                                };
+                            }
+                            if raise {
+                                body[field] = json!(larger);
+                            }
+                            if less || raise {
+                                let how = if less { "less thinking" } else { "more room" };
+                                usage.note(format!(
+                                    "The output limit cut the reply off, asked again with {how}"
+                                ));
+                                continue;
+                            }
+                        }
+                        if matches!(reason, Some("length" | "content_filter")) {
+                            let filtered = reason == Some("content_filter");
+                            let reason = if filtered {
+                                "filtered model response"
                             } else {
-                                // Without a switch, leaving the mode out may not lower it.
-                                effort = Some("low");
-                                self.thinking(&base, "low")
+                                "model response cut off by the output limit"
                             };
+                            return Err(Refusal {
+                                reason: reason.into(),
+                                definitive: filtered,
+                            });
                         }
-                        if raise {
-                            body[field] = json!(larger);
-                        }
-                        if less || raise {
-                            let how = if less { "less thinking" } else { "more room" };
-                            usage.note(format!(
-                                "The output limit cut the reply off, asked again with {how}"
-                            ));
-                            continue;
-                        }
+                        return Ok(choice["message"].clone());
                     }
-                    if matches!(reason, Some("length" | "content_filter")) {
-                        let filtered = reason == Some("content_filter");
-                        let reason = if filtered {
-                            "filtered model response"
-                        } else {
-                            "model response cut off by the output limit"
-                        };
-                        return Err(Refusal {
-                            reason: reason.into(),
-                            definitive: filtered,
-                        });
-                    }
-                    return Ok(choice["message"].clone());
                 }
                 Ok(response) => {
                     let status = response.status();
@@ -1269,11 +1291,13 @@ impl Model {
                         definitive: true,
                     };
                     let tools = !base["tools"].is_null();
-                    if status == StatusCode::BAD_REQUEST
+                    if matches!(status.as_u16(), 400 | 422)
                         // How OpenRouter and others say that a model has no tools.
-                        || (tools && matches!(status.as_u16(), 404 | 422))
+                        || (tools && status == StatusCode::NOT_FOUND)
                     {
-                        let bytes = limited_body(response, 1024 * 1024).await?;
+                        let bytes = limited_body(response, 1024 * 1024);
+                        let bytes = timeout_at(deadline, bytes).await;
+                        let bytes = bytes.map_err(|_| stream::TIMEOUT)??;
                         let text = String::from_utf8_lossy(&bytes);
                         let lower = text.to_lowercase();
                         let lacks = |what| {
@@ -1311,6 +1335,24 @@ impl Model {
                             body[field] = json!(budget);
                             continue;
                         }
+                        // After the errors with a better answer.
+                        let streaming = lower.replace("upstream", "").contains("stream");
+                        if streaming && !base["stream"].is_null() {
+                            eprintln!("Mithrandiff model refused to stream, continuing without it");
+                            lacks("stream");
+                            unstreamed = true;
+                            for request in [&mut base, &mut body] {
+                                let request = request.as_object_mut().unwrap();
+                                request.remove("stream");
+                                request.remove("stream_options");
+                            }
+                            continue;
+                        }
+                        if unstreamed && !streaming {
+                            // It was about something else.
+                            let name = self.name().to_owned();
+                            self.lacks.lock().unwrap().remove(&(name, "stream"));
+                        }
                         // Not if it is about the size of the conversation, or if
                         // the model already used tools in it.
                         let used = body["messages"].as_array().into_iter().flatten();
@@ -1346,8 +1388,7 @@ impl Model {
                     }
                 }
                 Err(error) if error.is_connect() => failure = "model connection failed".into(),
-                // The same request would most likely take as long again.
-                Err(error) if error.is_timeout() => return Err("model timeout".into()),
+                Err(error) if error.is_timeout() => return Err(stream::TIMEOUT.into()),
                 Err(_) => return Err("model request failed".into()),
             }
             drop(slot);

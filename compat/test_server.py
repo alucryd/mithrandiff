@@ -86,6 +86,29 @@ class Call:
         )
 
 
+def streamed(body):
+    """The events of a reply, in the pieces that a model server sends."""
+    (choice,) = body["choices"]
+    message = dict(choice["message"])
+    calls, content = message.pop("tool_calls", None) or [], message.pop("content", None)
+    yield ": waiting\n\n"
+    deltas = [{**message, "role": "assistant", "content": ""}]
+    if content is not None:
+        half = len(content) // 2
+        deltas += [{"content": content[:half]}, {"content": content[half:]}]
+    for index, call in enumerate(calls):
+        function = call["function"]
+        first = {**call, "index": index, "function": {**function, "arguments": ""}}
+        rest = {"index": index, "function": {"arguments": function["arguments"]}}
+        deltas += [{"tool_calls": [first]}, {"tool_calls": [rest]}]
+    events = [{"choices": [{"delta": delta, "finish_reason": None}]} for delta in deltas]
+    events.append({"choices": [{"delta": {}, "finish_reason": choice["finish_reason"]}]})
+    events.append({"choices": [], "usage": body.get("usage")})
+    for event in events:
+        yield f"data: {json.dumps(event)}\n\n"
+    yield "data: [DONE]\n\n"
+
+
 class Services(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -308,7 +331,17 @@ class Services(BaseHTTPRequestHandler):
                 status, body = call.response.get(timeout=0.01)
             except queue.Empty:
                 continue
-            return self.send(status, body)
+            asked = isinstance(body, dict) and call.body.get("stream") and sim.streams
+            if status == 200 and asked:
+                assert call.body["stream_options"] == {"include_usage": True}
+                body = streamed(body)
+            if isinstance(body, dict):
+                return self.send(status, body)
+            self.send_response(status)
+            self.end_headers()
+            for part in body:
+                time.sleep(part) if isinstance(part, float) else self.wfile.write(part.encode())
+            return None
         return None
 
 
@@ -325,6 +358,7 @@ class Simulation:
         self.writes = []
         self.graphql = []
         self.records = {}
+        self.streams = True  # Whether the model streams when it is asked to.
         self.limits = []
         self.installations = {}
         self.pages_until_failure = 99
@@ -2854,6 +2888,98 @@ def test_does_not_repeat_a_request_that_a_proxy_gave_up_on(serve):
         assert error["reason"] == "model HTTP 504" and sim.calls.empty()
 
 
+def event(content=None, finish=None):
+    choice = {"delta": {"content": content} if content else {}, "finish_reason": finish}
+    return f"data: {json.dumps({'choices': [choice]})}\n\n"
+
+
+def test_long_reply_only_needs_to_keep_coming(serve):
+    with serve(llm={"request_timeout": 1}, review={"walkthrough": False}) as sim:
+        half = len(REPLY) // 2
+        parts = [0.6, event(REPLY[:half]), 0.6, event(REPLY[half:]), 0.6, event(finish="stop")]
+        sim.webhook(1)
+        sim.call().response.put((200, parts))
+        assert sim.result()["result"]["status"] == "completed"
+        # Signs of life from a proxy do not count.
+        sim.webhook(2)
+        sim.call().response.put(
+            (200, [event("{"), *[0.3, ": waiting\n\n"] * 6, event("}", "stop")])
+        )
+        (error,) = sim.result()["result"]["model_errors"]
+        assert error["reason"] == "model timeout" and sim.calls.empty()
+        # Nor does a reply without a stream get more time because it comes in pieces.
+        sim.webhook(3)
+        sim.call().response.put((200, [*['{"choices":\n', 0.4] * 4, "[]}"]))
+        (error,) = sim.result()["result"]["model_errors"]
+        assert error["reason"] == "model timeout" and sim.calls.empty()
+
+
+def test_broken_stream_is_no_review(serve):
+    llm = {"max_retries": 2, "request_timeout": 1, "fallback_model": "spare"}
+    with serve(llm=llm, review={"walkthrough": False}) as sim:
+        sim.expected_error = "trying the fallback"
+        sim.webhook(1)
+        sim.call().response.put((200, [event(REPLY)]))
+        call = sim.call()
+        assert call.body["model"] == "spare"
+        call.response.put((200, [event(REPLY)]))
+        (error,) = sim.result()["result"]["model_errors"]
+        reason = "model reply ended early"
+        assert error["reason"] == f"{reason}, fallback: {reason}" and sim.calls.empty()
+        # As with a status: ask again, ask the fallback, or neither.
+        cases = [(503, "reviewer"), (None, "reviewer"), (504, "spare"), (400, None)]
+        for n, (code, again) in enumerate(cases):
+            error = {"error": {"code": code, "message": "private-canary"}}
+            sim.webhook(n + 2)
+            # The connection stays open for longer than the timeout.
+            sim.call().response.put((200, [event("{"), f"data: {json.dumps(error)}\n\n", 1.5]))
+            if again:
+                call = sim.call()
+                assert call.body["model"] == again
+                call.reply()
+            result = sim.result()["result"]
+            assert result["status"] == ("completed" if again else "incomplete")
+            if not again:
+                assert result["model_errors"][0]["reason"] == f"model error {code} in its reply"
+            assert sim.calls.empty()
+
+
+def test_endpoint_without_streaming(serve):
+    # Longer than time itself, which must not matter.
+    with serve(llm={"request_timeout": 2**63}, review={"walkthrough": False}) as sim:
+        sim.streams = False
+        sim.webhook(1)
+        sim.call().reply()
+        assert sim.result()["result"]["status"] == "completed"
+        # Other refusals do not turn it off, whatever they mention.
+        sim.webhook(2)
+        sim.call().reply("private: upstream refused", status=400)
+        assert sim.result()["result"]["status"] == "incomplete"
+        sim.webhook(2, "synchronize")
+        sim.call().reply("private: broken stream", status=400)
+        call = sim.call()
+        assert "stream" not in call.body
+        call.reply("private: broken", status=400)
+        assert sim.result()["result"]["status"] == "incomplete"
+        sim.expected_error = "refused to stream"
+        sim.webhook(3)
+        call = sim.call()
+        assert call.body["stream"] is True
+        call.reply("private: stream_options is not allowed", status=422)
+        # Remembered, even if the next request fails too.
+        for reason, status in (("busy", 504), ("still no stream", 400)):
+            sim.call().reply(f"private: {reason}", status=status)
+            assert sim.result()["result"]["status"] == "incomplete"
+            sim.webhook(3, "synchronize")
+        for n in (3, 4):
+            call = sim.call()
+            assert "stream" not in call.body and "stream_options" not in call.body
+            call.reply()
+            assert sim.result()["result"]["status"] == "completed"
+            if n == 3:
+                sim.webhook(4)
+
+
 def test_fallback_model_cannot_fix_a_refused_request(serve):
     llm = {"fallback_model": "spare", "max_retries": 1}
     with serve(llm=llm, review={"walkthrough": False}) as sim:
@@ -2874,9 +3000,9 @@ def test_refused_output_budget_is_lowered_and_remembered(serve):
         sim.webhook(1)
         call = sim.call()
         assert call.body["max_tokens"] == 16384
-        call.reply("private: max_tokens must be at most 8192", status=400)
+        call.reply("private: stream max_tokens must be at most 8192", status=400)
         call = sim.call()
-        assert call.body["max_tokens"] == 8192
+        assert call.body["max_tokens"] == 8192 and call.body["stream"] is True
         # The named limit can be wrong too.
         call.reply("private: max_tokens is too large", status=400)
         call = sim.call()
