@@ -3,7 +3,7 @@
 use super::{
     Comment, Config, Message, Outcome,
     diff::{File, Hunk},
-    findings::{Dropped, minimum},
+    findings::{Dropped, by_importance, minimum},
     prompt::redact,
     review_object,
 };
@@ -211,10 +211,6 @@ impl Critic {
             .as_array()
             .filter(|v| !v.is_empty())
             .ok_or("missing verdicts")?;
-        let minor = |c: &Comment| c.severity < Severity::Warning;
-        // Those without a verdict stay in any case.
-        let sure = outcome.comments.iter().filter(|c| c.certain && minor(c));
-        let mut room = self.most.saturating_sub(sure.count());
         let drafts = outcome.comments.iter_mut().filter(|c| !c.certain);
         let mut drafts: Vec<_> = drafts.collect();
         // Without any index, trust the order only if no verdict is missing.
@@ -283,15 +279,24 @@ impl Critic {
                     let dropped = Dropped::new(comment, "severity", reason);
                     outcome.dropped.push(dropped);
                 }
-                Some((true, _)) if minor(&comment) && room == 0 => {
-                    let reason = "Over the maximum of comments";
-                    outcome.dropped.push(Dropped::new(comment, "limit", reason));
-                }
-                _ => {
-                    room -= usize::from(!comment.certain && minor(&comment));
-                    comments.push(comment);
-                }
+                _ => comments.push(comment),
             }
+        }
+        // So did the limit. It is for the best of all suggestions, also the new ones.
+        if rare.contains(&true) {
+            comments.sort_by(by_importance);
+            let minor = |c: &Comment| c.severity < Severity::Warning;
+            // Those found without a model stay in any case.
+            let sure = comments.iter().filter(|c| c.certain && minor(c)).count();
+            let mut room = self.most.saturating_sub(sure);
+            let extra = comments.extract_if(.., |c| {
+                let judged = !c.certain && minor(c);
+                let over = judged && room == 0;
+                room -= usize::from(judged && !over);
+                over
+            });
+            let extra = extra.map(|c| Dropped::new(c, "limit", "Over the maximum of comments"));
+            outcome.dropped.extend(extra);
         }
         if comments.is_empty() && outcome.failed_chunks == 0 && !outcome.summary.is_empty() {
             outcome.summary = super::CLEAN.into();
@@ -359,6 +364,17 @@ mod tests {
             vec![warning("a"), warning("b")],
         );
         assert_eq!(found, ["a", ""]);
+        // The better one stays, whichever was a warning.
+        let better = Comment {
+            confidence: 1.0,
+            ..comment("b", "bug", Severity::Suggestion, false)
+        };
+        let found = rare(
+            |c| c.filter.max_comments = 1,
+            "proven",
+            vec![warning("a"), better],
+        );
+        assert_eq!(found, ["b", ""]);
 
         let found = rare(|_| (), "plausible", vec![warning("a")]);
         assert_eq!(found, ["", "a"]);

@@ -469,6 +469,13 @@ pub(super) fn duplicate(a: &Comment, b: &Comment) -> bool {
     title >= 0.6 || (title >= 0.2 && a.line <= end_b && b.line <= end_a)
 }
 
+/// The most severe first, then the surest.
+pub(super) fn by_importance(a: &Comment, b: &Comment) -> std::cmp::Ordering {
+    b.severity
+        .cmp(&a.severity)
+        .then_with(|| b.confidence.total_cmp(&a.confidence))
+}
+
 /// The least severe findings a review posts.
 pub(super) fn minimum(config: &Config) -> Severity {
     let minimum = severity(&config.filter.min_severity);
@@ -500,11 +507,7 @@ pub(super) fn filter(comments: Vec<Comment>, config: &Config) -> (Vec<Comment>, 
         let reason = format!("Confidence {:.2} is below {:.2}", c.confidence, needed(&c));
         dropped.push(Dropped::new(c, "confidence", reason));
     }
-    comments.sort_by(|a, b| {
-        b.severity
-            .cmp(&a.severity)
-            .then_with(|| b.confidence.total_cmp(&a.confidence))
-    });
+    comments.sort_by(by_importance);
     let mut retained: Vec<Comment> = vec![];
     let mut remaining = filter.max_comments;
     let mut simpler = 0;
