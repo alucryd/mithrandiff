@@ -3,7 +3,7 @@ use super::packages::regex;
 use regex::Regex;
 use serde::Serialize;
 use std::{collections::HashMap, sync::LazyLock};
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Parser, Tree};
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Symbol<'a> {
@@ -74,7 +74,7 @@ static JAVA: LazyLock<Patterns> = LazyLock::new(|| {
         ),
     ])
 });
-/// Also for other languages with braces.
+/// For languages with braces, and for scripts where the parser finds nothing.
 static SCRIPT: LazyLock<Patterns> = LazyLock::new(|| {
     patterns(&[
         (
@@ -112,14 +112,9 @@ fn brace_end(lines: &[&str], start: usize) -> usize {
         return start + 1; // Only a declaration.
     }
     let mut depth = 0;
-    // The braces of parameters, as in `function Page({ id }) {`, are not the body.
-    let mut parentheses = 0;
     for (at, line) in lines.iter().enumerate().skip(start) {
         for c in line.chars() {
             match c {
-                '(' if depth == 0 => parentheses += 1,
-                ')' if depth == 0 => parentheses -= 1,
-                '{' | '}' if parentheses > 0 => {}
                 '{' => depth += 1,
                 '}' => {
                     depth -= 1;
@@ -134,7 +129,7 @@ fn brace_end(lines: &[&str], start: usize) -> usize {
     lines.len()
 }
 
-/// A function or type of Rust.
+/// A function or type that the parser found.
 struct Item<'a> {
     name: &'a str,
     /// The line after it.
@@ -143,14 +138,65 @@ struct Item<'a> {
     inside: bool,
 }
 
-/// The functions and types of Rust code outside macros, by their first line.
-fn items(source: &str) -> HashMap<usize, Item<'_>> {
-    let mut found = HashMap::new();
+/// None for languages without a parser here.
+fn parse(source: &str, language: &str) -> Option<Tree> {
+    let grammars = match language {
+        "rust" => vec![tree_sitter_rust::LANGUAGE],
+        "python" => vec![tree_sitter_python::LANGUAGE],
+        // Only the second one knows the cast `<a>b`.
+        "typescript" | "javascript" => vec![
+            tree_sitter_typescript::LANGUAGE_TSX,
+            tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+        ],
+        _ => return None,
+    };
     let mut parser = Parser::new();
-    let ready = parser.set_language(&tree_sitter_rust::LANGUAGE.into());
-    let Some(tree) = ready.ok().and_then(|()| parser.parse(source, None)) else {
+    let mut trees = grammars.into_iter().filter_map(|grammar| {
+        parser.set_language(&grammar.into()).ok()?;
+        parser.parse(source, None)
+    });
+    let first = trees.next()?;
+    if !first.root_node().has_error() {
+        return Some(first);
+    }
+    let valid = trees.find(|tree| !tree.root_node().has_error());
+    Some(valid.unwrap_or(first))
+}
+
+/// The code with spaces for its comments and the text of its strings, where the parser
+/// knows the language.
+pub(super) fn code_only(source: &str, language: &str) -> String {
+    let Some(tree) = parse(source, language) else {
+        return source.to_owned();
+    };
+    let mut bytes = source.as_bytes().to_vec();
+    let mut nodes = vec![tree.root_node()];
+    while let Some(node) = nodes.pop() {
+        match node.kind() {
+            "comment" | "line_comment" | "block_comment" | "string_literal"
+            | "raw_string_literal" | "string_content" | "string_fragment" | "regex_pattern"
+            | "jsx_text" => blank(&mut bytes[node.byte_range()]),
+            // A type can be in quotes.
+            "type" if language == "python" => {}
+            _ => nodes.extend(node.children(&mut node.walk())),
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| source.to_owned())
+}
+
+fn blank(text: &mut [u8]) {
+    text.iter_mut()
+        .filter(|byte| **byte != b'\n')
+        .for_each(|byte| *byte = b' ');
+}
+
+/// The functions and types of Rust code outside macros, or of a script, by their first line.
+fn items<'a>(source: &'a str, language: &str) -> HashMap<usize, Item<'a>> {
+    let mut found = HashMap::new();
+    let Some(tree) = parse(source, language) else {
         return found;
     };
+    let is_script = language != "rust";
     let mut nodes = vec![tree.root_node()];
     while let Some(node) = nodes.pop() {
         let name = match node.kind() {
@@ -161,9 +207,35 @@ fn items(source: &str) -> HashMap<usize, Item<'_>> {
             | "union_item"
             | "trait_item" => node.child_by_field_name("name"),
             "impl_item" => node.child_by_field_name("type").map(plain),
+            "function_declaration"
+            | "generator_function_declaration"
+            | "function_signature"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "interface_declaration"
+            | "enum_declaration"
+            | "type_alias_declaration"
+            | "method_definition"
+            | "abstract_method_signature" => node.child_by_field_name("name"),
+            // As in `const add = () => {}`.
+            "variable_declarator" | "public_field_definition" => {
+                let value = node.child_by_field_name("value").map(|value| value.kind());
+                let functions = [
+                    "arrow_function",
+                    "function_expression",
+                    "generator_function",
+                ];
+                value
+                    .filter(|kind| functions.contains(kind))
+                    .and_then(|_| node.child_by_field_name("name"))
+            }
             _ => None,
         };
-        let inside = matches!(node.kind(), "trait_item" | "impl_item");
+        let inside = matches!(
+            node.kind(),
+            "trait_item" | "impl_item" | "class_declaration" | "abstract_class_declaration"
+        );
+        let is_item = name.is_some();
         if let Some(name) = name.and_then(|name| source.get(name.byte_range())) {
             let end = node.end_position().row + 1;
             let item = Item { name, end, inside };
@@ -172,7 +244,7 @@ fn items(source: &str) -> HashMap<usize, Item<'_>> {
         let body = match node.kind() {
             "source_file" => Some(node),
             "mod_item" | "trait_item" | "impl_item" => node.child_by_field_name("body"),
-            _ => None,
+            _ => (is_script && (inside || !is_item)).then_some(node),
         };
         if let Some(body) = body {
             let first = nodes.len();
@@ -214,7 +286,7 @@ pub fn symbols<'a>(source: &'a str, language: &str) -> Vec<Symbol<'a>> {
         _ => &*SCRIPT,
     };
     let items = match language {
-        "rust" => items(source),
+        "rust" | "typescript" | "javascript" => items(source, language),
         _ => HashMap::new(),
     };
     let mut found = vec![];
@@ -289,6 +361,78 @@ mod tests {
         let found = symbols(source, "typescript");
         let found: Vec<_> = found.iter().map(|s| (s.name, s.start, s.end)).collect();
         assert_eq!(found, [("Page", 1, 5), ("f", 6, 8)]);
+    }
+
+    #[test]
+    fn finds_functions_and_types_of_scripts() {
+        let source = "\
+export function f(a = \"(\"): { x: number } { return { x: 1 }; }
+function g() {}
+export abstract class Cart<T> {
+  total = () => {
+    return 1
+  }
+  constructor(private a: { b: string }) {}
+  add(item: T): { b: T } {
+    const inner = () => 1
+  }
+}
+interface Shop {
+  open(): void
+}
+describe('a', () => {
+  const help = function () {
+  }
+})
+const cast = <T,>(a: T) => a
+";
+        let found: Vec<_> = symbols(source, "typescript")
+            .into_iter()
+            .map(|s| (s.owner, s.name, s.start, s.end))
+            .collect();
+        let expected = [
+            ("", "f", 1, 1),
+            ("", "g", 2, 2),
+            ("", "Cart", 3, 11),
+            ("Cart", "total", 4, 6),
+            ("Cart", "constructor", 7, 7),
+            ("Cart", "add", 8, 10),
+            ("", "Shop", 12, 14),
+            ("", "help", 16, 17),
+            ("", "cast", 19, 19),
+        ];
+        assert_eq!(found, expected);
+        // Other languages are found by their braces.
+        let found = symbols("function f(a = \"(\") {\n}\nfunction g() {}\n", "php");
+        assert_eq!(found.iter().map(|s| s.end).collect::<Vec<_>>(), [2, 3]);
+    }
+
+    #[test]
+    fn leaves_only_code() {
+        for (language, source, code) in [
+            (
+                "rust",
+                "f(\"é a\"); // a\nr\"a\"; a",
+                "f(     );     \n    ; a",
+            ),
+            (
+                "typescript",
+                "`a ${a}`; /a/; 'a' /* a\na */",
+                "`  ${a}`; / /; ' '     \n    ",
+            ),
+            ("javascript", "x = <b c={a}>a</b>", "x = <b c={a}> </b>"),
+            ("typescript", "x = <a>'a'", "x = <a>' '"),
+            (
+                "python",
+                "def f(b: 'a'): f'a {a}' # a",
+                "def f(b: 'a'): f'  {a}'    ",
+            ),
+            ("go", "a // a", "a // a"),
+        ] {
+            let found = code_only(source, language);
+            assert_eq!(found.replace(' ', ""), code.replace(' ', ""), "{language}");
+            assert_eq!(found.len(), source.len());
+        }
     }
 
     #[test]

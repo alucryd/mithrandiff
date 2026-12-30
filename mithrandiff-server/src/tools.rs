@@ -257,6 +257,11 @@ impl<'a> Tools<'a> {
                     _ => "",
                 };
                 let crates = Crates::new(repo, tree.iter().map(String::as_str));
+                // First, as a search can leave it out.
+                if let Some(path) = &only {
+                    self.load(tree).await;
+                    self.read(path).await;
+                }
                 let (found, left_out) = self.gather(tree, &named.search).await;
                 let answer = tokio::task::spawn_blocking(move || {
                     let files = found.iter();

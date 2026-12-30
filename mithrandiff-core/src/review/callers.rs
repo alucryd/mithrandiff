@@ -2,11 +2,10 @@
 //! the default branch.
 use super::{
     prompt::language,
-    symbols::{Symbol, symbols},
+    symbols::{Symbol, code_only, symbols},
     tools::{HITS, Named, around, listed},
 };
 use crate::{calls, index::Source};
-use regex::Regex;
 use std::collections::BTreeSet;
 
 struct File<'a> {
@@ -29,11 +28,13 @@ fn family(path: &str) -> &str {
     }
 }
 
-fn is_comment(line: &str) -> bool {
-    let line = line.trim_start();
+/// Whether the name after this is in a comment, for languages without a parser here.
+fn is_comment(before: &str) -> bool {
+    let line = before.trim_start();
     ["//", "/*", "* ", "# ", "<!--"]
         .iter()
         .any(|start| line.starts_with(start))
+        || line.contains(" // ")
 }
 
 fn is_import(line: &str) -> bool {
@@ -52,29 +53,38 @@ fn owner(before: &str) -> Option<&str> {
     else {
         return Some("");
     };
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let owner = &before[before.trim_end_matches(word).len()..];
+    let owner = &before[before.trim_end_matches(is_word).len()..];
     (!owner.is_empty()).then_some(owner)
 }
 
-/// The files through which others reach this name: those that define it, and those that
-/// pass it on.
-fn sources<'a>(files: &[File<'a>], defined: BTreeSet<&'a str>, name: &str) -> BTreeSet<&'a str> {
-    let mut sources = defined;
-    loop {
-        let passes_on = |file: &&File| {
-            !sources.contains(file.path)
-                && file.symbols.iter().all(|symbol| symbol.name != name)
-                && file.uses.iter().any(|(from, path, to, _)| {
-                    from == name && to == name && sources.contains(&**path)
-                })
-        };
-        let more: Vec<_> = files.iter().filter(passes_on).map(|f| f.path).collect();
-        if more.is_empty() {
-            return sources;
-        }
-        sources.extend(more);
-    }
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// Where the whole name is in the text. Not `\b`, as scripts have `$` in names.
+fn mentions<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+    text.match_indices(name).map(|(at, _)| at).filter(|at| {
+        !text[..*at].ends_with(is_word) && !text[at + name.len()..].starts_with(is_word)
+    })
+}
+
+/// The names of what this file only passes on, out of the names in others.
+fn passed_on<'a>(
+    file: &'a File,
+    reached: &BTreeSet<(String, String)>,
+) -> impl Iterator<Item = (String, String)> + 'a {
+    let uses = file.uses.iter().filter(|(from, path, to, line)| {
+        let own = |symbol: &Symbol| symbol.owner.is_empty() && symbol.name == from;
+        *line == 0 && from != "_" && is_reached(reached, path, to) && !file.symbols.iter().any(own)
+    });
+    let names: Vec<_> = uses
+        .map(|(from, ..)| (file.path.to_owned(), from.clone()))
+        .collect();
+    names.into_iter()
+}
+
+fn is_reached(reached: &BTreeSet<(String, String)>, path: &str, name: &str) -> bool {
+    reached.iter().any(|(a, b)| a == path && b == name)
 }
 
 impl Named {
@@ -87,25 +97,31 @@ impl Named {
         mut left_out: usize,
     ) -> String {
         let (mut of, name) = self.name.rsplit_once('.').unwrap_or(("", &self.name));
-        let mut known = vec![];
+        let mut unread = vec![];
         for (path, content) in files {
             let Some(content) = content else {
                 left_out += usize::from(!language(path).is_empty());
                 continue;
             };
-            if content.contains(name) {
+            unread.push((path, content));
+        }
+        let mut take = |name: &str| -> Vec<File> {
+            let found = unread.extract_if(.., |(_, content)| mentions(content, name).any(|_| true));
+            let read = |(path, content): (&'a str, &'a str)| {
                 let source = Source {
                     path: path.into(),
                     content: content.into(),
                 };
-                known.push(File {
+                File {
                     path,
                     content,
                     symbols: symbols(content, language(path)),
                     uses: calls::places(&source, crates),
-                });
-            }
-        }
+                }
+            };
+            found.map(read).collect()
+        };
+        let known = take(name);
         let define = |full: &str| -> Vec<(&str, &Symbol)> {
             let files = known
                 .iter()
@@ -124,58 +140,72 @@ impl Named {
             of = "";
         }
         // A type and its `impl` are one.
-        defined.dedup_by_key(|(path, symbol)| (*path, symbol.owner));
+        if name.starts_with(char::is_uppercase) {
+            defined.dedup_by_key(|(path, symbol)| (*path, symbol.owner));
+        }
         let own: BTreeSet<_> = defined.iter().map(|(path, _)| *path).collect();
-        let sources = sources(&known, own.clone(), name);
+        // The files through which others reach it, with its name or that of its type there.
+        let outer = if of.is_empty() { name } else { of };
+        let mut reached: BTreeSet<(String, String)> = own
+            .iter()
+            .map(|path| (path.to_string(), outer.to_owned()))
+            .collect();
+        // Files that only know it by another name.
+        let mut more: Vec<File> = vec![];
+        let mut names = BTreeSet::from([name.to_owned()]);
+        loop {
+            for (_, name) in &reached {
+                if names.insert(name.clone()) {
+                    more.extend(take(name));
+                }
+            }
+            let before = reached.len();
+            let files = known.iter().chain(&more);
+            let passed: Vec<_> = files.flat_map(|file| passed_on(file, &reached)).collect();
+            reached.extend(passed);
+            if reached.len() == before {
+                break;
+            }
+        }
 
         let families: BTreeSet<_> = own.iter().map(|path| family(path)).collect();
         let types: BTreeSet<_> = defined.iter().map(|(_, symbol)| symbol.owner).collect();
 
-        let word = Regex::new(&format!(r"\b{}\b", regex::escape(name))).expect("valid regex");
         let (mut sure, mut unsure): (Places, Places) = Default::default();
         let mut dropped = 0;
-        for file in &known {
-            let lines = |wanted: &str| -> BTreeSet<usize> {
+        for file in known.iter().chain(&more) {
+            let lines = |wanted: &dyn Fn(&str, &str) -> bool| -> BTreeSet<usize> {
                 let uses = file.uses.iter();
-                let uses = uses.filter(|(_, path, to, line)| {
-                    to == wanted && *line > 0 && sources.contains(&**path)
-                });
+                let uses = uses.filter(|(_, path, to, line)| *line > 0 && wanted(path, to));
                 uses.map(|(_, _, _, line)| *line).collect()
             };
-            let mut certain = lines(name);
+            let mut certain = lines(&|path, to| is_reached(&reached, path, to));
             // `Cart::add` also names the type, which tells it from others in that file.
             if !of.is_empty() {
-                certain = &certain & &lines(of);
+                let method =
+                    |path: &str, to: &str| to == name && reached.iter().any(|r| r.0 == path);
+                certain = &certain & &lines(&method);
             }
             let mut others = BTreeSet::new();
             let mut definitions = BTreeSet::new();
-            for (i, line) in file.content.split('\n').enumerate() {
+            let code = code_only(file.content, language(file.path));
+            let has_comments = !matches!(family(file.path), "rust" | "typescript" | "python");
+            for (i, line) in code.split('\n').enumerate() {
                 let at = i + 1;
-                for found in word.find_iter(line) {
+                for start in mentions(line, name) {
                     let holds = |s: &&Symbol| s.start <= at && at <= s.end;
                     let mut around = file.symbols.iter().filter(holds);
                     let inner = file.symbols.iter().rfind(holds);
                     // The first one in a definition is its name.
                     let named = around.rfind(|s| s.name == name);
                     if named.is_some_and(|s| definitions.insert(s.start))
-                        || is_comment(line)
+                        || has_comments && is_comment(&line[..start])
                         || inner.is_none() && is_import(line)
                     {
                         continue;
                     }
-                    let before = &line[..found.start()];
+                    let before = &line[..start];
                     let owner = owner(before);
-                    let is_own = own.contains(file.path)
-                        && !before.ends_with(['"', '\'', '`'])
-                        && match owner {
-                            Some("") => types.contains(""),
-                            // Not in another type of this file.
-                            Some("Self" | "self" | "this") => {
-                                inner.is_some_and(|s| s.owner.is_empty() || types.contains(s.owner))
-                            }
-                            Some(owner) => owner == of,
-                            None => false,
-                        };
                     // Of another type.
                     let is_other = owner.is_some_and(|owner| {
                         owner.starts_with(char::is_uppercase)
@@ -183,7 +213,7 @@ impl Named {
                             && !types.contains(owner)
                     });
                     // Any other lowercase name without a call is a variable or field.
-                    let rest = &line[found.end()..];
+                    let rest = &line[start + name.len()..];
                     let is_method = before.ends_with(['.', ':']);
                     let is_call = ["(", "::<", "<", "!("].iter().any(|c| rest.starts_with(c))
                         && if types.contains("") {
@@ -193,6 +223,20 @@ impl Named {
                             is_method
                         };
                     let can_be = is_call || name.starts_with(char::is_uppercase);
+                    let is_own = own.contains(file.path)
+                        && !before.ends_with(['"', '\'', '`'])
+                        && match owner {
+                            Some("") => types.contains("") && can_be,
+                            // Not in another type of this file.
+                            Some("Self" | "self" | "this") => {
+                                inner.is_some_and(|s| s.owner.is_empty() || types.contains(s.owner))
+                            }
+                            Some(owner) => owner == of,
+                            None => false,
+                        };
+                    // Here it can also be a value, as in `each(open)`.
+                    let can_be = can_be
+                        || owner == Some("") && types.contains("") && own.contains(file.path);
                     if is_own {
                         certain.insert(at);
                     } else if defined.is_empty() && !file.symbols.is_empty()
@@ -304,6 +348,85 @@ mod tests {
         // Rust reaches no function with a dot.
         assert!(!found.contains(": file.open();") && !found.contains(": x.open();"));
         assert!(ask(&files, "open", None).starts_with("`open` has 2 definitions, such as"));
+    }
+
+    #[test]
+    fn follows_other_names() {
+        let files = [
+            (
+                "a/src/lib.rs",
+                "mod cart;\npub use cart::open as start;\npub use cart::Cart as Bag;\n",
+            ),
+            (
+                "a/src/cart.rs",
+                "pub fn open() {}\npub struct Cart;\nimpl Cart {\n    pub fn new() {}\n}\n",
+            ),
+            ("b/src/lib.rs", "pub use a::start as go;\n"),
+            (
+                "c/src/lib.rs",
+                "use b::go;\nfn c() {\n    go();\n    a::Bag::new();\n}\n",
+            ),
+            (
+                "d/src/lib.rs",
+                "fn d() {\n    a::start();\n    a::other();\n}\n",
+            ),
+            (
+                "ui/a.ts",
+                "export function $load() {}\nexport function load() { $load() }\n",
+            ),
+            ("ui/b.ts", "export { $load as get } from './a'\n"),
+            (
+                "ui/c.ts",
+                "import { get } from './b'\nexport const c = () => get()\n",
+            ),
+        ];
+        let found = ask(&files, "open", None);
+        assert!(
+            found.contains("c/src/lib.rs:3: go();")
+                && found.contains("d/src/lib.rs:2: a::start();")
+        );
+        assert!(!found.contains(":3: a::other();"));
+        assert!(ask(&files, "Cart::new", None).contains("c/src/lib.rs:4: a::Bag::new();"));
+        let found = ask(&files, "$load", None);
+        assert!(found.contains("ui/a.ts:2:") && found.contains("ui/c.ts:2:"));
+        assert_eq!(ask(&files, "load", None), "[no use of `load` found.]");
+    }
+
+    #[test]
+    fn leaves_out_what_is_not_code() {
+        let files = [
+            (
+                "a.rs",
+                "fn open() {}\nfn a() {\n    let open = \"open()\"; // open()\n    b(); // open()\n    each(open);\n}\n",
+            ),
+            ("b.rs", "fn b() {} // open()\n"),
+            ("c.py", "def open(): pass\ndef c(): return 6 // open()\n"),
+            (
+                "D.java",
+                "class D {\n  void d() {\n    e(); // open()\n  }\n}\n",
+            ),
+        ];
+        let found = ask(&files[..2], "open", None);
+        assert!(!found.contains("Used at") && !found.contains("b.rs"));
+        assert!(
+            found.contains("a.rs:3:") && found.contains("a.rs:5:") && !found.contains("a.rs:4:")
+        );
+        assert!(ask(&files[2..3], "open", None).contains("Used at:\nc.py:2:"));
+        assert_eq!(ask(&files[3..], "open", None), "[no use of `open` found.]");
+        // A method of a script, and two of one type.
+        let files = [
+            (
+                "cart.ts",
+                "export class Cart {\n  add() {}\n  two() {\n    this.add()\n  }\n}\n",
+            ),
+            (
+                "cart.rs",
+                "impl A for Cart {\n    fn a() {}\n}\nimpl B for Cart {\n    fn a() {}\n}\nfn c() {\n    Cart::a();\n}\n",
+            ),
+        ];
+        let found = ask(&files, "Cart.add", None);
+        assert!(found.starts_with("`Cart.add` is defined at cart.ts:2. Used at:\ncart.ts:4:"));
+        assert!(ask(&files, "Cart.a", None).starts_with("`Cart.a` has 2 definitions"));
     }
 
     #[test]

@@ -187,10 +187,9 @@ struct Found {
     inner: bool,
     /// What it uses from an unknown place. Here the model's links count.
     methods: HashSet<String>,
-    used: BTreeSet<(String, String, String)>,
-    /// The same with the line of each use, or 0 for one that only passes it on.
-    places: BTreeSet<(String, String, String, usize)>,
-    /// The line that is read, from 1.
+    /// With the line of each use, or 0 for one that only passes it on.
+    used: BTreeSet<(String, String, String, usize)>,
+    /// The line that is read, from 1, or 0 for what is not in a function or constant.
     line: usize,
     /// Files that an import can mean.
     imported: BTreeSet<String>,
@@ -202,16 +201,15 @@ struct Found {
 
 impl Found {
     fn link(&mut self, from: &str, file: String, name: &str) {
-        let place = (from.into(), file.clone(), name.into(), self.line);
-        self.places.insert(place);
-        self.used.insert((from.into(), file, name.into()));
+        self.used
+            .insert((from.into(), file, name.into(), self.line));
     }
 
     /// Link to the tables in a string.
     fn query(&mut self, from: &str, text: &str) {
         let tables = tables::queried(text).into_iter();
         self.used
-            .extend(tables.map(|name| (from.into(), tables::TABLE.into(), name)));
+            .extend(tables.map(|name| (from.into(), tables::TABLE.into(), name, self.line)));
     }
 }
 
@@ -374,6 +372,7 @@ impl<'a> File<'a> {
                 let name = name.to_owned();
                 // Whoever uses it from here uses what is behind it.
                 if public {
+                    self.found.line = 0;
                     self.link(&name, &item);
                 }
                 self.reach(&item);
@@ -735,8 +734,8 @@ fn read(file: &Source, crates: &Crates) -> Option<Found> {
 /// What uses something of another file, that file, what it uses there, and the line of the
 /// use or 0 if it only passes it on. Not every file exists, as code can mean one of several.
 pub fn places(file: &Source, crates: &Crates) -> Vec<(String, String, String, usize)> {
-    let places = read(file, crates).map(|found| found.places);
-    places.into_iter().flatten().collect()
+    let used = read(file, crates).map(|found| found.used);
+    used.into_iter().flatten().collect()
 }
 
 /// Take the symbols and links of a file from its code. The summary and the descriptions
@@ -775,7 +774,10 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
         let mut parts = path.split(['/', '.']);
         found.imported.contains(path) || parts.any(|part| found.unknown.contains(part))
     });
-    about.calls.append(&mut found.used);
+    let used = found.used.into_iter();
+    about
+        .calls
+        .extend(used.map(|(from, path, to, _)| (from, path, to)));
     about.calls.retain(|(_, path, _)| *path != file.path);
 }
 
