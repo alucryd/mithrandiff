@@ -15,6 +15,8 @@ struct Import {
     module: String,
     /// What it means in the module, or nothing for the module itself.
     names: Vec<String>,
+    /// Of a default export, only the name here is known, which is usually the same.
+    default: bool,
 }
 
 /// What names mean, with None for anything defined here.
@@ -180,6 +182,12 @@ impl<'a> File<'a> {
         let names = import.names.iter().map(String::as_str);
         let all: Vec<_> = names.chain(rest.iter().copied()).collect();
         let mut module = import.module.clone();
+        // What it uses can have another name, so the model's links to it count.
+        if import.default || all.is_empty() {
+            let files = self.files(&module).into_iter();
+            let files = files.map(|file| (from.to_owned(), file));
+            self.found.open.extend(files);
+        }
         for (at, name) in all.iter().enumerate().take(8) {
             self.link(from, &module, name);
             if is_type(name) {
@@ -211,7 +219,14 @@ impl<'a> File<'a> {
             return Some(join(&base, &path));
         }
         if name.starts_with('.') {
-            return resolved(folder, name);
+            let path = resolved(folder, name)?;
+            // `..` and `./` are folders, not files of that name.
+            let is_folder = matches!(name.rsplit('/').next(), Some("" | "." | ".."));
+            return Some(if is_folder {
+                join(&path, "index")
+            } else {
+                path
+            });
         }
         // shortcut: the usual alias of the source folder, read tsconfig.json for others.
         let path = name.strip_prefix("@/").or(name.strip_prefix("~/"))?;
@@ -253,9 +268,13 @@ impl<'a> File<'a> {
             return;
         };
         let module = self.reach(self.text(source).trim_matches(['"', '\'']));
-        let import = |names: Vec<String>| {
+        let import = |names: Vec<String>, default| {
             let module = module.clone()?;
-            Some(Import { module, names })
+            Some(Import {
+                module,
+                names,
+                default,
+            })
         };
         let clause = children(node);
         let clause = clause.iter().find(|node| node.kind() == "import_clause");
@@ -263,12 +282,11 @@ impl<'a> File<'a> {
             match part.kind() {
                 "identifier" => {
                     let name = self.text(part);
-                    self.default(module.as_ref());
-                    self.bind(scope, name, import(vec![name.into()]));
+                    self.bind(scope, name, import(vec![name.into()], true));
                 }
                 "namespace_import" => {
                     for name in children(part) {
-                        self.bind(scope, self.text(name), import(vec![]));
+                        self.bind(scope, self.text(name), import(vec![], false));
                     }
                 }
                 _ => {
@@ -277,24 +295,13 @@ impl<'a> File<'a> {
                             continue;
                         };
                         let alias = self.field(one, "alias").unwrap_or(name);
-                        let name = if name == "default" {
-                            self.default(module.as_ref());
-                            alias
-                        } else {
-                            name
-                        };
-                        self.bind(scope, alias, import(vec![name.into()]));
+                        let default = name == "default";
+                        let name = if default { alias } else { name };
+                        self.bind(scope, alias, import(vec![name.into()], default));
                     }
                 }
             }
         }
-    }
-
-    /// The name of a default export is usually the one it is imported as. The model may
-    /// know another one.
-    fn default(&mut self, module: Option<&String>) {
-        let files = module.map(|module| self.files(module));
-        self.found.open.extend(files.into_iter().flatten());
     }
 
     fn python_import(&mut self, node: Node<'a>, scope: &mut Scope<'a>) {
@@ -307,6 +314,7 @@ impl<'a> File<'a> {
                 let import = module.clone().map(|module| Import {
                     module,
                     names: vec![name.into()],
+                    default: false,
                 });
                 if let Some(import) = &import {
                     let inner = self.files(&join(&import.module, name));
@@ -329,6 +337,7 @@ impl<'a> File<'a> {
                 Import {
                     module: base.trim_end_matches('/').into(),
                     names: names.into_iter().collect(),
+                    default: false,
                 }
             });
             self.bind(scope, bound, import);
@@ -451,7 +460,11 @@ impl<'a> File<'a> {
                 continue;
             };
             match node.kind() {
-                "import_statement" | "import_from_statement" | "type" => continue,
+                "import_statement"
+                | "import_from_statement"
+                | "type"
+                | "global_statement"
+                | "nonlocal_statement" => continue,
                 "identifier" | "shorthand_property_identifier" => {
                     self.name_used(from, &[self.text(node)]);
                     continue;
@@ -498,10 +511,15 @@ impl<'a> File<'a> {
                 open.extend(values.map(Step::Enter));
                 open.push(Step::Leave);
             }
-            let name = node.child_by_field_name("name").map(|node| node.id());
-            let named = matches!(node.kind(), "function_definition" | "class_definition");
+            // What it defines is not used.
+            let defined = match node.kind() {
+                "function_definition" | "class_definition" => node.child_by_field_name("name"),
+                "assignment" => node.child_by_field_name("left"),
+                _ => None,
+            };
+            let defined = defined.filter(|name| name.kind() == "identifier");
             let inner = children(node).into_iter();
-            let inner = inner.filter(|child| !named || Some(child.id()) != name);
+            let inner = inner.filter(|child| Some(*child) != defined);
             let inner = inner.filter(|child| !child.kind().ends_with("parameters") || !self.python);
             open.extend(inner.map(Step::Enter));
         }
@@ -536,7 +554,9 @@ impl<'a> File<'a> {
             public,
             (node.start_byte(), head(node, "body")),
         );
-        let mut own: Vec<_> = children(whole).into_iter().filter(|n| *n != node).collect();
+        // Its decorators.
+        let outer = children(whole).into_iter();
+        let mut own: Vec<_> = outer.filter(|n| whole != node && *n != node).collect();
         let around = children(node).into_iter();
         own.extend(around.filter(|n| *n != body && Some(*n) != node.child_by_field_name("name")));
         let mut items = vec![];
@@ -758,6 +778,7 @@ impl<'a> File<'a> {
                 Some(module) => module.map(|module| Import {
                     module,
                     names: vec![name.into()],
+                    default: false,
                 }),
                 None => imports.get(name).cloned().flatten(),
             };

@@ -187,8 +187,8 @@ struct Found {
     used: BTreeSet<(String, String, String)>,
     /// Files that an import can mean.
     imported: BTreeSet<String>,
-    /// Files with something it uses under a name that they may not have.
-    open: BTreeSet<String>,
+    /// Who uses something of a file under a name that it may not have.
+    open: BTreeSet<(String, String)>,
     /// Last part of the imports from an unknown place.
     unknown: HashSet<String>,
 }
@@ -727,8 +727,8 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
     let kept = std::mem::take(&mut about.calls).into_iter();
     let kept = kept.map(|(from, path, to)| (last(&from), path, last(&to)));
     let kept = kept.filter(|(from, path, to)| {
-        (found.methods.contains(to) || found.open.contains(path))
-            && found.defined.contains_key(from)
+        found.defined.contains_key(from)
+            && (found.methods.contains(to) || found.open.contains(&(from.clone(), path.clone())))
     });
     about.calls = kept.collect();
     // The model knows which of the files it can be exists, but also invents some.
@@ -1134,16 +1134,45 @@ mod tests {
         );
         // What the model says of a default import stays.
         let mut about = Summary {
-            calls: [("f".into(), "ui/x.ts".into(), "Page".into())].into(),
+            calls: ["f", "g", "h"]
+                .map(|from| (from.into(), "ui/x.ts".into(), "Page".into()))
+                .into(),
             ..Summary::default()
         };
-        let calls = about.calls.clone();
         let file = Source {
             path: "ui/a.ts".into(),
-            content: "import render from './x'\nfunction f() {}".into(),
+            content: "import render, * as all from './x'
+                function f() { render() }
+                function g() { all.save() }
+                function h() { all[1]() }"
+                .into(),
         };
         correct(&file, &mut about, &Crates::new("me/whole", ["ui/a.ts"]));
-        assert_eq!(about.calls, calls);
+        assert_eq!(
+            short(&about, "ui/x.ts"),
+            [
+                "f ui/x.ts Page",
+                "f ui/x.ts render",
+                "g ui/x.ts save",
+                "h ui/x.ts Page"
+            ]
+        );
+        // A folder is its index.
+        for (path, from, index) in [
+            ("a.ts", "./", "index.ts"),
+            ("ui/a.ts", "..", "index.ts"),
+            ("ui/a.ts", ".", "ui/index.ts"),
+        ] {
+            let code = format!("import {{ b }} from '{from}'\nexport const c = b");
+            let about = script(path, &code);
+            let files: Vec<_> = about.calls.iter().map(|(_, file, _)| &**file).collect();
+            assert!(files.contains(&index), "{files:?}");
+            assert!(!files.contains(&"ui.ts") && !files.contains(&".ts"));
+        }
+        // A name of a loop only counts in it.
+        let code = "import { i } from './x'
+            function f() { for (let i = 0; i < 1; i++) {} i() }";
+        assert_eq!(short(&script("ui/a.ts", code), "ui/x.ts"), ["f ui/x.ts i"]);
         // Without a file that it can mean, it is unknown.
         let mut about = Summary {
             imports: ["ui/x.mjs".into()].into(),
@@ -1243,6 +1272,12 @@ def g():
 match 1:
     case 1:
         def h(): late()
+def i(x=lambda late: 1): return late
+def j():
+    global value
+    value = 1
+class K(Base):
+    def k(self): return late
 "#;
         assert_eq!(
             short(&script("pkg/x.py", code), ".py"),
@@ -1251,6 +1286,8 @@ match 1:
                 "f pkg/b.py value",
                 "g pkg/a.py other",
                 "h pkg/a.py late",
+                "i pkg/a.py late",
+                "k pkg/a.py late",
             ]
         );
     }
