@@ -881,9 +881,10 @@ rules are included, so findings that enforce them are not graded as style.
   comments, a place outside the diff, or an open thread that already says it.
 - Unlike in Python, it also sees the names and results of the commit's GitHub checks, as they
   are once the findings are drafted. If CI builds the code and passes, a finding that says it
-  does not compile, or breaks an existing test, is graded as unsupported. Checks that failed or
-  still run do not count against a finding, and results only reported as commit statuses are
-  not read.
+  does not compile, or fails a test, is graded as unsupported. A check with a general name, such
+  as `check` or `CI`, is taken to build the code and run its tests, so give one that does less a
+  name that says so, such as `lint`. Checks that failed or still run do not count against a
+  finding, and results only reported as commit statuses are not read.
 - If there are findings and CI still runs, it waits up to `review.ci_wait_minutes`, 15 by
   default and at most 60. Set 0 to take the results as they are. The review keeps its place
   among the [reviews at once](#controlling-load) meanwhile. A check that waits for a person
