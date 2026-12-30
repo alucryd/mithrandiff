@@ -1169,6 +1169,24 @@ mod tests {
             assert!(files.contains(&index), "{files:?}");
             assert!(!files.contains(&"ui.ts") && !files.contains(&".ts"));
         }
+        // Neither the name of a function here, nor the model's link to a default export.
+        let mut about = Summary {
+            calls: [("shown".into(), "ui/x.ts".into(), "Page".into())].into(),
+            ..Summary::default()
+        };
+        let file = Source {
+            path: "ui/a.ts".into(),
+            content: "import { run } from './x'
+                export { default as shown } from './x'
+                export const shown = function run() {}
+                class C { run() {} }"
+                .into(),
+        };
+        correct(&file, &mut about, &Crates::new("me/whole", ["ui/a.ts"]));
+        assert_eq!(
+            short(&about, "ui/x.ts"),
+            ["shown ui/x.ts Page", "shown ui/x.ts default"]
+        );
         // A name of a loop only counts in it.
         let code = "import { i } from './x'
             function f() { for (let i = 0; i < 1; i++) {} i() }";
@@ -1289,6 +1307,13 @@ class K(Base):
                 "i pkg/a.py late",
                 "k pkg/a.py late",
             ]
+        );
+        // With `import *`, only the model may know where a name is.
+        let code = "from .a import *\nfrom .b import wrong\ndef App(save): kit(save, wrong)\n";
+        assert_eq!(
+            short(&script("pkg/x.py", code), "s"),
+            ["App x.ts kit"],
+            "{code}"
         );
     }
 

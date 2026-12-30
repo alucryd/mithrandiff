@@ -29,6 +29,8 @@ struct File<'a> {
     python: bool,
     /// Those of the file, then those of each function around the code.
     scopes: Vec<Scope<'a>>,
+    /// Whether it imports names that it does not list, with `import *`.
+    all: bool,
     found: Found,
 }
 
@@ -307,6 +309,8 @@ impl<'a> File<'a> {
     fn python_import(&mut self, node: Node<'a>, scope: &mut Scope<'a>) {
         let from = self.field(node, "module_name");
         let module = from.and_then(|from| self.reach(from));
+        let mut parts = children(node).into_iter();
+        self.all |= parts.any(|part| part.kind() == "wildcard_import");
         for part in node.children_by_field_name("name", &mut node.walk()) {
             let name = self.field(part, "name").unwrap_or(self.text(part));
             let alias = self.field(part, "alias");
@@ -446,6 +450,9 @@ impl<'a> File<'a> {
     fn name_used(&mut self, from: &str, chain: &[&'a str]) {
         if let Some(import) = self.known(chain[0]).cloned() {
             self.uses(from, &import, &chain[1..]);
+        } else if self.all && !self.scopes.iter().any(|scope| scope.contains_key(chain[0])) {
+            // The model may know where it is.
+            self.found.methods.insert(chain[0].into());
         }
     }
 
@@ -513,7 +520,8 @@ impl<'a> File<'a> {
             }
             // What it defines is not used.
             let defined = match node.kind() {
-                "function_definition" | "class_definition" => node.child_by_field_name("name"),
+                "class_definition" => node.child_by_field_name("name"),
+                _ if is_function(node) => node.child_by_field_name("name"),
                 "assignment" => node.child_by_field_name("left"),
                 _ => None,
             };
@@ -778,7 +786,7 @@ impl<'a> File<'a> {
                 Some(module) => module.map(|module| Import {
                     module,
                     names: vec![name.into()],
-                    default: false,
+                    default: name == "default",
                 }),
                 None => imports.get(name).cloned().flatten(),
             };
@@ -823,6 +831,7 @@ pub(super) fn find(file: &Source, crates: &Crates) -> Option<Found> {
         crates,
         python,
         scopes: vec![Scope::new()],
+        all: false,
         found: Found::default(),
     };
     let items = if python {
