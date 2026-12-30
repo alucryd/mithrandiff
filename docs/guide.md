@@ -890,6 +890,11 @@ As in Python, a second model call grades each finding against the diff around
 it. It runs after the chunk reviews, only when there are findings. The team's
 rules are included, so findings that enforce them are not graded as style.
 
+- Unlike in Python, each finding gets a request of its own, in which the model can
+  [read and search the repository](#let-the-model-look-around) before it decides. So it can see
+  that code elsewhere rules a problem out. They run side by side, within the
+  [requests at once](#controlling-load). This takes at least one request for each finding. With
+  `review.agentic_tools: false`, one request grades them all against the diff alone.
 - Proven findings are kept and unsupported ones are dropped. Plausible ones are
   kept if they are warnings or blockers with a confidence of at least 0.75.
 - A warning about a rare problem becomes a suggestion, so it needs proof and does not count
@@ -914,7 +919,7 @@ rules are included, so findings that enforce them are not graded as style.
   is not waited for, nor is anything on the command line.
 - Unlike in Python, reviews do not mention missing tests, as the self-check dropped those
   findings anyway. Add a rule if you want them.
-- If the call fails or returns no grades, Mithrandiff keeps every finding and adds
+- If the call for a finding fails or returns no grade, Mithrandiff keeps the finding and adds
   a `self_critique` entry to `model_errors`.
 - Set `review.self_critique: false` in the YAML, or turn it off in the dashboard,
   to skip it.

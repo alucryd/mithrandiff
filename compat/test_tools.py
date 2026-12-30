@@ -525,7 +525,7 @@ def test_quality_pass_suggests_but_never_blocks(serve):  # noqa: F811
             walkthrough(sim, score=4)
             check = sim.call()
             assert "category `simplification`" in check.body["messages"][0]["content"]
-            check.reply(json.dumps({"verdicts": [{"index": 0, "evidence": grade}]}))
+            use(check, graded(f"{grade.upper()}: `total` differs."))
             result = sim.result()["result"]
             assert result["findings"] == (grade == "plausible")
             # Without other findings, the score is what it is for a clean review.
@@ -534,6 +534,45 @@ def test_quality_pass_suggests_but_never_blocks(serve):  # noqa: F811
             if grade == "plausible":
                 assert "**Could be simpler**" in posted[0][0]["body"]
                 assert "suggestion simplification -->" in posted[0][0]["body"]
+
+
+def graded(summary):
+    return "submit_review", json.dumps({"summary": summary, "comments": []})
+
+
+def test_self_check_looks_up_code(serve):  # noqa: F811
+    """Each finding on its own. One without a grade stays."""
+    rules = {"agentic_tools": True, "self_critique": True, "walkthrough": False}
+    (comment,) = json.loads(REPLY)["comments"]
+    titles = ["Alpha overflow", "Beta leaks", "Gamma deadlock"]
+    drafts = [
+        {**comment, "title": t, "body": t, "category": t, "line": 7 + n}
+        for n, t in enumerate(titles)
+    ]
+    with serve(publish=True, review=rules, files={"src/a.rs": "guard\n"}) as sim:
+        sim.checks = [{"name": "Test", "status": "completed", "conclusion": "success"}]
+        sim.webhook(1)
+        use(sim.call(), ("submit_review", json.dumps({"comments": drafts})))
+        checks = {}
+        for _ in titles:
+            call = sim.call()
+            system, user = [m["content"] for m in call.body["messages"]]
+            (title,) = [t for t in titles if t in user]
+            checks[title] = call
+            # All the same up to here, for the prompt cache.
+            assert system == checks.setdefault("system", system)
+            assert "- Test: success\n" in system and "read_file" in str(call.body["tools"])
+        use(checks[titles[0]], read("src/a.rs"))
+        call = sim.call()
+        assert "guard" in answers(call)[0]
+        use(call, graded("UNSUPPORTED: `guard` rules it out."))
+        use(checks[titles[1]], graded("PROVEN: nothing frees it."))
+        use(checks[titles[2]], graded("Hard to say."))
+        result = sim.result()["result"]
+        assert result["findings"] == 2
+        assert result["model_errors"] == [{"stage": "self_critique", "reason": "no grade"}]
+        (posted,) = [w[1]["comments"] for w in sim.writes if w[1].get("comments")]
+        assert not any(titles[0] in c["body"] for c in posted)
 
 
 def test_failed_quality_pass_does_not_fail_the_review(serve):  # noqa: F811

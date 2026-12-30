@@ -10,10 +10,10 @@ use crate::{
     stream,
     tools::Tools,
 };
-use futures_util::future::{Either, join, maybe_done, select};
+use futures_util::future::{Either, join, join_all, maybe_done, select};
 use mithrandiff_core::confidence::Score;
 use mithrandiff_core::review::{
-    ChangedFile, Message, Outcome, Pass, Plan, diagram, review_object, tools as texts,
+    ChangedFile, Message, Outcome, Pass, Plan, diagram, review_object, tools as texts, verdict,
 };
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::Deserialize;
@@ -808,19 +808,44 @@ impl Model {
                 }
                 None => vec![],
             };
-            let messages = critic.messages(&outcome.comments, &checks)?;
-            let _place = room.acquire().await;
-            let usage = usage.open("self_critique");
-            let effort = self.settings.steps.critique.as_ref();
-            let mut model = self.step(effort);
+            let effort = self.settings.steps.critique.clone();
+            let effort = effort.filter(|s| !s.is_empty()).unwrap_or("off".into());
+            let mut model = self.step(Some(&effort));
             model.settings.temperature = 0.0;
-            // A given temperature means not thinking.
-            let fixed = effort.is_none_or(|s| s.is_empty()).then_some(0.0);
-            let reply = model.complete(messages, &usage, fixed, true).await;
-            // A failed check says nothing about the findings, so keep them all.
-            let checked = reply.and_then(|s| critic.apply(&s, &mut outcome).map_err(Into::into));
+            // A failed check says nothing about its findings, so they stay.
+            let checked = if tools.is_some() && !model.lacks("tools") {
+                let each = critic.conversations(&outcome.comments, &checks);
+                let parts = each.len();
+                if parts == 0 {
+                    return None;
+                }
+                let grades = each.into_iter().enumerate().map(|(index, messages)| {
+                    let (model, room, usage) = (&model, &room, &usage);
+                    async move {
+                        let _place = room.acquire().await;
+                        let usage = &usage.part("self_critique", index + 1, parts);
+                        let raw = model.examine(messages, tools, false, usage).await;
+                        let grade = raw.and_then(|raw| verdict(&raw).ok_or("no grade".into()));
+                        if let Err(reason) = &grade {
+                            usage.fail(reason);
+                        }
+                        grade
+                    }
+                });
+                critic.apply_each(join_all(grades).await, &mut outcome)
+            } else {
+                let messages = critic.messages(&outcome.comments, &checks)?;
+                let _place = room.acquire().await;
+                let usage = usage.open("self_critique");
+                let reply = model.complete(messages, &usage, None, true).await;
+                let checked =
+                    reply.and_then(|s| critic.apply(&s, &mut outcome).map_err(Into::into));
+                if let Err(reason) = &checked {
+                    usage.fail(reason);
+                }
+                checked
+            };
             let reason = checked.err()?;
-            usage.fail(&reason);
             Some(json!({"stage":"self_critique","reason":reason}))
         };
         let mut described = Description::default();
