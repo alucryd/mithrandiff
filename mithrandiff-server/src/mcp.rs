@@ -225,6 +225,32 @@ fn path(start: &str, owner: &str, repo: &str, end: &[&str]) -> Answer<Url> {
     Ok(url)
 }
 
+/// The most vulnerabilities a dashboard lists at once.
+const LISTED: usize = 5000;
+
+/// Python's dashboard ignores the filters, so rows can be missing from a full list.
+fn matching(
+    rows: &mut Vec<Value>,
+    severity: Option<&str>,
+    wanted: Option<(&str, &str)>,
+    limit: usize,
+) -> Answer<()> {
+    let all = rows.len();
+    rows.retain(|row| {
+        severity.is_none_or(|s| row["severity"] == *s)
+            && wanted.is_none_or(|(owner, repo)| row["owner"] == *owner && row["repo"] == *repo)
+    });
+    let found = rows.len();
+    if all >= LISTED && found < all && found < limit {
+        return Err(format!(
+            "This dashboard lists only its {LISTED} most severe vulnerabilities. {found} of them \
+             match, and there can be more. Those can be listed with a limit up to their number"
+        ));
+    }
+    rows.truncate(limit);
+    Ok(())
+}
+
 fn local(path: &str) -> Url {
     Url::parse("http://mithrandiff")
         .and_then(|base| base.join(path))
@@ -375,7 +401,7 @@ impl Caller<'_> {
                 if severity.as_ref().is_some_and(|s| !levels.contains(&&**s)) {
                     return Err(format!("severity must be one of {}", levels.join(", ")));
                 }
-                let mut url = local("/api/vulnerabilities?limit=5000");
+                let mut url = local(&format!("/api/vulnerabilities?limit={LISTED}"));
                 if let Some(severity) = &severity {
                     url.query_pairs_mut().append_pair("severity", severity);
                 }
@@ -400,14 +426,8 @@ impl Caller<'_> {
                 };
                 let mut found = self.get(url).await?;
                 if let Some(rows) = found.as_array_mut() {
-                    // Python's dashboard ignores the filters.
-                    rows.retain(|row| {
-                        severity.as_ref().is_none_or(|s| row["severity"] == **s)
-                            && wanted.as_ref().is_none_or(|(owner, repo)| {
-                                row["owner"] == **owner && row["repo"] == **repo
-                            })
-                    });
-                    rows.truncate(limit as usize);
+                    let wanted = wanted.as_ref().map(|(owner, repo)| (&**owner, &**repo));
+                    matching(rows, severity.as_deref(), wanted, limit as usize)?;
                 }
                 Ok(found)
             }
@@ -771,6 +791,22 @@ mod tests {
         ] {
             assert!(path("/api/repos", owner, repo, &[]).is_err());
         }
+    }
+
+    #[test]
+    fn a_full_list_without_enough_matches_is_an_error() {
+        let row = |repo: &str| json!({"owner":"a","repo":repo,"severity":"low"});
+        let mut rows = vec![row("b"); LISTED - 1];
+        rows.push(row("c"));
+        let ask = |rows: &[Value], repo, limit| {
+            let mut rows = rows.to_vec();
+            matching(&mut rows, Some("low"), Some(("a", repo)), limit).map(|()| rows.len())
+        };
+        assert!(ask(&rows, "c", 50).is_err() && ask(&rows, "d", 50).is_err());
+        assert_eq!(ask(&rows, "c", 1), Ok(1));
+        assert_eq!(ask(&rows, "b", 50), Ok(50));
+        assert_eq!(ask(&rows[1..], "c", 50), Ok(1));
+        assert_eq!(ask(&vec![row("b"); LISTED], "b", 9000), Ok(LISTED));
     }
 
     #[test]
