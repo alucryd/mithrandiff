@@ -106,7 +106,7 @@ pub fn requests(
     let mut requests = vec![];
     for file in files {
         let lines: Vec<_> = file.content.lines().collect();
-        let whole = numbered(&lines, 0, lines.len());
+        let whole = std::cell::LazyCell::new(|| numbered(&lines, 0, lines.len()));
         for issue in &file.issues {
             let located = issue.line > 0;
             let around = || {
