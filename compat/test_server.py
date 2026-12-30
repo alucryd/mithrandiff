@@ -1470,7 +1470,7 @@ def verdicts(**results):
 
 
 def test_resolves_only_confirmed_threads_before_the_review(serve):
-    long = "".join(f"line {i}\n" for i in range(1, 701))
+    long = "".join(f"line {i}\n" for i in range(1, 2002))
     with serve(publish=True, review={"walkthrough": False}) as sim:
         sim.files = {"src/cart.rs": "one\ntwo\n", "a dir/long#1.rs": long}
         add_thread(sim, "fixed")
@@ -1497,7 +1497,10 @@ def test_resolves_only_confirmed_threads_before_the_review(serve):
             ]
         )
         sent = call.body["messages"]
-        assert sent[0] == python[0]
+        # Python does not say that a fix can be elsewhere.
+        more = " The fix can also be elsewhere in the code shown, such as in a caller."
+        assert more in sent[0]["content"]
+        assert sent[0]["content"].replace(more, "") == python[0]["content"]
         assert sent[1]["content"].startswith(python[1]["content"])
         assert call.body["temperature"] == 0
 
