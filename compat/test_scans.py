@@ -230,7 +230,7 @@ def both(serve, org, pages, monkeypatch):  # noqa: F811
 
 def test_pages_answer_like_python(org, both):
     _, app, add = org
-    stores = [add("demo", "repo"), add("group/sub", "app", platform="gitlab")]
+    stores = [add("demo", "repo"), add("group/sub", "reviews", platform="gitlab")]
     for i, severity in enumerate(
         ("low", "critical", "odd", "unknown", "total", "moderate", "high")
     ):
@@ -249,11 +249,10 @@ def test_pages_answer_like_python(org, both):
 
 def test_agents_can_list_vulnerabilities(serve, org):  # noqa: F811
     url, app, add = org
-    stores = [add("demo", "repo"), add("group/sub", "app", platform="gitlab")]
+    stores = [add("demo", "repo"), add("group/sub", "reviews", platform="gitlab")]
     for i, severity in enumerate(("low", "critical", "moderate", "high")):
         found = [{"cve_id": f"CVE-{i}", "summary": "é", "severity": severity, "fixed_in": "2"}]
         stores[i % 2].replace_vulnerabilities_for_package(f"P{i}", "npm", "1", found)
-    app.create_user("ann", "a long password")
     key = app.create_mcp_key(1, "a", "read-only", None)
 
     with serve(database=url, mcp="read-only") as sim:
@@ -271,8 +270,14 @@ def test_agents_can_list_vulnerabilities(serve, org):  # noqa: F811
         assert ask() == ["CVE-1", "CVE-3", "CVE-2", "CVE-0"]
         assert ask(limit=1) == ["CVE-1"] and ask(severity="high") == ["CVE-3"]
         assert ask(owner="demo", repo="repo") == ["CVE-2", "CVE-0"]
-        assert ask(owner="group/sub", repo="app", severity="low") == []
-        assert "404" in ask(owner="demo", repo="gone")
+        assert ask(owner="group/sub", repo="reviews") == ["CVE-1", "CVE-3"]
+        assert ask(owner="group/sub", repo="reviews", severity="low") == []
+        assert "Unknown" in ask(owner="demo", repo="gone")
+        # More than the dashboard lists do not hide those of another repository.
+        many = [{"cve_id": f"X-{i}", "summary": "", "severity": "critical"} for i in range(5001)]
+        stores[1].replace_vulnerabilities_for_package("many", "npm", "1", many)
+        assert ask(owner="demo", repo="repo") == ["CVE-2", "CVE-0"]
+        assert ask(severity="low") == ["CVE-0"]
         assert "both" in ask(owner="demo") and "one of" in ask(severity="odd")
         assert "from 1 to 1000" in ask(limit=0)
 

@@ -383,11 +383,14 @@ impl Store {
 }
 
 #[derive(Deserialize)]
-struct Limit {
+struct Wanted {
+    owner: Option<String>,
+    repo: Option<String>,
+    severity: Option<String>,
     limit: Option<i64>,
 }
 
-async fn list(State(app): State<App>, Query(page): Query<Limit>) -> Reply {
+async fn list(State(app): State<App>, Query(wanted): Query<Wanted>) -> Reply {
     let rows = store(&app)?.pool.query_scalar::<Value>(sql!(
         registered!(),
         "SELECT ", object, "('owner', shown, 'repo', repo, 'package_name', package_name, \
@@ -395,10 +398,15 @@ async fn list(State(app): State<App>, Query(page): Query<Limit>) -> Reply {
          'summary', summary, 'severity', severity, 'advisory_url', advisory_url, \
          'fixed_in', fixed_in, 'last_seen_at', last_seen_at) \
          FROM vulnerabilities JOIN registered r ON owner=stored AND repo=r.name \
+         WHERE (CAST($2 AS TEXT) IS NULL OR shown=$2) AND (CAST($3 AS TEXT) IS NULL OR repo=$3) \
+         AND (CAST($4 AS TEXT) IS NULL OR severity=$4) \
          ORDER BY CASE severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'moderate' THEN 3 WHEN 'low' THEN 4 ELSE 5 END, \
          LOWER(package_name), id LIMIT $1"
     ))
-    .bind(page.limit.unwrap_or(1000).clamp(1, 5000));
+    .bind(wanted.limit.unwrap_or(1000).clamp(1, 5000))
+    .bind(wanted.owner.as_deref().map(text))
+    .bind(wanted.repo.as_deref().map(text))
+    .bind(wanted.severity.as_deref().map(text));
     let rows = read(rows.fetch_all()).await?;
     Ok(Json(rows).into_response())
 }

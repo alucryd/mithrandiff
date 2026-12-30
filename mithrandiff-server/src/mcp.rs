@@ -375,19 +375,32 @@ impl Caller<'_> {
                 if severity.as_ref().is_some_and(|s| !levels.contains(&&**s)) {
                     return Err(format!("severity must be one of {}", levels.join(", ")));
                 }
+                let mut url = local("/api/vulnerabilities?limit=5000");
+                if let Some(severity) = &severity {
+                    url.query_pairs_mut().append_pair("severity", severity);
+                }
                 let wanted = match (owner, repo) {
                     (None, None) => None,
                     (Some(owner), Some(repo)) => {
                         // An empty list would look like a repository without any.
-                        self.get(path("/api/repos", &owner, &repo, &[])?).await?;
+                        let known = self.get(local("/api/repos")).await?;
+                        let known = known.as_array().is_some_and(|rows| {
+                            rows.iter()
+                                .any(|row| row["owner"] == *owner && row["repo"] == *repo)
+                        });
+                        if !known {
+                            return Err("Unknown repository, see list_repositories".into());
+                        }
+                        url.query_pairs_mut()
+                            .append_pair("owner", &owner)
+                            .append_pair("repo", &repo);
                         Some((owner, repo))
                     }
                     _ => return Err("Provide both owner and repo, or neither".into()),
                 };
-                // shortcut: filters the most the dashboard lists, let it filter when an
-                // installation has more. Python's has no filters.
-                let mut found = self.get(local("/api/vulnerabilities?limit=5000")).await?;
+                let mut found = self.get(url).await?;
                 if let Some(rows) = found.as_array_mut() {
+                    // Python's dashboard ignores the filters.
                     rows.retain(|row| {
                         severity.as_ref().is_none_or(|s| row["severity"] == **s)
                             && wanted.as_ref().is_none_or(|(owner, repo)| {
