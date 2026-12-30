@@ -219,7 +219,7 @@ pub use recent::Since;
 pub struct Earlier {
     pub path: String,
     pub line: u64,
-    pub body: String,
+    pub title: String,
     pub resolved: bool,
     /// Why a maintainer rejected it, or empty if they did not say.
     pub rejected: Option<String>,
