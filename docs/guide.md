@@ -193,6 +193,8 @@ Python's, the layout is our own.
 - The summary takes one more model request and only covers findings that are about
   to be posted. A review without new findings posts no summary, only the
   walkthrough. If the request fails, Mithrandiff keeps the review's first summary.
+- The walkthrough is written next to the review once every pass has started, if
+  `max_concurrent_chunks` or the [requests at once](#controlling-load) leave room.
 - Set `review.include_summary: false` or `review.walkthrough: false` in the YAML
   to skip either.
 - Set `review.show_unverified_findings: true` to also list findings the self-check

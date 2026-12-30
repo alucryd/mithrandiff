@@ -539,6 +539,11 @@ impl Plan {
         prompt::walkthrough(files, &self.config)
     }
 
+    /// How many requests of this review may run at once.
+    pub fn concurrency(&self) -> usize {
+        self.config.review.max_concurrent_chunks
+    }
+
     /// Dropping this future drops all in-flight calls together. The transport
     /// must keep the actual work inside its future, never in detached tasks.
     /// Return Ok(None) for a failed chunk and Err for a fatal driver error.

@@ -467,10 +467,10 @@ def test_quality_pass_suggests_but_never_blocks(serve):  # noqa: F811
             call = sim.call()
             assert "x" in answers(call)[0]
             use(call, ("submit_review", json.dumps({"comments": [found]})))
+            walkthrough(sim, score=4)
             check = sim.call()
             assert "category `simplification`" in check.body["messages"][0]["content"]
             check.reply(json.dumps({"verdicts": [{"index": 0, "evidence": grade}]}))
-            walkthrough(sim, score=4)
             result = sim.result()["result"]
             assert result["findings"] == (grade == "plausible")
             # Without other findings, the score is what it is for a clean review.
