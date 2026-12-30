@@ -17,8 +17,8 @@ pub(crate) const MIB: usize = 1024 * 1024;
 // shortcut: an archive is held in memory, so larger repositories fail. Unpack
 // it while it downloads when someone needs that.
 const ARCHIVE: usize = 256 * MIB;
-/// Text kept from an archive.
-const KEPT: usize = 256 * MIB;
+/// Text kept from an archive or a local branch.
+pub(crate) const KEPT: usize = 256 * MIB;
 /// Everything in an archive, to stop on one that never ends.
 const UNPACKED: u64 = 8 * 1024 * MIB as u64;
 
@@ -200,6 +200,11 @@ impl Github {
         wanted: BTreeMap<String, usize>,
         token: &Token,
     ) -> Result<BTreeMap<String, Option<String>>> {
+        unpacked(self.download(repo, at, token).await?, wanted).await
+    }
+
+    /// The packed archive of a commit.
+    pub async fn download(&self, repo: &str, at: &Snapshot, token: &Token) -> Result<Vec<u8>> {
         let archive = format!("{}.tar.gz", at.commit);
         let path = if self.is_forgejo() {
             ["archive", archive.as_str()]
@@ -228,10 +233,7 @@ impl Github {
         if response.status() != 200 {
             return Err("archive request failed");
         }
-        let packed = limited_body(response, ARCHIVE).await?;
-        tokio::task::spawn_blocking(move || unpack(&packed, &wanted, UNPACKED))
-            .await
-            .map_err(|_| "could not unpack the archive")?
+        limited_body(response, ARCHIVE).await
     }
 
     /// One file. None if it is absent, not text or has more than `limit` bytes.
@@ -275,6 +277,16 @@ impl Github {
             body => body.map(text),
         }
     }
+}
+
+/// These files of a packed archive, as in [`Github::archive`].
+pub(crate) async fn unpacked(
+    packed: Vec<u8>,
+    wanted: BTreeMap<String, usize>,
+) -> Result<BTreeMap<String, Option<String>>> {
+    tokio::task::spawn_blocking(move || unpack(&packed, &wanted, UNPACKED))
+        .await
+        .map_err(|_| "could not unpack the archive")?
 }
 
 fn unpack(

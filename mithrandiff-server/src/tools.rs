@@ -1,5 +1,5 @@
 //! Lets the model read and search the repository at the reviewed commit.
-use crate::{git::Branch, github::Target};
+use crate::{fetch::unpacked, git::Branch, github::Target};
 use futures_util::future::join_all;
 use mithrandiff_core::review::{
     Config, Plan,
@@ -15,7 +15,7 @@ use tokio::sync::OnceCell;
 const READS: usize = 8;
 /// Longest file the model can see, in bytes.
 pub(crate) const LONGEST: usize = 4 * 1024 * 1024;
-/// A review does not wait longer for the whole repository.
+/// A review does not wait longer for the download of the whole repository.
 const DOWNLOAD: Duration = Duration::from_secs(120);
 
 pub(crate) enum Source<'a> {
@@ -104,10 +104,13 @@ impl<'a> Tools<'a> {
                 Source::Github(target) => {
                     let at = target.snapshot();
                     let wanted = wanted.map(|path| (path.clone(), LONGEST)).collect();
-                    let github = target.github;
-                    let archive = github.archive(&target.pr.repo, &at, wanted, target.token);
-                    let archive = tokio::time::timeout(DOWNLOAD, archive).await;
-                    archive.unwrap_or(Err("the archive took too long"))
+                    let packed = target.github.download(&target.pr.repo, &at, target.token);
+                    // Not around unpacking, which would go on without us.
+                    match tokio::time::timeout(DOWNLOAD, packed).await {
+                        Ok(Ok(packed)) => unpacked(packed, wanted).await,
+                        Ok(Err(reason)) => Err(reason),
+                        Err(_) => Err("the archive took too long"),
+                    }
                 }
             };
             let cleaned = match found {

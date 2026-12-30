@@ -1,4 +1,5 @@
 //! What a branch of the local checkout changes. Only committed content is read.
+use crate::fetch::KEPT;
 use mithrandiff_core::index::{CONVENTIONS, conventions};
 use std::{
     collections::BTreeMap,
@@ -33,7 +34,7 @@ impl Branch {
         let wanted: Vec<_> = paths
             .filter_map(|path| Some((path.clone(), self.files.get(path)?.clone())))
             .collect();
-        tokio::task::spawn_blocking(move || batch(wanted))
+        tokio::task::spawn_blocking(move || batch(wanted, KEPT))
             .await
             .ok()
             .flatten()
@@ -41,8 +42,8 @@ impl Branch {
     }
 }
 
-/// Contents by path, from the ID of each.
-fn batch(wanted: Vec<(String, String)>) -> Option<BTreeMap<String, Option<String>>> {
+/// Contents by path, from the ID of each. None if they have more than `limit` bytes.
+fn batch(wanted: Vec<(String, String)>, limit: usize) -> Option<BTreeMap<String, Option<String>>> {
     let mut git = Command::new("git")
         .args(["--no-replace-objects", "cat-file", "--batch"])
         .env("GIT_NO_LAZY_FETCH", "1")
@@ -57,11 +58,13 @@ fn batch(wanted: Vec<(String, String)>) -> Option<BTreeMap<String, Option<String
     let mut output = BufReader::new(git.stdout.take()?);
     let read = || {
         let mut found = BTreeMap::new();
+        let mut left = limit;
         for (path, _) in wanted {
             // "<ID> blob <size>", the content and a line break.
             let mut head = String::new();
             output.read_line(&mut head).ok()?;
             let size: usize = head.trim_end().rsplit_once(' ')?.1.parse().ok()?;
+            left = left.checked_sub(size)?;
             let mut content = vec![0; size + 1];
             output.read_exact(&mut content).ok()?;
             content.pop();
@@ -159,4 +162,21 @@ pub(crate) fn branch(base: &str) -> Result<Branch, String> {
         conventions: conventions(&rules),
         files,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_no_more_than_the_limit() {
+        let blob = id(&["rev-parse", "HEAD:Cargo.toml"]).unwrap();
+        let content = text(&blob).unwrap();
+        let size = content.as_ref().unwrap().len();
+        // More than a pipe holds, so Git still writes when reading stops.
+        let wanted: Vec<_> = (0..1000).map(|i| (i.to_string(), blob.clone())).collect();
+        let all = batch(wanted.clone(), size * 1000).unwrap();
+        assert!(all.len() == 1000 && all.values().all(|found| *found == content));
+        assert!(batch(wanted, size * 1000 - 1).is_none());
+    }
 }
