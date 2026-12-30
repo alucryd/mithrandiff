@@ -1,10 +1,14 @@
-//! Ask whether findings from earlier reviews are fixed. The prompt matches
-//! Python's `verify_fixes.py`, but large batches are split to fit the model.
+//! Ask whether findings from earlier reviews are fixed. The prompt is close to
+//! Python's `verify_fixes.py`, but shows more of the findings and files, and large
+//! batches are split to fit the model.
 use super::{Message, findings::review_object, prompt::redact};
 use std::collections::BTreeSet;
 
-const FULL_FILE_LINES: usize = 500;
+/// A fix can be far from its finding, so only longer files are cut.
+const FULL_FILE_LINES: usize = 2000;
 const CONTEXT_LINES: usize = 50;
+/// Characters of each finding. The example that shows the problem is often at the end.
+const FINDING: usize = 1500;
 
 const SYSTEM: &str = "You are verifying whether code review issues have been fixed.
 
@@ -12,7 +16,7 @@ For each issue below, you will see the current file content (full or relevant se
 
 For each issue:
 1. Look at the referenced line number in the current code.
-2. Check if the EXACT problematic code pattern described in the issue is still present at or near that line.
+2. Check if the EXACT problematic code pattern described in the issue is still present at or near that line. The fix can also be elsewhere in the code shown, such as in a caller.
 3. Mark as fixed (true) if ANY of these apply:
    - The problematic pattern has been removed or replaced.
    - The issue description does not match the actual code (i.e. the issue was wrong or outdated).
@@ -79,8 +83,9 @@ fn sections(lines: &[&str], issues: &[Issue]) -> String {
         .join("\n...\n")
 }
 
-/// The title and explanation without the badge, suggestion and agent prompt.
-pub(super) fn description(body: &str) -> String {
+/// The first characters of the title and explanation, without the badge, suggestion and
+/// agent prompt.
+pub(super) fn description(body: &str, most: usize) -> String {
     let mut text = body;
     for marker in ["**Suggested fix:**", "```suggestion", "<details>"] {
         if let Some((before, _)) = text.split_once(marker) {
@@ -99,7 +104,7 @@ pub(super) fn description(body: &str) -> String {
         paragraphs.remove(0);
     }
     let result = paragraphs.join(" ");
-    match result.char_indices().nth(300) {
+    match result.char_indices().nth(most) {
         None => result,
         Some((cut, _)) => {
             let head = &result[..cut];
@@ -128,7 +133,7 @@ fn render(file: &FileIssues, content: &str) -> String {
                 "{}. (id: \"{}\") {place}{tag}: {}",
                 i + 1,
                 issue.id,
-                description(&issue.body)
+                description(&issue.body, FINDING)
             )
         })
         .collect();
@@ -237,7 +242,8 @@ mod tests {
             format!("<!-- mithrandiff:finding warning bug -->\n![Warning]({url}) **Bug**"),
         ] {
             let body = format!("{start}\n\n**Title**\n\nWhy");
-            assert_eq!(description(&body), "Title Why");
+            assert_eq!(description(&body, 300), "Title Why");
+            assert_eq!(description(&body, 7), "Title…");
         }
     }
 
@@ -261,6 +267,19 @@ mod tests {
         let ids: Vec<_> = calls.iter().map(|c| c.ids.len()).collect();
         assert_eq!(ids, [1, 1]);
         assert!(requests(&files, 0, count).is_empty());
+    }
+
+    #[test]
+    fn shows_whole_findings_and_files() {
+        let mut files = [file("a", 2000, &[200])];
+        files[0].issues[0].body += &" word".repeat(100);
+        files[0].issues[0].body += " Example";
+        let text = &requests(&files, 100_000, |_| 0)[0].messages[1].content;
+        assert!(text.contains("2000| code 2000") && text.ends_with("Example"));
+        // Only the lines around it if the file does not fit.
+        let calls = requests(&files, 4000, |s| s.chars().count() / 4);
+        let text = &calls[0].messages[1].content;
+        assert!(!text.contains("2000| code 2000") && text.ends_with("Example"));
     }
 
     #[test]

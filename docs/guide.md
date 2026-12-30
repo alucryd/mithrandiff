@@ -307,6 +307,8 @@ to disable it.
 - This adds at least one model request per review when open findings exist.
   Requests run before the review chunks, never alongside them, and are split to
   fit `llm.max_context_tokens`.
+- The model sees the whole file up to 2000 lines, if it fits. Of longer files it sees 50 lines
+  on each side of a finding, so a fix further away may leave the thread open.
 - `thread_resolution` in the JSON output counts checked, fixed and resolved
   threads and failed requests. Without `--publish` nothing is resolved, so use
   `fixed` to judge the model first.

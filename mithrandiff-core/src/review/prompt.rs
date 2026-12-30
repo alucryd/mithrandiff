@@ -210,7 +210,7 @@ fn earlier(config: &Config, resolved: bool) -> Vec<Value> {
     let found = found.filter(|e| e.resolved == resolved).take(EARLIER);
     found
         .map(|e| {
-            let mut description = verify::description(&e.body);
+            let mut description = verify::description(&e.body, 300);
             match e.rejected.as_deref() {
                 Some("") => description += " (A maintainer rejected this.)",
                 Some(why) => {
