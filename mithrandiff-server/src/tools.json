@@ -145,6 +145,88 @@
     }
   },
   {
+    "name": "list_vulnerabilities",
+    "description": "List known vulnerabilities in the packages of registered repositories, the most severe first, with the version in use and the versions that fix each. They come from regular scans, so an empty list can also mean that a repository was not scanned yet.",
+    "inputSchema": {
+      "properties": {
+        "owner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only with `repo`.",
+          "title": "Owner"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Leave both out for all repositories.",
+          "title": "Repo"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "enum": [
+                "critical",
+                "high",
+                "moderate",
+                "low",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Severity"
+        },
+        "limit": {
+          "default": 50,
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        }
+      },
+      "title": "list_vulnerabilitiesArguments",
+      "type": "object"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Result",
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "list_vulnerabilitiesOutput",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
     "name": "list_learnings",
     "description": "List learnings across repositories, including text, owner, repo and rule ID.",
     "inputSchema": {

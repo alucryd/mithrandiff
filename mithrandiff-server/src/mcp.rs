@@ -26,7 +26,7 @@ use std::{
 use tokio::sync::{Mutex, mpsc};
 use tower::ServiceExt;
 
-/// Python's list. `test_dashboard.py` compares them.
+/// Python's list, and `list_vulnerabilities`. `test_dashboard.py` compares them.
 static TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("tools.json")).expect("valid embedded tools")
 });
@@ -152,6 +152,13 @@ enum Tool {
         #[serde(default = "yes")]
         failures_only: bool,
         #[serde(default = "ten")]
+        limit: u32,
+    },
+    ListVulnerabilities {
+        owner: Option<String>,
+        repo: Option<String>,
+        severity: Option<String>,
+        #[serde(default = "fifty")]
         limit: u32,
     },
     ListLearnings {
@@ -356,6 +363,40 @@ impl Caller<'_> {
                         .append_pair("pr_number", &number.to_string());
                 }
                 self.get(url).await
+            }
+            Tool::ListVulnerabilities {
+                owner,
+                repo,
+                severity,
+                limit,
+            } => {
+                within("limit", limit, 1..=1000)?;
+                let levels = ["critical", "high", "moderate", "low", "unknown"];
+                if severity.as_ref().is_some_and(|s| !levels.contains(&&**s)) {
+                    return Err(format!("severity must be one of {}", levels.join(", ")));
+                }
+                let wanted = match (owner, repo) {
+                    (None, None) => None,
+                    (Some(owner), Some(repo)) => {
+                        // An empty list would look like a repository without any.
+                        self.get(path("/api/repos", &owner, &repo, &[])?).await?;
+                        Some((owner, repo))
+                    }
+                    _ => return Err("Provide both owner and repo, or neither".into()),
+                };
+                // shortcut: filters the most the dashboard lists, let it filter when an
+                // installation has more. Python's has no filters.
+                let mut found = self.get(local("/api/vulnerabilities?limit=5000")).await?;
+                if let Some(rows) = found.as_array_mut() {
+                    rows.retain(|row| {
+                        severity.as_ref().is_none_or(|s| row["severity"] == **s)
+                            && wanted.as_ref().is_none_or(|(owner, repo)| {
+                                row["owner"] == **owner && row["repo"] == **repo
+                            })
+                    });
+                    rows.truncate(limit as usize);
+                }
+                Ok(found)
             }
             Tool::ListLearnings { status, limit } => {
                 within("limit", limit, 1..=2000)?;
