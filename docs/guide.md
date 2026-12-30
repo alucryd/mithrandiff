@@ -156,7 +156,7 @@ without a check. The local `conclusion` describes the intended result.
   close the check. GitHub may have accepted a write before cancellation.
   Inspect `check_error` and stderr if GitHub did not confirm a check update.
 - Mithrandiff suppresses a finding matching an open bot thread by path,
-  anchor, severity and title. The model also sees the 30 latest open and the 30 latest
+  anchor, severity and title. The model also sees the titles of the 30 latest open and the 30 latest
   resolved findings of the pull request, and is told not to raise them again. The security pass
   and the search for simpler code see them too.
 - `@mithrandiff reject: <reason>` also tells the model why, so that it does not come back with the
@@ -306,15 +306,15 @@ fixed in the current files, then resolves the confirmed ones. Resolved blockers 
 longer lower the merge confidence. Set `review.auto_resolve_conversations: false`
 to disable it.
 
-- This adds at least one model request per review when open findings exist.
-  Requests run before the review chunks, never alongside them, and are split to
-  fit `llm.max_context_tokens`.
+- This adds one model request per open finding, so that the model looks at nothing else.
+  They run before the review chunks. `max_concurrent_chunks` or the
+  [requests at once](#controlling-load) decide how many run at the same time.
 - The model sees the whole file up to 2000 lines, if it fits. Of longer files it sees 50 lines
   on each side of a finding, so a fix further away may leave the thread open.
 - `thread_resolution` in the JSON output counts checked, fixed and resolved
   threads and failed requests. Without `--publish` nothing is resolved, so use
   `fixed` to judge the model first.
-- Threads stay open if the file is deleted, renamed, unreadable or too large, if
+- Threads stay open if the file is deleted, renamed or unreadable, if a finding does not fit, if
   the model's answer is unusable, or if the head commit changed meanwhile.
 - Only comments by the bot account with Mithrandiff's severity badge are considered.
 

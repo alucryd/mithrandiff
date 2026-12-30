@@ -1,5 +1,5 @@
 //! Close Mithrandiff's own threads once the model confirms the finding is gone.
-//! Runs before the review so it never adds a parallel model request.
+//! Runs before the review, which is told what is still open.
 use crate::{
     Result, Shared,
     delivery::{severity, title},
@@ -7,6 +7,7 @@ use crate::{
     progress::Usage,
     settings::Settings,
 };
+use futures_util::{StreamExt, stream};
 use mithrandiff_core::review::{
     instruct,
     verify::{FileIssues, Issue, requests},
@@ -53,8 +54,6 @@ pub(crate) async fn run(
             readable.push(file);
         }
     }
-    let mut fixed = BTreeSet::new();
-    let mut failed = 0;
     let instructions = settings.config.instructions();
     let count = |s: &str| s.chars().count() / 4;
     let room = settings
@@ -64,21 +63,25 @@ pub(crate) async fn run(
         .saturating_sub(count(instructions));
     let requests = requests(&readable, room, count);
     let parts = requests.len();
-    for (index, mut request) in requests.into_iter().enumerate() {
-        let usage = &usage.part("earlier", index + 1, parts);
-        instruct(&mut request.messages, instructions);
-        let reply = settings
-            .model
-            .complete(request.messages.clone(), usage, Some(0.0), true)
-            .await;
-        match reply.ok().and_then(|text| request.fixed(&text)) {
-            Some(ids) => fixed.extend(ids),
-            None => {
+    let answers = stream::iter(requests.into_iter().enumerate())
+        .map(|(index, mut request)| async move {
+            let usage = &usage.part("earlier", index + 1, parts);
+            instruct(&mut request.messages, instructions);
+            let messages = request.messages.clone();
+            let reply = settings.model.complete(messages, usage, Some(0.0), true);
+            let fixed = reply.await.ok().and_then(|text| request.fixed(&text));
+            if fixed.is_none() {
                 usage.fail("no usable answer");
-                failed += 1;
             }
-        }
-    }
+            (request.id, fixed)
+        })
+        .buffered(settings.config.review.max_concurrent_chunks.max(1));
+    let answers: Vec<_> = answers.collect().await;
+    let failed = answers.iter().filter(|(_, fixed)| fixed.is_none()).count();
+    let fixed: BTreeSet<_> = answers
+        .into_iter()
+        .filter_map(|(id, fixed)| (fixed == Some(true)).then_some(id))
+        .collect();
     let threads: Vec<_> = readable
         .iter()
         .flat_map(|file| file.issues.iter().map(move |issue| (file, issue)))

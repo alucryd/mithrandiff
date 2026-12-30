@@ -176,7 +176,8 @@ def test_posts_like_the_server(review, github):
     add_thread(github, "Fixed one")
     add_thread(github, "Open one", line=1)
     with review("--post") as run:
-        github.call().reply(verdicts(**{"Fixed one": True, "Open one": False}))
+        for call in [github.call(), github.call()]:
+            call.reply(verdicts(**{"Fixed one": True, "Open one": False}))
         answer(github, BLOCKER)
         out, err = run.finish(1)
     assert not err
