@@ -2000,9 +2000,12 @@ def test_self_check_sees_ci_results(serve):
             {"name": "Lint", "status": "in_progress", "conclusion": None},
             {"name": "Mithrandiff", "status": "in_progress", "conclusion": None},
         ]
-        draft.reply(REPLY)
+        found = json.loads(REPLY)
+        found["comments"][0]["body"] = "x" * 1000 + " so the test fails."
+        draft.reply(json.dumps(found))
         check = sim.call()
         prompt = check.body["messages"][0]["content"]
+        assert "x so the test fails." in prompt
         assert "\n- Test: success\n- Lint: in_progress\n\n## Draft comments" in prompt
         paths = [path for path, _ in sim.gets if "/check-runs?" in path]
         runs = f"/repos/demo/repo/commits/{sim.sha}/check-runs?per_page=100&page="
@@ -2100,7 +2103,8 @@ def test_checks_findings_like_python(serve):
             ReviewComment(**{"end_line": None, **d, "severity": Severity.WARNING}) for d in drafts
         ]
         (message,) = call.body["messages"]
-        expected = python_check(comments, diff)
+        # Python cuts comments shorter.
+        expected = python_check(comments, diff).replace("x" * 500, "x" * 600)
         assert "earlier line(s)" in expected and "later line(s)" in expected
         assert message["role"] == "user" and message["content"].startswith(expected)
         assert "verdicts" in message["content"].removeprefix(expected)
