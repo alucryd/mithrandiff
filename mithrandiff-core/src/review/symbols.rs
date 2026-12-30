@@ -2,7 +2,8 @@
 use super::packages::regex;
 use regex::Regex;
 use serde::Serialize;
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
+use tree_sitter::{Node, Parser};
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Symbol<'a> {
@@ -47,6 +48,7 @@ static GO: LazyLock<Patterns> = LazyLock::new(|| {
         (r"^type\s+(?<name>\w+)\s+(?:struct|interface)\s*\{", false),
     ])
 });
+/// For code in macros, which the parser leaves alone.
 static RUST: LazyLock<Patterns> = LazyLock::new(|| {
     patterns(&[
         (r"^\s*impl(?:<[^>]*>)?\s+(?<name>\w+)", true),
@@ -127,6 +129,66 @@ fn brace_end(lines: &[&str], start: usize) -> usize {
     lines.len()
 }
 
+/// A function or type of Rust.
+struct Item<'a> {
+    name: &'a str,
+    /// The line after it.
+    end: usize,
+    /// Whether to look for others inside.
+    inside: bool,
+}
+
+/// The functions and types of Rust code outside macros, by their first line.
+fn items(source: &str) -> HashMap<usize, Item<'_>> {
+    let mut found = HashMap::new();
+    let mut parser = Parser::new();
+    let ready = parser.set_language(&tree_sitter_rust::LANGUAGE.into());
+    let Some(tree) = ready.ok().and_then(|()| parser.parse(source, None)) else {
+        return found;
+    };
+    let mut nodes = vec![tree.root_node()];
+    while let Some(node) = nodes.pop() {
+        let name = match node.kind() {
+            "function_item"
+            | "function_signature_item"
+            | "struct_item"
+            | "enum_item"
+            | "union_item"
+            | "trait_item" => node.child_by_field_name("name"),
+            "impl_item" => node.child_by_field_name("type").map(plain),
+            _ => None,
+        };
+        let inside = matches!(node.kind(), "trait_item" | "impl_item");
+        if let Some(name) = name.and_then(|name| source.get(name.byte_range())) {
+            let end = node.end_position().row + 1;
+            let item = Item { name, end, inside };
+            found.entry(node.start_position().row).or_insert(item);
+        }
+        let body = match node.kind() {
+            "source_file" => Some(node),
+            "mod_item" | "trait_item" | "impl_item" => node.child_by_field_name("body"),
+            _ => None,
+        };
+        if let Some(body) = body {
+            let first = nodes.len();
+            nodes.extend(body.named_children(&mut body.walk()));
+            nodes[first..].reverse();
+        }
+    }
+    found
+}
+
+/// The name of a type, without references, modules and parameters.
+fn plain(mut node: Node) -> Node {
+    while let Some(inner) = ["type", "name", "trait"]
+        .iter()
+        .find_map(|field| node.child_by_field_name(field))
+    {
+        node = inner;
+    }
+    node
+}
+
 /// Functions and types, in order. One may contain the next.
 pub fn symbols<'a>(source: &'a str, language: &str) -> Vec<Symbol<'a>> {
     let lines: Vec<&str> = source.lines().collect();
@@ -146,12 +208,32 @@ pub fn symbols<'a>(source: &'a str, language: &str) -> Vec<Symbol<'a>> {
         }
         _ => &*SCRIPT,
     };
+    let items = match language {
+        "rust" => items(source),
+        _ => HashMap::new(),
+    };
     let mut found = vec![];
     // Types around the current line, with the line after each.
     let mut around: Vec<(&str, usize)> = vec![];
     let mut at = 0;
     while at < lines.len() {
         while around.pop_if(|(_, end)| *end <= at).is_some() {}
+        let owner = around.last().map_or("", |(name, _)| name);
+        if let Some(&Item { name, end, inside }) = items.get(&at) {
+            found.push(Symbol {
+                name,
+                owner,
+                start: at + 1,
+                end,
+            });
+            if inside {
+                around.push((name, end));
+                at += 1;
+            } else {
+                at = end;
+            }
+            continue;
+        }
         let matched = patterns
             .iter()
             .find_map(|(p, inside)| Some((p.captures(lines[at])?, *inside)));
@@ -160,7 +242,6 @@ pub fn symbols<'a>(source: &'a str, language: &str) -> Vec<Symbol<'a>> {
             continue;
         };
         let name = captures.name("name").map_or("", |m| m.as_str());
-        let owner = around.last().map_or("", |(name, _)| name);
         // Every Java method belongs to a type, so anything else is a statement.
         if language == "java" && !inside && owner.is_empty() {
             at += 1;
@@ -191,4 +272,50 @@ pub fn symbols<'a>(source: &'a str, language: &str) -> Vec<Symbol<'a>> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_owners_of_rust_methods() {
+        let source = "\
+pub trait Open {
+    // }
+    fn open(&self) { \"}\"; }
+    fn close(&self);
+}
+impl<T: Into<Vec<u8>>> Open
+    for &mut shop::Cart<T>
+{
+    fn open(&self) {
+        fn inner() {}
+    }
+}
+mod deep {
+    unsafe impl Send for dyn Shop {}
+    pub(crate) extern \"C\" fn free() {}
+}
+wrap! {
+    fn hidden() {
+    }
+}
+";
+        let found: Vec<_> = symbols(source, "rust")
+            .into_iter()
+            .map(|s| (s.owner, s.name, s.start, s.end))
+            .collect();
+        let expected = [
+            ("", "Open", 1, 5),
+            ("Open", "open", 3, 3),
+            ("Open", "close", 4, 4),
+            ("", "Cart", 6, 12),
+            ("Cart", "open", 9, 11),
+            ("", "Shop", 14, 14),
+            ("", "free", 15, 15),
+            ("", "hidden", 18, 19),
+        ];
+        assert_eq!(found, expected);
+    }
 }

@@ -3,7 +3,7 @@ use crate::{fetch::unpacked, git::Branch, github::Target};
 use futures_util::future::join_all;
 use mithrandiff_core::review::{
     Config, Plan,
-    tools::{SCANNED, Search, clean, missing, searchable, window},
+    tools::{Named, SCANNED, Search, clean, missing, searchable, window},
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -144,6 +144,31 @@ impl<'a> Tools<'a> {
         content
     }
 
+    /// What a search looks at, the most likely files first, and how many are left out.
+    async fn gather(
+        &self,
+        tree: &BTreeSet<String>,
+        search: &Search,
+    ) -> (Vec<(String, Content)>, usize) {
+        self.load(tree).await;
+        let paths = search.ranked(tree, &self.changed);
+        let unread: Vec<_> = {
+            let files = self.files.lock().unwrap();
+            let unread = paths.iter().filter(|path| !files.contains_key(*path));
+            unread.collect()
+        };
+        let left_out = unread.len().saturating_sub(SCANNED);
+        for paths in unread[..unread.len() - left_out].chunks(READS) {
+            join_all(paths.iter().map(|path| self.read(path))).await;
+        }
+        let found: Vec<(String, Content)> = {
+            let files = self.files.lock().unwrap();
+            let known = |path: String| files.get(&path).cloned().map(|text| (path, text));
+            paths.into_iter().filter_map(known).collect()
+        };
+        (found, left_out)
+    }
+
     /// The answer for the model, which also explains what went wrong.
     pub async fn run(&self, name: &str, args: &Value) -> String {
         match name {
@@ -160,6 +185,39 @@ impl<'a> Tools<'a> {
                     None => format!("[failed to read `{path}`]"),
                 }
             }
+            "read_symbol" => {
+                let named = match Named::new(args) {
+                    Ok(named) => named,
+                    Err(answer) => return answer,
+                };
+                if !(args["path"].is_null() || args["path"].is_string()) {
+                    return "[error: `path` must be a string]".into();
+                }
+                let tree = self.tree().await;
+                let (found, left_out) = match args["path"].as_str().filter(|s| !s.is_empty()) {
+                    Some(path) if !tree.is_empty() && !tree.contains(path) => {
+                        return missing(path, tree);
+                    }
+                    Some(path) => match self.read(path).await {
+                        None => return format!("[failed to read `{path}`]"),
+                        content => (vec![(path.to_owned(), content)], 0),
+                    },
+                    None if tree.is_empty() => {
+                        return "[repo tree not loaded; pass `path`]".into();
+                    }
+                    None => self.gather(tree, &named.search).await,
+                };
+                let answer = tokio::task::spawn_blocking(move || {
+                    let files = found.iter();
+                    named.read(
+                        files.map(|(path, text)| (&**path, text.as_deref())),
+                        left_out,
+                    )
+                });
+                answer
+                    .await
+                    .unwrap_or_else(|_| "[error: the search failed]".into())
+            }
             "grep_repo" => {
                 let search = match Search::new(args) {
                     Ok(search) => search,
@@ -172,22 +230,7 @@ impl<'a> Tools<'a> {
                 if search.names {
                     return search.paths(tree);
                 }
-                self.load(tree).await;
-                let paths = search.ranked(tree, &self.changed);
-                let unread: Vec<_> = {
-                    let files = self.files.lock().unwrap();
-                    let unread = paths.iter().filter(|path| !files.contains_key(*path));
-                    unread.collect()
-                };
-                let left_out = unread.len().saturating_sub(SCANNED);
-                for paths in unread[..unread.len() - left_out].chunks(READS) {
-                    join_all(paths.iter().map(|path| self.read(path))).await;
-                }
-                let found: Vec<(String, Content)> = {
-                    let files = self.files.lock().unwrap();
-                    let known = |path: String| files.get(&path).cloned().map(|text| (path, text));
-                    paths.into_iter().filter_map(known).collect()
-                };
+                let (found, left_out) = self.gather(tree, &search).await;
                 let answer = tokio::task::spawn_blocking(move || {
                     let files = found.iter();
                     search.lines(

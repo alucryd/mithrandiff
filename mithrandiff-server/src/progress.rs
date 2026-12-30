@@ -138,7 +138,7 @@ impl Usage {
         self.update(|step| {
             match tool {
                 "read_file" => step.files_read += 1,
-                "grep_repo" => step.searches += 1,
+                "grep_repo" | "read_symbol" => step.searches += 1,
                 _ => return,
             }
             // Only messages start like this, never code.

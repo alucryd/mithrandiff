@@ -4,12 +4,12 @@ use super::{
     DATA,
     prompt::{language, redact},
     select::globs,
-    symbols::symbols,
+    symbols::{Symbol, symbols},
 };
 use globset::GlobSet;
 use regex::Regex;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
@@ -154,6 +154,146 @@ pub struct Search {
     glob: Option<GlobSet>,
     /// Look at the names of files and not at their content.
     pub names: bool,
+}
+
+/// A function or type to read by its name.
+pub struct Named {
+    /// Plain or `Type.method`.
+    name: String,
+    /// Finds the files that mention it.
+    pub search: Search,
+}
+
+/// After a line that is longer than `LINE`.
+const CUT: &str = "… [line cut]";
+/// More places that are only named.
+const OTHERS: usize = 10;
+
+impl Named {
+    /// Fails with a text for the model.
+    pub fn new(args: &Value) -> Result<Self, String> {
+        let name = args["name"].as_str().unwrap_or_default().trim();
+        let name = name
+            .trim_end_matches("()")
+            .replace("::", ".")
+            .replace('#', ".");
+        // Without modules or packages in front.
+        let mut parts: Vec<_> = name.rsplit('.').take(2).collect();
+        parts.reverse();
+        let known = |part: &&str| {
+            let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+            !part.is_empty() && part.chars().all(word)
+        };
+        if !parts.iter().all(known) {
+            return Err("[error: `name` must be a function or type, or `Type.method`]".into());
+        }
+        let pattern = regex::escape(parts[parts.len() - 1]);
+        Ok(Self {
+            name: parts.join("."),
+            search: Search::new(&json!({"pattern":pattern}))?,
+        })
+    }
+
+    /// Its definitions in these files, as far as they fit.
+    pub fn read<'a>(
+        &self,
+        files: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+        mut left_out: usize,
+    ) -> String {
+        let plain = self.name.rsplit('.').next().unwrap_or_default();
+        let mut exact = vec![];
+        // The type may be a module, or one the patterns do not know.
+        let mut alike = vec![];
+        for (path, content) in files {
+            let Some(content) = content else {
+                // Others hold no code.
+                left_out += usize::from(!language(path).is_empty());
+                continue;
+            };
+            if !content.contains(plain) {
+                continue;
+            }
+            for symbol in symbols(content, language(path)) {
+                if symbol.is(&self.name) {
+                    exact.push((path, content, symbol));
+                } else if symbol.is(plain) {
+                    alike.push((path, content, symbol));
+                }
+            }
+        }
+        let mut parts = vec![];
+        // A type starts with a capital, and a module does not matter.
+        if exact.is_empty()
+            && !alike.is_empty()
+            && let Some((owner, _)) = self.name.rsplit_once('.')
+            && owner.starts_with(char::is_uppercase)
+        {
+            parts.push(format!(
+                "[no `{plain}` found in `{owner}`; others of that name:]"
+            ));
+        }
+        let noted = parts.len();
+        let found = if exact.is_empty() { alike } else { exact };
+        if found.is_empty() {
+            let more = match left_out {
+                0 => String::new(),
+                n => format!(", but {n} files were not read"),
+            };
+            return format!(
+                "[no function or type `{}` found{more}; try `grep_repo`]",
+                self.name
+            );
+        }
+        let mut others = vec![];
+        let mut left = WINDOW;
+        let (mut of, mut all) = ("", vec![]);
+        for (path, content, symbol) in found {
+            if of != path {
+                (of, all) = (path, content.split('\n').collect());
+            }
+            let mut end = symbol.end.min(all.len());
+            let mut part = excerpt(path, &all, symbol.start, end, "", &symbol);
+            if parts.len() == noted && part.chars().count() > left {
+                let mut size = 0;
+                let fits = all[symbol.start - 1..end].iter().take_while(|line| {
+                    // With the line number, and the mark of a cut line.
+                    let long = line.chars().count();
+                    size += long.min(LINE) + 8 + if long > LINE { CUT.chars().count() } else { 0 };
+                    size <= left
+                });
+                end = symbol.start + fits.count() - 1;
+                part = excerpt(path, &all, symbol.start, end, "", &symbol);
+                part += &format!(
+                    "\n... [cut: it ends at line {}; call read_file with start_line={} to continue]",
+                    symbol.end,
+                    end + 1
+                );
+                left = 0;
+            }
+            let size = part.chars().count();
+            if parts.len() == noted || size <= left {
+                left = left.saturating_sub(size);
+                parts.push(part);
+            } else {
+                others.push(format!("{path}:{}", symbol.start));
+            }
+        }
+        if !others.is_empty() {
+            let rest = match others.len().saturating_sub(OTHERS) {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            others.truncate(OTHERS);
+            let places = others.join(", ");
+            parts.push(format!(
+                "Also defined at {places}{rest}. Pass `path` to see one."
+            ));
+        }
+        if left_out > 0 {
+            parts.push(format!("[{left_out} files were not read]"));
+        }
+        parts.join("\n\n")
+    }
 }
 
 /// Whether searches look at this file.
@@ -312,6 +452,27 @@ impl Search {
     }
 }
 
+/// These lines of a file, from 1.
+fn excerpt(
+    path: &str,
+    all: &[&str],
+    start: usize,
+    end: usize,
+    label: &str,
+    symbol: &Symbol,
+) -> String {
+    let lines = all[start - 1..end].iter().enumerate();
+    let lines = lines.map(|(i, line)| {
+        let (text, long) = cut(line, LINE);
+        let more = if long { CUT } else { "" };
+        format!("{:>5}  {text}{more}", start + i)
+    });
+    let lines = lines.collect::<Vec<_>>().join("\n");
+    let dot = if symbol.owner.is_empty() { "" } else { "." };
+    let name = format!("{}{dot}{}", symbol.owner, symbol.name);
+    format!("`{path}` lines {start}-{end}, {label}`{name}`:\n```\n{lines}\n```")
+}
+
 /// The functions or types that hold these lines, as far as they fit.
 fn around(places: &[(&str, &str, Vec<usize>)]) -> String {
     let mut parts = String::new();
@@ -323,7 +484,7 @@ fn around(places: &[(&str, &str, Vec<usize>)]) -> String {
         let mut shown = 0;
         for &hit in hits.iter() {
             // The innermost one starts last.
-            let holds = |s: &&super::symbols::Symbol| s.start <= hit && hit <= s.end;
+            let holds = |s: &&Symbol| s.start <= hit && hit <= s.end;
             let Some(symbol) = symbols.iter().rfind(holds) else {
                 continue;
             };
@@ -336,15 +497,7 @@ fn around(places: &[(&str, &str, Vec<usize>)]) -> String {
                 end = end.min(hit + NEAR);
             }
             start = start.max(shown + 1);
-            let lines = all[start - 1..end].iter().enumerate();
-            let lines = lines.map(|(i, line)| format!("{:>5}  {}", start + i, cut(line, LINE).0));
-            let dot = if symbol.owner.is_empty() { "" } else { "." };
-            let part = format!(
-                "\n\n`{path}` lines {start}-{end}, in `{}{dot}{}`:\n```\n{}\n```",
-                symbol.owner,
-                symbol.name,
-                lines.collect::<Vec<_>>().join("\n")
-            );
+            let part = format!("\n\n{}", excerpt(path, &all, start, end, "in ", symbol));
             let size = part.chars().count();
             if size <= left {
                 left -= size;
@@ -359,7 +512,6 @@ fn around(places: &[(&str, &str, Vec<usize>)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn shows_the_functions_around_matches() {
@@ -380,5 +532,64 @@ mod tests {
         let answer = search.lines([("a.rs", Some(source.as_str()))], 3);
         let head = "Content matches (scanned 1 files; 3 more files not scanned — narrow with `path_glob`): showing first 30 of 200\n";
         assert!(answer.starts_with(head) && !answer.contains("```"));
+    }
+
+    #[test]
+    fn reads_functions_by_name() {
+        let body = "    step();\n".repeat(2000);
+        let source = format!(
+            "struct Cart;\nimpl Cart {{\n    fn add() {{\n    }}\n}}\nfn add() {{\n{body}}}\n"
+        );
+        let read = |name: &str| {
+            let named = Named::new(&json!({"name":name})).unwrap();
+            named.read([("a.rs", Some(source.as_str())), ("b.bin", None)], 0)
+        };
+        let method = "`a.rs` lines 3-4, `Cart.add`:\n```\n    3      fn add() {\n    4      }\n```";
+        assert_eq!(read("shop::Cart::add()"), method);
+        // Both, but only the first is shown whole.
+        let both = read("add");
+        assert!(both.starts_with(method));
+        assert!(both.ends_with("Also defined at a.rs:6. Pass `path` to see one."));
+        // Not a type here, so the module is ignored.
+        assert!(read("shop.add").starts_with(method));
+        assert!(read("nothing").starts_with("[no function or type `nothing` found; try"));
+        for bad in ["", "a b", "Cart.", "fn(.*)"] {
+            assert!(Named::new(&json!({"name":bad})).is_err(), "{bad}");
+        }
+        let long = format!("fn long() {{\n{body}}}\n");
+        let named = Named::new(&json!({"name":"long"})).unwrap();
+        let cut = named.read([("a.rs", Some(long.as_str()))], 0);
+        assert!(cut.chars().count() < WINDOW + 200 && cut.contains("[cut: it ends at line 2002;"));
+
+        let other = read("Other.add");
+        assert!(other.starts_with("[no `add` found in `Other`; others of that name:]\n\n`a.rs`"));
+
+        // Lines that are cut take more room than they seem to.
+        let wide = format!(
+            "fn wide() {{\n{}}}\n",
+            format!("{}\n", "x".repeat(300)).repeat(47)
+        );
+        let named = Named::new(&json!({"name":"wide"})).unwrap();
+        let cut = named.read([("a.rs", Some(wide.as_str()))], 0);
+        assert!(cut.contains("[cut: it ends at line 49; call read_file with start_line=4"));
+
+        let source = "impl<T> fmt::Display for shop::Cart<T> {\n    fn fmt() {\n    }\n}\n";
+        let named = Named::new(&json!({"name":"Cart.fmt"})).unwrap();
+        let found = named.read([("a.rs", Some(source))], 0);
+        assert!(found.starts_with("`a.rs` lines 2-3, `Cart.fmt`:"));
+
+        let source = format!(
+            "pub trait Open {{\n    fn open(&self) {{\n        \"{}\";\n    }}\n}}\n",
+            "x".repeat(300)
+        );
+        let files = [
+            ("a.rs", Some(source.as_str())),
+            ("late.rs", None),
+            ("b.bin", None),
+        ];
+        let named = Named::new(&json!({"name":"Open.open"})).unwrap();
+        let found = named.read(files, 2);
+        assert!(found.starts_with("`a.rs` lines 2-4, `Open.open`:"));
+        assert!(found.contains("x… [line cut]\n") && found.ends_with("[3 files were not read]"));
     }
 }
