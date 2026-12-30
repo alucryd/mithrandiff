@@ -15,6 +15,8 @@ RECORDS = {
     "/api/v1/user/repos": [],
     PR + ".diff": DIFF,
     PR + "/reviews": [],
+    # No CI. Go writes an empty list as null.
+    **{f"{REPO}/commits/{sha * 40}/status": {"statuses": None} for sha in "ab"},
 }
 
 

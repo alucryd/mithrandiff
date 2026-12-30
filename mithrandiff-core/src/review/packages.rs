@@ -469,5 +469,6 @@ pub(super) fn finding(package: &Package, advisories: &[Value]) -> Option<Comment
         agent_prompt: None,
         evidence: String::new(),
         certain: true,
+        second_look: false,
     })
 }

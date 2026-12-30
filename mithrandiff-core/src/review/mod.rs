@@ -34,7 +34,7 @@ pub(crate) use prompt::{REVIEW, language};
 pub(crate) use select::globs;
 pub use select::{is_lockfile, is_manifest, lockfiles, without_excluded};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 
 const CLEAN: &str = "No issues found.";
@@ -212,6 +212,9 @@ pub struct Config {
     /// Our findings from earlier reviews of this pull request.
     #[serde(skip)]
     pub earlier: Vec<Earlier>,
+    /// Names of the CI checks on this commit.
+    #[serde(skip)]
+    pub checks: BTreeSet<String>,
 }
 
 pub use recent::Since;
@@ -241,6 +244,7 @@ impl Default for Config {
             conventions: String::new(),
             since: None,
             earlier: vec![],
+            checks: BTreeSet::new(),
         }
     }
 }
@@ -475,6 +479,10 @@ impl Plan {
         self.config.earlier = earlier;
     }
 
+    pub fn set_checks(&mut self, checks: BTreeSet<String>) {
+        self.config.checks = checks;
+    }
+
     /// What changed in this file, or nothing if it is not reviewed.
     pub fn patch(&self, path: &str) -> String {
         let files = self.chunks.iter().flatten().filter(|f| f.path == path);
@@ -492,7 +500,13 @@ impl Plan {
     }
 
     pub fn set_context(&mut self, nearby: &Nearby, sources: &[(String, String)]) {
-        self.context = nearby.text(sources, self.config.review.context_token_budget);
+        let mut touched: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for file in self.chunks.iter().flatten() {
+            let places = touched.entry(file.path.as_str()).or_default();
+            places.extend(recent::places(file));
+        }
+        let budget = self.config.review.context_token_budget;
+        self.context = nearby.text(sources, &touched, budget);
     }
 
     /// The files of each request, in request order.

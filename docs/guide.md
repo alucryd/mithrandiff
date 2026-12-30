@@ -488,7 +488,8 @@ request also has:
 - Summaries of these folders, of the changed files and of files they import.
 - Functions and types from the changed files, and the functions that use them,
   directly or through one other file. Mithrandiff reads up to 20 files at the reviewed
-  commit for this.
+  commit for this. If not all of it fits, functions that the diff touches come first, then
+  what uses the changed files, then the rest of the changed files, and tests last.
 - Other repositories that depend on this one, under the same privacy rule as the
   walkthrough.
 
@@ -498,6 +499,13 @@ local model therefore stay within the limit, though they **get longer and slower
 `review.code_context` to `false` to turn it off. The security pass and the
 walkthrough do not get this context. If the index cannot be read, the review runs
 without it and stderr says so.
+
+### Leave compile errors to CI
+
+If the reviewed commit has CI checks when the review starts, the request lists their names, and
+tells the model to leave it to them whether the code compiles. Models are often wrong about that,
+and spend much time on it. A check that does not build the changed code can hide such an error from
+the review if its name suggests that it does. Without CI checks, nothing changes.
 
 ### Let the model look around
 
@@ -621,7 +629,10 @@ three seconds. When a review ends, the graph and the table below reload too.
   admins.
 
 When a review ends, its steps are stored with it. Open a pull request on the Activity page to
-see how long each step took, with the model, thinking level, requests and tokens. For admins,
+see how long each step took, with the model, thinking level, requests and tokens. If the model
+server reports them, it says how many of the tokens were cached and how many went into thinking.
+The last part of the review also says how many findings the second look added to all parts, and
+how many of those passed the filters and the self-check. For admins,
 it also says what failed, what had to be repeated, for example because a reply was cut off, and
 which reads and searches found nothing.
 

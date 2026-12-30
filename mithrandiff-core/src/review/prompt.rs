@@ -190,6 +190,7 @@ fn review(
             pr_description=>config.description.as_str(),
             footguns=>Serde(footguns(files)),
             rules=>Serde(&config.rules),
+            ci_checks=>Serde(checks(config)),
             existing_comments=>Serde(earlier(config, false)),
             resolved_threads=>Serde(earlier(config, true)),
         ))
@@ -201,6 +202,16 @@ fn review(
         user.content = format!("{}\n\n{}", redact(context), user.content);
     }
     Ok(messages)
+}
+
+/// Names of CI checks for the prompt. They come from the pull request.
+fn checks(config: &Config) -> Vec<String> {
+    const CHECKS: usize = 30;
+    let names = config.checks.iter().take(CHECKS);
+    let plain = |c: &char| !c.is_control() && *c != '`';
+    names
+        .map(|name| name.chars().filter(plain).take(100).collect())
+        .collect()
 }
 
 /// The latest ones, as a long discussion must not crowd out the diff. The title is enough

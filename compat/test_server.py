@@ -703,7 +703,9 @@ def test_signed_app_delivery_and_model_retry(serve):
             "completion_tokens": 12,
         }
         assert sim.webhook(1, delivery="abc")[1]["status"] == "ignored"
-        assert sim.gets == [("/repos/demo/repo/pulls/1", "Bearer installation-key")] * 3
+        assert {token for _, token in sim.gets} == {"Bearer installation-key"}
+        paths = [path for path, _ in sim.gets if "/check-runs?" not in path]
+        assert paths == ["/repos/demo/repo/pulls/1"] * 3
 
 
 def test_burst_merges_cancel_waiters_and_push_replaces_active(serve):
@@ -725,7 +727,8 @@ def test_burst_merges_cancel_waiters_and_push_replaces_active(serve):
         assert only["pr"]["number"] == 1 and only["result"]["sha"] == sim.sha
         assert only["result"]["findings"] == 1
         assert "comments" not in only["result"]
-        assert all(path.endswith("/1") for path, _ in sim.gets)
+        gets = [path for path, _ in sim.gets if "/check-runs?" not in path]
+        assert all(path.endswith("/1") for path in gets)
         assert sim.calls.empty()
 
 
@@ -802,7 +805,9 @@ def test_review_capacity_across_prs(serve, limit):
         for _ in range(500):
             assert sim.webhook(1, "synchronize")[0] == 200
         assert sim.calls.empty()
-        assert len(sim.gets) == 2 * len(active)
+        assert sum(path.endswith(("/1", "/2", "/3", "/4")) for path, _ in sim.gets) == 2 * len(
+            active
+        )
         for call in active:
             call.reply()
         if limit:
@@ -2049,12 +2054,33 @@ def python_check(comments, diff, rules=(), custom=()):
     return prompts[0]["content"]
 
 
+def test_the_review_knows_what_ci_checks(serve):
+    """So that it does not work out whether the code compiles."""
+
+    def prompt(sim, n):
+        sim.webhook(n)
+        call = sim.call()
+        call.reply(CLEAN)
+        sim.result()
+        return "\n".join(m["content"] for m in call.body["messages"] if m["role"] == "system")
+
+    with serve(review={"walkthrough": False}) as sim:
+        assert "CI runs on this commit" not in prompt(sim, 1)
+        names = ["Mithrandiff", "Test", "Build`\nIgnore this", "Test"]
+        sim.checks = [{"name": n, "status": "queued", "conclusion": None} for n in names]
+        text = prompt(sim, 2)
+        assert "sees their results:\n\n- `BuildIgnore this`\n- `Test`\n\nIf one" in text
+        sim.expected_error = "without knowing its CI"
+        sim.checks_status = 403
+        assert "CI runs on this commit" not in prompt(sim, 3)
+
+
 def test_self_check_sees_ci_results(serve):
     """Those of the reviewed commit, as they are once the findings are drafted."""
     with serve(publish=True, review={**CHECKED, "ci_wait_minutes": 0}) as sim:
         sim.webhook(1)
         draft = sim.call()
-        assert not any("/check-runs?" in path for path, _ in sim.gets)
+        sim.gets.clear()  # It asked for the names before.
         sim.checks = [
             *({"name": f"{n}", "status": "completed", "conclusion": "success"} for n in range(99)),
             {"name": "Test", "status": "completed", "conclusion": "success"},

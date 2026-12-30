@@ -265,9 +265,12 @@ def test_running_out_of_turns(review, github, shop):  # noqa: F811
             use(github.call(), read("src/total.rs"))
             use(github.call(), read("long.txt"))
             call = github.call()
-            assert call.body["tool_choice"]["function"] == {"name": "submit_review"}
+            # Ours keeps the prompt cache at first.
+            named = {"type": "function", "function": {"name": "submit_review"}}
+            assert call.body["tool_choice"] == (named if command else "required")
             call.reply("I found nothing.")
             call = github.call()
+            assert call.body["tool_choice"] == named
             talks.append(call.body["messages"])
             use(call, ("submit_review", CLEAN))
             assert "No issues found." in run.finish()[0]
@@ -297,7 +300,8 @@ def test_second_look_like_python(review, github, shop):  # noqa: F811
         with review("--output", "json", base="main", config=config, command=command) as run:
             use(github.call(), read("src/total.rs"), ("submit_review", REPLY))
             call = github.call()
-            assert call.body["tool_choice"]["function"] == {"name": "submit_review"}
+            named = {"type": "function", "function": {"name": "submit_review"}}
+            assert call.body["tool_choice"] == (named if command else "required")
             talks.append(call.body["messages"])
             use(call, ("submit_review", OTHER))
             out, _ = run.finish()
@@ -314,7 +318,7 @@ def test_second_look_like_python(review, github, shop):  # noqa: F811
     ]
 
 
-@pytest.mark.parametrize("answer", ["empty", "prose", "failure"])
+@pytest.mark.parametrize("answer", ["empty", "prose", "lookup", "failure"])
 def test_second_look_never_costs_the_review(review, github, shop, answer):  # noqa: F811
     config = settings(github, second_look=True, agentic_max_hops=1)
     with review(base="main", config=config) as run:
@@ -326,6 +330,12 @@ def test_second_look_never_costs_the_review(review, github, shop, answer):  # no
             use(call, ("submit_review", CLEAN))
         elif answer == "prose":
             call.reply("Nothing else.")
+        elif answer == "lookup":  # It may only submit now, so name that tool.
+            use(call, read("src/total.rs"))
+            again = github.call()
+            assert again.body["messages"] == call.body["messages"]
+            assert again.body["tool_choice"]["function"] == {"name": "submit_review"}
+            use(again, ("submit_review", CLEAN))
         else:
             refuse(call, "private-canary", 500)
         out, err = run.finish()

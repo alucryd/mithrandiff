@@ -323,6 +323,16 @@ fn submitted(message: &Value) -> Option<String> {
         .or_else(|| submission(message["content"].as_str().unwrap_or_default()))
 }
 
+/// Which tool the model has to call next.
+#[derive(Clone, Copy)]
+enum Call {
+    Any,
+    /// Any, but not none. Naming the tool makes some servers take the others out of the
+    /// prompt, and then nothing of the conversation is cached.
+    Some,
+    Submit,
+}
+
 impl Model {
     pub fn new(mut settings: Settings, http: Client) -> Result<Self> {
         if settings.provider != "openai" || settings.api_style != "chat" {
@@ -826,6 +836,10 @@ impl Model {
             drop(walkthrough);
             errors.extend(check.await);
         }
+        let kept = outcome.comments.iter().filter(|c| c.second_look).count();
+        let dropped = outcome.dropped.iter();
+        let dropped = dropped.filter(|d| d.comment.second_look).count();
+        usage.second_look(kept + dropped, kept);
         Ok(Report {
             outcome,
             usage: usage.clone(),
@@ -935,7 +949,7 @@ impl Model {
         let mut answered = false;
         let mut limit = true;
         for _ in 0..tools.turns {
-            let message = match self.turn(messages, turns, false, usage).await {
+            let message = match self.turn(messages, turns, Call::Any, usage).await {
                 Ok(message) => message,
                 Err(refusal) if !answered => return Err(refusal),
                 // What it has seen is still worth a review.
@@ -1007,8 +1021,8 @@ impl Model {
             }
         }
         turns.push(json!({"role":"user","content":texts::submit(limit)}));
-        for _ in 0..2 {
-            let message = self.turn(messages, turns, true, usage).await?;
+        for call in [Call::Some, Call::Submit] {
+            let message = self.turn(messages, turns, call, usage).await?;
             if let Some(review) = submitted(&message) {
                 let text = format!("Submitted review:\n{review}");
                 turns.push(json!({"role":"assistant","content":text}));
@@ -1033,7 +1047,15 @@ impl Model {
         usage: &Usage,
     ) -> String {
         turns.push(json!({"role":"user","content":texts::second_look()}));
-        let more = match self.turn(messages, &turns, true, usage).await {
+        let mut reply = self.turn(messages, &turns, Call::Some, usage).await;
+        let others = |message: &Value| {
+            let calls = message["tool_calls"].as_array();
+            calls.is_some_and(|calls| !calls.is_empty()) && submitted(message).is_none()
+        };
+        if reply.as_ref().is_ok_and(others) {
+            reply = self.turn(messages, &turns, Call::Submit, usage).await;
+        }
+        let more = match reply {
             Ok(message) => submitted(&message).and_then(|raw| review_object(&raw)),
             Err(refusal) => {
                 eprintln!("Mithrandiff second look failed: {}", refusal.reason);
@@ -1042,12 +1064,15 @@ impl Model {
             }
         };
         let more = more.and_then(|mut found| found["comments"].as_array_mut().map(std::mem::take));
-        let Some(more) = more.filter(|found| !found.is_empty()) else {
+        let Some(mut more) = more.filter(|found| !found.is_empty()) else {
             return review;
         };
         let Some(mut whole) = review_object(&review) else {
             return review;
         };
+        for comment in more.iter_mut().filter_map(Value::as_object_mut) {
+            comment.insert("second_look".into(), json!(true));
+        }
         if let Some(comments) = whole["comments"].as_array_mut() {
             comments.extend(more);
         }
@@ -1059,10 +1084,10 @@ impl Model {
         &self,
         messages: &[Message],
         turns: &[Value],
-        submit: bool,
+        call: Call,
         usage: &Usage,
     ) -> std::result::Result<Value, Refusal> {
-        let first = match self.turn_once(messages, turns, submit, usage).await {
+        let first = match self.turn_once(messages, turns, call, usage).await {
             Err(refusal) if !refusal.definitive => refusal,
             reply => return reply,
         };
@@ -1076,7 +1101,7 @@ impl Model {
         usage.note(format!("Used the fallback model after: {}", first.reason));
         let mut other = self.clone();
         other.settings.model = name.to_owned();
-        let reply = other.turn_once(messages, turns, submit, usage).await;
+        let reply = other.turn_once(messages, turns, call, usage).await;
         reply.map_err(|e| format!("{}, fallback: {}", first.reason, e.reason).into())
     }
 
@@ -1084,7 +1109,7 @@ impl Model {
         &self,
         messages: &[Message],
         turns: &[Value],
-        submit: bool,
+        call: Call,
         usage: &Usage,
     ) -> std::result::Result<Value, Refusal> {
         let mut body = self.body(messages, self.settings.temperature, false);
@@ -1092,10 +1117,12 @@ impl Model {
             all.extend_from_slice(turns);
         }
         body["tools"] = texts::definitions().clone();
-        body["tool_choice"] = if submit && !self.lacks("tool_choice") {
-            json!({"type":"function","function":{"name":"submit_review"}})
-        } else {
-            json!("auto")
+        body["tool_choice"] = match call {
+            Call::Some if !self.lacks("tool_choice") => json!("required"),
+            Call::Submit if !self.lacks("tool_choice") => {
+                json!({"type":"function","function":{"name":"submit_review"}})
+            }
+            _ => json!("auto"),
         };
         if self.marks_cache() {
             body["cache_control"] = json!({"type":"ephemeral"});
@@ -1248,19 +1275,20 @@ impl Model {
                             });
                         }
                     } else {
-                        let count = |name: &str| data["usage"][name].as_u64().unwrap_or(0);
-                        usage.add(count("prompt_tokens"), count("completion_tokens"));
+                        let used = &data["usage"];
+                        let number = |value: &Value| value.as_u64().unwrap_or(0);
+                        let cached = number(&used["prompt_tokens_details"]["cached_tokens"]);
+                        let thought =
+                            number(&used["completion_tokens_details"]["reasoning_tokens"]);
+                        let total = number(&used["completion_tokens"]);
+                        usage.add(number(&used["prompt_tokens"]), total);
+                        usage.detail(cached, thought);
                         let choice = &data["choices"][0];
                         let reason = choice["finish_reason"].as_str();
                         if reason == Some("length") && !cut_off {
                             cut_off = true;
                             // Thinking counts against the output budget. If it used
                             // nearly all of it, more room does not help.
-                            let used = &data["usage"];
-                            let thought = used["completion_tokens_details"]["reasoning_tokens"]
-                                .as_u64()
-                                .unwrap_or(0);
-                            let total = used["completion_tokens"].as_u64().unwrap_or(0);
                             let mostly = thought > 0
                                 && thought.saturating_mul(10) >= total.saturating_mul(9);
                             let larger = RETRY_TOKENS.min(self.budget_cap());

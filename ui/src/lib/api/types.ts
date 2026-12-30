@@ -278,6 +278,13 @@ export interface StepModel {
   effort: string
   requests: number
   tokens: number
+  // These four are missing in older reviews.
+  /** Of the tokens, if the model server says so. */
+  cached_tokens?: number
+  thinking_tokens?: number
+  /** Findings that the second look added, on the last part of the review. */
+  second_look_found?: number
+  second_look_kept?: number
   files_read: number
   // Missing in older reviews.
   searches?: number

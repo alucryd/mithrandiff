@@ -18,11 +18,18 @@ pub(super) type Lines = (u64, u64);
 pub(super) const INTRO: &str = "You already reviewed this pull request. Below is its whole diff again, and each file that you know says what is new since then. Read the new lines closely, and use your tools for them and for what they can break elsewhere, also in lines and files that did not change. Do not investigate the known lines again. Only report a problem there if the new lines cause or reveal it, or if you are sure of a real defect. Files without such a note are new to you.";
 
 /// Where a file changed. Lines that are gone count as the line after them.
-fn places(file: &File) -> Vec<Lines> {
+pub(super) fn places(file: &File) -> Vec<Lines> {
     let mut found: Vec<Lines> = vec![];
     for hunk in &file.hunks {
         let mut number = hunk.start;
         for line in hunk.text.lines().skip(1) {
+            // Merged hunks keep their headers.
+            if let Some(header) = line.strip_prefix("@@ ") {
+                let start = header.split_once('+').map(|(_, rest)| rest);
+                let start = start.and_then(|s| s.split([',', ' ']).next()?.parse().ok());
+                number = start.unwrap_or(number);
+                continue;
+            }
             let sign = line.as_bytes().first();
             if matches!(sign, Some(b'+' | b'-')) {
                 match found.last_mut() {
@@ -108,6 +115,16 @@ mod tests {
         );
         assert!(said[1].as_ref().unwrap().starts_with("Nothing here"));
         assert_eq!(said[2], None);
+    }
+
+    /// The code context needs the exact lines, also after hunks were joined.
+    #[test]
+    fn joined_hunks_keep_their_line_numbers() {
+        let diff = "--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@ fn a+9\n x\n-b\n+c\n@@ -9,2 +9,3 @@ fn b\n x\n+d\n y\n";
+        let mut files = parse(diff).unwrap();
+        files[0].merge_nearby(10);
+        assert_eq!(files[0].hunks.len(), 1);
+        assert_eq!(places(&files[0]), [(2, 2), (10, 10)]);
     }
 
     /// Its findings are all suggestions, which would be thrown away.

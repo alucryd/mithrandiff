@@ -641,6 +641,32 @@ def test_shows_what_is_running(serve, clean, pages):  # noqa: F811
         running(admin)
 
 
+def test_shows_what_a_review_cost(serve, clean, pages):  # noqa: F811
+    """What was cached and thought, and whether the second look was worth it."""
+    url, app = clean
+    app.register_repo("demo", "repo")
+    review = {"walkthrough": False, "agentic_tools": True, "second_look": True}
+    options = {"publish": True, "database": url, "pages": pages, "review": review}
+    with serve(**options) as sim, rust_client(sim)() as admin:
+        sign_in(admin)
+        sim.webhook(64)
+        use(sim.call(), ("submit_review", CLEAN))
+        found = json.loads(REPLY)
+        wrong = {**found["comments"][0], "path": "nowhere.rs"}
+        found["comments"].append(wrong)
+        call = sim.call()
+        use(call, ("submit_review", json.dumps(found)))
+        status, body = call.response.get()
+        body["usage"]["prompt_tokens_details"] = {"cached_tokens": 8}
+        body["usage"]["completion_tokens_details"] = {"reasoning_tokens": 3}
+        call.response.put((status, body))
+        assert sim.result()["result"]["findings"] == 1
+        (review,) = admin.get("/api/activity/demo/repo/64").json()["reviews"]
+        (step,) = [step for step in review["steps"] if step["name"] == "review"]
+        assert (step["tokens"], step["cached_tokens"], step["thinking_tokens"]) == (30, 8, 3)
+        assert (step["second_look_found"], step["second_look_kept"]) == (2, 1)
+
+
 def test_shows_how_each_review_went(serve, clean, pages):  # noqa: F811
     url, app = clean
     app.register_repo("demo", "repo")

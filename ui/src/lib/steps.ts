@@ -35,14 +35,22 @@ export function duration(ms: number): string {
 const count = (n: number, unit: string) => `${n.toLocaleString()} ${unit}${n === 1 ? "" : "s"}`
 
 export function effortCounts(steps: StepModel[]): string {
-  const sum = (key: "requests" | "tokens" | "files_read" | "searches" | "empty") =>
-    steps.reduce((total, step) => total + (step[key] ?? 0), 0)
+  type Key =
+    | "requests" | "tokens" | "cached_tokens" | "thinking_tokens" | "files_read" | "searches"
+    | "empty" | "second_look_found" | "second_look_kept"
+  const sum = (key: Key) => steps.reduce((total, step) => total + (step[key] ?? 0), 0)
+  const parts = [
+    sum("cached_tokens") && `${sum("cached_tokens").toLocaleString()} cached`,
+    sum("thinking_tokens") && `${sum("thinking_tokens").toLocaleString()} thinking`,
+  ].filter(Boolean)
   return [
     sum("requests") && count(sum("requests"), "request"),
-    sum("tokens") && count(sum("tokens"), "token"),
+    sum("tokens") && count(sum("tokens"), "token") + (parts.length ? ` (${parts.join(", ")})` : ""),
     sum("files_read") && `${count(sum("files_read"), "file")} read`,
     sum("searches") && `${sum("searches").toLocaleString()} ${sum("searches") === 1 ? "search" : "searches"}`,
     sum("empty") && `${sum("empty").toLocaleString()} found nothing`,
+    sum("second_look_found") &&
+      `second look found ${sum("second_look_found")}, ${sum("second_look_kept")} kept`,
   ]
     .filter(Boolean)
     .join(", ")

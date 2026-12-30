@@ -44,6 +44,15 @@ pub(crate) struct Texts {
     common: Vec<String>,
 }
 
+impl Texts {
+    /// Whether this lowercase path looks like a test.
+    pub(crate) fn is_test(&self, path: &str) -> bool {
+        // The hints start at a folder, and leave out how Python names its tests.
+        let path = format!("/{path}");
+        path.contains("/test_") || self.tests.iter().any(|hint| path.contains(hint))
+    }
+}
+
 pub fn definitions() -> &'static Value {
     &DATA.tools.definitions
 }
@@ -407,7 +416,7 @@ impl Search {
             let kind = extension(path);
             score += i32::from(!kind.is_empty() && extensions.contains(&kind));
             let path = path.to_lowercase();
-            score -= i32::from(texts.tests.iter().any(|hint| path.contains(hint)));
+            score -= i32::from(texts.is_test(&path));
             let name = path.rsplit('/').next().unwrap_or_default();
             score
                 + if words.iter().any(|word| name.contains(word)) {
