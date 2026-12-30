@@ -150,3 +150,31 @@ def test_pushes_lead_to_the_same_index_as_a_rebuild(serve, repo, seed):  # noqa:
                 assert ours[table] == fresh[table], (step, table, commits)
             filled |= {table for table in TABLES if fresh[table]}
         assert filled == set(TABLES)
+
+
+def test_links_of_rust_files_come_from_their_code(serve, repo):  # noqa: F811
+    url, app, _ = repo
+    for table in TABLES.keys() - {"repos", "index_runs"}:
+        app._exec(f"DELETE FROM {table}")
+    long = f"// {'x' * 700}\n"
+    with serve(publish=True, database=url) as sim:
+        sim.files.clear()
+        # The model's answer to the long one has a link and a symbol that do not exist.
+        sim.files["my-lib/src/lib.rs"] = f"{long}pub mod cart;\nfn run() {{ cart::total(); }}\n"
+        sim.files["my-lib/src/cart.rs"] = "pub fn total() {}\n"
+        sim.files["app/src/main.rs"] = "use my_lib::cart::total;\nfn main() { total() }\n"
+        assert not push(sim, "repo", [], forced=True)
+        found = rows(app, "repo")
+        assert [row[:4] for row in found["symbols"]] == [
+            ("my-lib/src/cart.rs", "total", "function", "pub fn total()"),
+            ("my-lib/src/lib.rs", "run", "function", "fn run()"),
+        ]
+        links = [row for row in found["symbol_refs"] if not row[2].endswith("/mod.rs")]
+        assert links == [
+            ("app/src/main.rs", "main", "my-lib/src/cart.rs", "total"),
+            ("my-lib/src/lib.rs", "run", "my-lib/src/cart.rs", "total"),
+        ]
+        # A push that brings one file still knows the other crates.
+        sim.files["app/src/main.rs"] = "fn main() { my_lib::cart::total() }\n"
+        assert not push(sim, "repo", [{"modified": ["app/src/main.rs"]}])
+        assert rows(app, "repo")["symbol_refs"] == found["symbol_refs"]

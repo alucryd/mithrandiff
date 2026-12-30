@@ -16,3 +16,5 @@ regex = "1"
 minijinja = { version = "3", features = ["serde"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+tree-sitter = "0.27.3"
+tree-sitter-rust = "0.24.2"

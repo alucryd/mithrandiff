@@ -13,6 +13,7 @@ use crate::{
     store::Store,
 };
 use mithrandiff_core::{
+    calls::{Crates, correct},
     index::{
         CONVENTIONS, Scope, Source, batches, conventions, describe, descriptions, folder, folders,
         summaries, summarize,
@@ -357,6 +358,10 @@ impl Run {
             }
         }
         gone.retain(|path| known.contains_key(path));
+        let paths = known.keys().filter(|path| !gone.contains(*path));
+        let paths = paths.chain(files.iter().map(|file| &file.path));
+        let paths = paths.chain(&unread);
+        let crates = Arc::new(Crates::new(&self.repo, paths.map(String::as_str)));
         let mut touched: BTreeSet<String> = files
             .iter()
             .map(|file| &file.path)
@@ -369,14 +374,21 @@ impl Run {
         let (small, files): (Vec<_>, Vec<_>) = files.into_iter().partition(Source::is_trivial);
         let small: Vec<_> = small
             .into_iter()
-            .map(|file| (file.clone(), file.without_summary()))
+            .map(|file| {
+                let mut about = file.without_summary();
+                correct(&file, &mut about, &crates);
+                (file, about)
+            })
             .collect();
         let total = small.len() + files.len();
         self.work.total.store(total, Relaxed);
         store.save_files(repo, &small).await?;
         self.progress(small.len());
         let summarized = files.len();
-        let failed = each(batches(files), limit, |batch| self.clone().summarize(batch)).await?;
+        let failed = each(batches(files), limit, |batch| {
+            self.clone().summarize(batch, crates.clone())
+        });
+        let failed = failed.await?;
         let mut missing: BTreeMap<_, _> = failed.into_iter().flatten().collect();
         let updated = small.len() + summarized - missing.len();
         missing.extend(
@@ -475,7 +487,11 @@ impl Run {
 
     /// Store each reply at once, so that a restart does not ask again. Returns
     /// the files that are still missing, and why.
-    async fn summarize(self: Arc<Self>, batch: Vec<Source>) -> Vec<(String, String)> {
+    async fn summarize(
+        self: Arc<Self>,
+        batch: Vec<Source>,
+        crates: Arc<Crates>,
+    ) -> Vec<(String, String)> {
         let paths: Vec<_> = batch.iter().map(|file| file.path.clone()).collect();
         let all = |reason: &str| paths.iter().map(|p| (p.clone(), reason.into())).collect();
         let messages = match summarize(&batch) {
@@ -492,7 +508,11 @@ impl Run {
             .collect();
         let files: Vec<_> = batch
             .into_iter()
-            .filter_map(|file| found.remove(&file.path).map(|summary| (file, summary)))
+            .filter_map(|file| {
+                let mut about = found.remove(&file.path)?;
+                correct(&file, &mut about, &crates);
+                Some((file, about))
+            })
             .collect();
         let saved = async { self.store()?.save_files(&self.repo, &files).await };
         match saved.await {
