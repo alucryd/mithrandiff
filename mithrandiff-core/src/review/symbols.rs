@@ -49,7 +49,11 @@ static GO: LazyLock<Patterns> = LazyLock::new(|| {
 });
 static RUST: LazyLock<Patterns> = LazyLock::new(|| {
     patterns(&[
-        (r"^\s*impl(?:<[^>]*>)?\s+(?<name>\w+)", true),
+        // The type, not the trait before `for`.
+        (
+            r"^\s*(?:unsafe\s+)?impl(?:<[^>]*>)?\s+(?:[^{]*?\sfor\s+)?&?(?:\w+::)*(?<name>\w+)",
+            true,
+        ),
         (
             r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum)\s+(?<name>\w+)",
             false,

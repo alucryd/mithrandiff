@@ -164,6 +164,8 @@ pub struct Named {
     pub search: Search,
 }
 
+/// After a line that is longer than `LINE`.
+const CUT: &str = "… [line cut]";
 /// More places that are only named.
 const OTHERS: usize = 10;
 
@@ -219,6 +221,18 @@ impl Named {
                 }
             }
         }
+        let mut parts = vec![];
+        // A type starts with a capital, and a module does not matter.
+        if exact.is_empty()
+            && !alike.is_empty()
+            && let Some((owner, _)) = self.name.rsplit_once('.')
+            && owner.starts_with(char::is_uppercase)
+        {
+            parts.push(format!(
+                "[no `{plain}` found in `{owner}`; others of that name:]"
+            ));
+        }
+        let noted = parts.len();
         let found = if exact.is_empty() { alike } else { exact };
         if found.is_empty() {
             let more = match left_out {
@@ -230,7 +244,6 @@ impl Named {
                 self.name
             );
         }
-        let mut parts = vec![];
         let mut others = vec![];
         let mut left = WINDOW;
         let (mut of, mut all) = ("", vec![]);
@@ -240,11 +253,12 @@ impl Named {
             }
             let mut end = symbol.end.min(all.len());
             let mut part = excerpt(path, &all, symbol.start, end, "", &symbol);
-            if parts.is_empty() && part.chars().count() > left {
+            if parts.len() == noted && part.chars().count() > left {
                 let mut size = 0;
                 let fits = all[symbol.start - 1..end].iter().take_while(|line| {
-                    // With the line number.
-                    size += line.chars().count().min(LINE) + 8;
+                    // With the line number, and the mark of a cut line.
+                    let long = line.chars().count();
+                    size += long.min(LINE) + 8 + if long > LINE { CUT.chars().count() } else { 0 };
                     size <= left
                 });
                 end = symbol.start + fits.count() - 1;
@@ -257,7 +271,7 @@ impl Named {
                 left = 0;
             }
             let size = part.chars().count();
-            if parts.is_empty() || size <= left {
+            if parts.len() == noted || size <= left {
                 left = left.saturating_sub(size);
                 parts.push(part);
             } else {
@@ -450,7 +464,7 @@ fn excerpt(
     let lines = all[start - 1..end].iter().enumerate();
     let lines = lines.map(|(i, line)| {
         let (text, long) = cut(line, LINE);
-        let more = if long { "… [line cut]" } else { "" };
+        let more = if long { CUT } else { "" };
         format!("{:>5}  {text}{more}", start + i)
     });
     let lines = lines.collect::<Vec<_>>().join("\n");
@@ -546,6 +560,23 @@ mod tests {
         let named = Named::new(&json!({"name":"long"})).unwrap();
         let cut = named.read([("a.rs", Some(long.as_str()))], 0);
         assert!(cut.chars().count() < WINDOW + 200 && cut.contains("[cut: it ends at line 2002;"));
+
+        let other = read("Other.add");
+        assert!(other.starts_with("[no `add` found in `Other`; others of that name:]\n\n`a.rs`"));
+
+        // Lines that are cut take more room than they seem to.
+        let wide = format!(
+            "fn wide() {{\n{}}}\n",
+            format!("{}\n", "x".repeat(300)).repeat(47)
+        );
+        let named = Named::new(&json!({"name":"wide"})).unwrap();
+        let cut = named.read([("a.rs", Some(wide.as_str()))], 0);
+        assert!(cut.contains("[cut: it ends at line 49; call read_file with start_line=4"));
+
+        let source = "impl<T> fmt::Display for shop::Cart<T> {\n    fn fmt() {\n    }\n}\n";
+        let named = Named::new(&json!({"name":"Cart.fmt"})).unwrap();
+        let found = named.read([("a.rs", Some(source))], 0);
+        assert!(found.starts_with("`a.rs` lines 2-3, `Cart.fmt`:"));
 
         let source = format!(
             "pub trait Open {{\n    fn open(&self) {{\n        \"{}\";\n    }}\n}}\n",
