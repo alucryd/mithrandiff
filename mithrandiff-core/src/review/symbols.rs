@@ -2,7 +2,7 @@
 use super::packages::regex;
 use regex::Regex;
 use serde::Serialize;
-use std::{collections::HashMap, sync::LazyLock};
+use std::sync::LazyLock;
 use tree_sitter::{Node, Parser, Tree};
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -131,9 +131,7 @@ fn brace_end(lines: &[&str], start: usize) -> usize {
 
 /// A function or type that the parser found.
 struct Item<'a> {
-    name: &'a str,
-    /// The line after it.
-    end: usize,
+    symbol: Symbol<'a>,
     /// Whether to look for others inside.
     inside: bool,
 }
@@ -190,15 +188,16 @@ fn blank(text: &mut [u8]) {
         .for_each(|byte| *byte = b' ');
 }
 
-/// The functions and types of Rust code outside macros, or of a script, by their first line.
-fn items<'a>(source: &'a str, language: &str) -> HashMap<usize, Item<'a>> {
-    let mut found = HashMap::new();
+/// The functions and types of Rust code outside macros, or of a script, in order.
+fn items<'a>(source: &'a str, language: &str) -> Vec<Item<'a>> {
+    let mut found = vec![];
     let Some(tree) = parse(source, language) else {
         return found;
     };
     let is_script = language != "rust";
-    let mut nodes = vec![tree.root_node()];
-    while let Some(node) = nodes.pop() {
+    // With the type around each.
+    let mut nodes = vec![(tree.root_node(), "")];
+    while let Some((node, owner)) = nodes.pop() {
         let name = match node.kind() {
             "function_item"
             | "function_signature_item"
@@ -235,20 +234,27 @@ fn items<'a>(source: &'a str, language: &str) -> HashMap<usize, Item<'a>> {
             node.kind(),
             "trait_item" | "impl_item" | "class_declaration" | "abstract_class_declaration"
         );
-        let is_item = name.is_some();
-        if let Some(name) = name.and_then(|name| source.get(name.byte_range())) {
-            let end = node.end_position().row + 1;
-            let item = Item { name, end, inside };
-            found.entry(node.start_position().row).or_insert(item);
+        let name = name.and_then(|name| source.get(name.byte_range()));
+        if let Some(name) = name {
+            let symbol = Symbol {
+                name,
+                owner,
+                start: node.start_position().row + 1,
+                end: node.end_position().row + 1,
+            };
+            found.push(Item { symbol, inside });
         }
         let body = match node.kind() {
             "source_file" => Some(node),
             "mod_item" | "trait_item" | "impl_item" => node.child_by_field_name("body"),
-            _ => (is_script && (inside || !is_item)).then_some(node),
+            _ => (is_script && (inside || name.is_none())).then_some(node),
         };
         if let Some(body) = body {
             let first = nodes.len();
-            nodes.extend(body.named_children(&mut body.walk()));
+            let owner = name.filter(|_| inside).unwrap_or(owner);
+            let mut cursor = body.walk();
+            let inner = body.named_children(&mut cursor);
+            nodes.extend(inner.map(|node| (node, owner)));
             nodes[first..].reverse();
         }
     }
@@ -287,30 +293,33 @@ pub fn symbols<'a>(source: &'a str, language: &str) -> Vec<Symbol<'a>> {
     };
     let items = match language {
         "rust" | "typescript" | "javascript" => items(source, language),
-        _ => HashMap::new(),
+        _ => vec![],
     };
+    let mut items = items.into_iter().peekable();
+    // The line after the last function that the parser found.
+    let mut covered = 0;
     let mut found = vec![];
     // Types around the current line, with the line after each.
     let mut around: Vec<(&str, usize)> = vec![];
     let mut at = 0;
     while at < lines.len() {
         while around.pop_if(|(_, end)| *end <= at).is_some() {}
-        let owner = around.last().map_or("", |(name, _)| name);
-        if let Some(&Item { name, end, inside }) = items.get(&at) {
-            found.push(Symbol {
-                name,
-                owner,
-                start: at + 1,
-                end,
-            });
+        // One line can have several.
+        while let Some(Item { symbol, inside }) = items.next_if(|item| item.symbol.start <= at + 1)
+        {
             if inside {
-                around.push((name, end));
-                at += 1;
+                around.push((symbol.name, symbol.end));
+                covered = covered.max(at + 1);
             } else {
-                at = end;
+                covered = covered.max(symbol.end);
             }
+            found.push(symbol);
+        }
+        if at < covered {
+            at += 1;
             continue;
         }
+        let owner = around.last().map_or("", |(name, _)| name);
         let matched = patterns
             .iter()
             .find_map(|(p, inside)| Some((p.captures(lines[at])?, *inside)));
@@ -400,6 +409,17 @@ const cast = <T,>(a: T) => a
             ("", "Shop", 12, 14),
             ("", "help", 16, 17),
             ("", "cast", 19, 19),
+        ];
+        assert_eq!(found, expected);
+        let source = "class A { a() {} } function b() {\n} class C { c() {} }";
+        let found = symbols(source, "javascript");
+        let found: Vec<_> = found.iter().map(|s| (s.owner, s.name, s.start)).collect();
+        let expected = [
+            ("", "A", 1),
+            ("A", "a", 1),
+            ("", "b", 1),
+            ("", "C", 2),
+            ("C", "c", 2),
         ];
         assert_eq!(found, expected);
         // Other languages are found by their braces.

@@ -228,9 +228,10 @@ impl Named {
                         && match owner {
                             Some("") => types.contains("") && can_be,
                             // Not in another type of this file.
-                            Some("Self" | "self" | "this") => {
-                                inner.is_some_and(|s| s.owner.is_empty() || types.contains(s.owner))
-                            }
+                            Some("Self" | "self" | "this") => inner.is_some_and(|s| {
+                                let own = if s.owner.is_empty() { s.name } else { s.owner };
+                                types.contains(own)
+                            }),
                             Some(owner) => owner == of,
                             None => false,
                         };
@@ -413,6 +414,12 @@ mod tests {
         );
         assert!(ask(&files[2..3], "open", None).contains("Used at:\nc.py:2:"));
         assert_eq!(ask(&files[3..], "open", None), "[no use of `open` found.]");
+        // `this` is not where a function is.
+        let method = [(
+            "a.ts",
+            "function open() {}\nfunction a(this: A) {\n  this.open()\n}\n",
+        )];
+        assert!(!ask(&method, "open", None).contains("Used at"));
         // A method of a script, and two of one type.
         let files = [
             (

@@ -516,6 +516,7 @@ impl<'a> File<'a> {
         while at < tokens.len() {
             let start = at;
             at += 1;
+            self.found.line = tokens[start].line;
             if matches!(tokens[start].kind, "string_literal" | "string_content") {
                 self.found.query(from, tokens[start].text);
             }
@@ -956,6 +957,22 @@ mod tests {
                 "f src/m/type.rs go",
             ]
         );
+    }
+
+    #[test]
+    fn knows_the_line_of_each_use() {
+        let file = Source {
+            path: "src/m.rs".into(),
+            content: "pub use crate::a::b;\nfn f() {\n    b();\n    \"SELECT 1 FROM carts\";\n}\n"
+                .into(),
+        };
+        let found = places(&file, &Crates::new("whole", ["src/a.rs"]));
+        let lines = |name: &str| -> BTreeSet<_> {
+            let own = found.iter().filter(|(_, _, to, _)| to == name);
+            own.map(|(from, _, _, line)| (&**from, *line)).collect()
+        };
+        assert_eq!(lines("b"), [("b", 0), ("f", 3)].into());
+        assert_eq!(lines("carts"), [("f", 4)].into());
     }
 
     #[test]
