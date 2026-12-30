@@ -104,9 +104,8 @@ fn description(body: &str) -> String {
     paragraphs.join(" ")
 }
 
-fn render(file: &FileIssues, content: &str) -> String {
-    let issues: Vec<_> = file
-        .issues
+fn render(path: &str, issues: &[Issue], content: &str) -> String {
+    let issues: Vec<_> = issues
         .iter()
         .enumerate()
         .map(|(i, issue)| {
@@ -130,13 +129,13 @@ fn render(file: &FileIssues, content: &str) -> String {
         .collect();
     redact(&format!(
         "File: {}\n```\n{content}\n```\n\nIssues to verify in this file:\n{}",
-        file.path,
+        path,
         issues.join("\n")
     ))
 }
 
-/// Pack files into sequential requests. A file too large even for windows
-/// around its issues is left out, so its threads stay open.
+/// Pack files into sequential requests, with the issues of one file in several if needed.
+/// An issue too large even with a window around it is left out, so its thread stays open.
 pub fn requests(
     files: &[FileIssues],
     context_tokens: usize,
@@ -144,22 +143,27 @@ pub fn requests(
 ) -> Vec<Request> {
     let limit = context_tokens.saturating_sub(2000);
     let mut batches: Vec<(Vec<String>, usize, BTreeSet<String>)> = vec![];
-    for file in files {
+    let mut open: Vec<_> = files.iter().rev().map(|f| (f, &f.issues[..])).collect();
+    while let Some((file, issues)) = open.pop() {
         let lines: Vec<_> = file.content.lines().collect();
-        let located = file.issues.iter().all(|i| i.line > 0);
+        let located = issues.iter().all(|i| i.line > 0);
         let mut text = if lines.len() <= FULL_FILE_LINES || !located {
-            render(file, &numbered(&lines, 0, lines.len()))
+            render(&file.path, issues, &numbered(&lines, 0, lines.len()))
         } else {
-            render(file, &sections(&lines, &file.issues))
+            render(&file.path, issues, &sections(&lines, issues))
         };
         if count(&text) > limit && located {
-            text = render(file, &sections(&lines, &file.issues));
+            text = render(&file.path, issues, &sections(&lines, issues));
         }
         let size = count(&text);
         if size > limit {
+            if issues.len() > 1 {
+                let (first, rest) = issues.split_at(issues.len() / 2);
+                open.extend([(file, rest), (file, first)]);
+            }
             continue;
         }
-        let ids = file.issues.iter().map(|i| i.id.clone());
+        let ids = issues.iter().map(|i| i.id.clone());
         match batches.last_mut() {
             Some((texts, used, known)) if *used + size <= limit => {
                 texts.push(text);
@@ -270,6 +274,14 @@ mod tests {
         let calls = requests(&files, 5000, |s| s.chars().count() / 4);
         let text = &calls[0].messages[1].content;
         assert!(!text.contains("2000| code 2000") && text.ends_with("Example"));
+        // Several requests if the issues do not fit in one, without one that never fits.
+        let mut files = [file("a", 2000, &[1, 200, 300, 400])];
+        for (issue, words) in files[0].issues.iter_mut().zip([10, 1000, 1000, 9000]) {
+            issue.body += &" word".repeat(words);
+        }
+        let calls = requests(&files, 4000, |s| s.chars().count() / 4);
+        let ids: Vec<Vec<_>> = calls.iter().map(|c| c.ids.iter().collect()).collect();
+        assert_eq!(ids, [vec!["a:1", "a:200"], vec!["a:300"]]);
     }
 
     #[test]

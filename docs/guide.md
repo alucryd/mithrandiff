@@ -312,7 +312,7 @@ to disable it.
 - `thread_resolution` in the JSON output counts checked, fixed and resolved
   threads and failed requests. Without `--publish` nothing is resolved, so use
   `fixed` to judge the model first.
-- Threads stay open if the file is deleted, renamed, unreadable or too large, if
+- Threads stay open if the file is deleted, renamed or unreadable, if a finding does not fit, if
   the model's answer is unusable, or if the head commit changed meanwhile.
 - Only comments by the bot account with Mithrandiff's severity badge are considered.
 
