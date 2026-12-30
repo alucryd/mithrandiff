@@ -142,7 +142,11 @@ impl Usage {
                 _ => return,
             }
             // Only messages start like this, never code.
-            step.empty += usize::from(answer.starts_with('['));
+            if let Some(reason) = answer.strip_prefix('[') {
+                step.empty += 1;
+                let reason = reason.strip_suffix(']').unwrap_or(reason);
+                step.notes.push(reason.chars().take(300).collect());
+            }
         });
     }
 

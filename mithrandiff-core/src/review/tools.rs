@@ -332,9 +332,12 @@ impl Search {
             format!("[invalid regex `{pattern}`: it must be valid and without look-around or backreferences]")
         })?;
         let glob = match args["path_glob"].as_str().filter(|s| !s.is_empty()) {
-            Some(glob) => Some(
-                globs(&[glob.to_owned()]).map_err(|_| format!("[invalid `path_glob` `{glob}`]"))?,
-            ),
+            Some(glob) => {
+                // Without a folder, it means a file name in any folder.
+                let anywhere = if glob.contains('/') { "" } else { "**/" };
+                let found = globs(&[format!("{anywhere}{glob}")]);
+                Some(found.map_err(|_| format!("[invalid `path_glob` `{glob}`]"))?)
+            }
             None => None,
         };
         Ok(Self {
@@ -355,9 +358,30 @@ impl Search {
             .filter(|p| self.wants(p) && self.regex.is_match(p));
         let found: Vec<_> = found.take(HITS).map(|p| format!("- `{p}`")).collect();
         if found.is_empty() {
-            return format!("[no path matches for `{}`]", self.pattern);
+            return format!(
+                "[no path matches for `{}`; `path_only` looks at file names only, leave it out to search their content]",
+                self.pattern
+            );
         }
         format!("Path matches:\n{}", found.join("\n"))
+    }
+
+    /// Tells the model why there is no file to search, if that is so.
+    pub fn nowhere(&self, tree: &BTreeSet<String>) -> Option<String> {
+        let wanted: Vec<_> = tree.iter().filter(|p| self.wants(p)).collect();
+        if wanted.iter().any(|p| searchable(p)) {
+            return None;
+        }
+        let some: Vec<_> = wanted.iter().take(5).map(|p| format!("`{p}`")).collect();
+        let why = if some.is_empty() {
+            "no file matches `path_glob`".into()
+        } else {
+            format!("searches skip {}, use `read_file` instead", some.join(", "))
+        };
+        Some(format!(
+            "[no content matches for `{}`: {why}]",
+            self.pattern
+        ))
     }
 
     /// The files to search, the most likely ones first: named like the pattern,
