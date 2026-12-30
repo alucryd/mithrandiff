@@ -187,6 +187,8 @@ struct Found {
     used: BTreeSet<(String, String, String)>,
     /// Files that an import can mean.
     imported: BTreeSet<String>,
+    /// Files with something it uses under a name that they may not have.
+    open: BTreeSet<String>,
     /// Last part of the imports from an unknown place.
     unknown: HashSet<String>,
 }
@@ -724,8 +726,10 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
     about.symbols = symbols.into_values().collect();
     let kept = std::mem::take(&mut about.calls).into_iter();
     let kept = kept.map(|(from, path, to)| (last(&from), path, last(&to)));
-    let kept =
-        kept.filter(|(from, _, to)| found.methods.contains(to) && found.defined.contains_key(from));
+    let kept = kept.filter(|(from, path, to)| {
+        (found.methods.contains(to) || found.open.contains(path))
+            && found.defined.contains_key(from)
+    });
     about.calls = kept.collect();
     // The model knows which of the files it can be exists, but also invents some.
     about.imports.retain(|path| {
@@ -1111,6 +1115,42 @@ mod tests {
         // One from here, and one that can be a package of this repository.
         let real = ["packages/kit/index.ts", "ui/src/lib/api.ts"].map(String::from);
         assert_eq!(about.imports, real.into());
+        let code = r#"
+            import wrong, { value, max } from "./x"
+            import * as save from "./tools"
+            import { a } from "@/lib/../../out"
+            import { b } from "@/lib/../../../../out"
+            export /* é */ default () => { a(b); save.save(); }
+            function App() { { var value = 1 } value(); wrong() }
+            function pick(x) { switch (x) { case 1: const max = 1; return max } }"#;
+        let about = script("ui/src/x/a.ts", code);
+        assert_eq!(
+            short(&about, ".ts"),
+            [
+                "App ui/src/x/x.ts wrong",
+                "default ui/out.ts a",
+                "default ui/src/x/tools.ts save",
+            ]
+        );
+        // What the model says of a default import stays.
+        let mut about = Summary {
+            calls: [("f".into(), "ui/x.ts".into(), "Page".into())].into(),
+            ..Summary::default()
+        };
+        let calls = about.calls.clone();
+        let file = Source {
+            path: "ui/a.ts".into(),
+            content: "import render from './x'\nfunction f() {}".into(),
+        };
+        correct(&file, &mut about, &Crates::new("me/whole", ["ui/a.ts"]));
+        assert_eq!(about.calls, calls);
+        // Without a file that it can mean, it is unknown.
+        let mut about = Summary {
+            imports: ["ui/x.mjs".into()].into(),
+            ..Summary::default()
+        };
+        correct(&file, &mut about, &Crates::new("me/whole", ["ui/x.mjs"]));
+        assert_eq!(about.imports.len(), 1);
         // Not read, so nothing changes.
         for code in ["const a = require('./a')", "function {"] {
             assert_eq!(script("ui/a.js", code).calls.len(), 3);
@@ -1188,6 +1228,31 @@ if __name__ == "__main__":
         // A package passes on what it imports.
         let about = script("pkg/shop/__init__.py", "from .cart import add as plus");
         assert_eq!(short(&about, ".py"), ["plus pkg/shop/cart.py add"]);
+
+        let code = r#"
+from .a import value, other, late
+from .c import size
+size = 1
+def f(x=value):
+    from .b import value
+    return value
+def g():
+    global other
+    other(size)
+    other = 1
+match 1:
+    case 1:
+        def h(): late()
+"#;
+        assert_eq!(
+            short(&script("pkg/x.py", code), ".py"),
+            [
+                "f pkg/a.py value",
+                "f pkg/b.py value",
+                "g pkg/a.py other",
+                "h pkg/a.py late",
+            ]
+        );
     }
 
     #[test]

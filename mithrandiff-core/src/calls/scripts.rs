@@ -48,6 +48,19 @@ fn join(folder: &str, path: &str) -> String {
     }
 }
 
+/// A path from this folder, or None if it leaves the repository.
+fn resolved(folder: &str, path: &str) -> Option<String> {
+    let mut parts: Vec<_> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()?),
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 /// The folders around a file, the closest first.
 fn folders(path: &str) -> impl Iterator<Item = &str> {
     fn up<'a>(path: &&'a str) -> Option<&'a str> {
@@ -198,27 +211,20 @@ impl<'a> File<'a> {
             return Some(join(&base, &path));
         }
         if name.starts_with('.') {
-            let mut parts: Vec<_> = folder.split('/').filter(|part| !part.is_empty()).collect();
-            for part in name.split('/') {
-                match part {
-                    "" | "." => {}
-                    ".." => drop(parts.pop()?),
-                    part => parts.push(part),
-                }
-            }
-            return Some(parts.join("/"));
+            return resolved(folder, name);
         }
         // shortcut: the usual alias of the source folder, read tsconfig.json for others.
         let path = name.strip_prefix("@/").or(name.strip_prefix("~/"))?;
         let first = path.split('/').next()?;
         let mut bases = folders(self.path).flat_map(|f| [join(f, "src"), f.to_owned()]);
         let base = bases.find(|base| self.crates.modules.contains(&join(base, first)))?;
-        Some(join(&base, path))
+        resolved(&base, path)
     }
 
     /// A module that an import names.
     fn reach(&mut self, name: &str) -> Option<String> {
         let module = self.module(name);
+        let module = module.filter(|module| !self.files(module).is_empty());
         match &module {
             Some(module) => self.found.imported.extend(self.files(module)),
             None => {
@@ -255,9 +261,9 @@ impl<'a> File<'a> {
         let clause = clause.iter().find(|node| node.kind() == "import_clause");
         for part in clause.map(|node| children(*node)).unwrap_or_default() {
             match part.kind() {
-                // The name of a default export is usually the same.
                 "identifier" => {
                     let name = self.text(part);
+                    self.default(module.as_ref());
                     self.bind(scope, name, import(vec![name.into()]));
                 }
                 "namespace_import" => {
@@ -271,12 +277,24 @@ impl<'a> File<'a> {
                             continue;
                         };
                         let alias = self.field(one, "alias").unwrap_or(name);
-                        let name = if name == "default" { alias } else { name };
+                        let name = if name == "default" {
+                            self.default(module.as_ref());
+                            alias
+                        } else {
+                            name
+                        };
                         self.bind(scope, alias, import(vec![name.into()]));
                     }
                 }
             }
         }
+    }
+
+    /// The name of a default export is usually the one it is imported as. The model may
+    /// know another one.
+    fn default(&mut self, module: Option<&String>) {
+        let files = module.map(|module| self.files(module));
+        self.found.open.extend(files.into_iter().flatten());
     }
 
     fn python_import(&mut self, node: Node<'a>, scope: &mut Scope<'a>) {
@@ -327,7 +345,11 @@ impl<'a> File<'a> {
         } else if !is_comprehension(node)
             && !matches!(
                 node.kind(),
-                "statement_block" | "for_statement" | "for_in_statement" | "catch_clause"
+                "statement_block"
+                    | "switch_body"
+                    | "for_statement"
+                    | "for_in_statement"
+                    | "catch_clause"
             )
             || self.python && node.kind() == "for_statement"
         {
@@ -335,20 +357,25 @@ impl<'a> File<'a> {
         }
         let mut open = match node.kind() {
             // Names hold for the whole function.
-            "function_definition" => node.child_by_field_name("body").into_iter().collect(),
-            _ if is_function(node) => vec![],
+            _ if is_function(node) => node.child_by_field_name("body").into_iter().collect(),
             _ => children(node),
         };
         patterns.extend(node.child_by_field_name("left").filter(|_| !self.python));
         if node.kind() == "catch_clause" {
             patterns.extend(node.child_by_field_name("parameter"));
         }
+        // Of a function in a script, only `var` holds for all of it.
+        let all = is_function(node);
+        let mut outer = vec![];
         while let Some(node) = open.pop() {
             match node.kind() {
+                kind if all && !self.python && kind != "variable_declaration" => {}
                 "import_statement" | "import_from_statement" => {
                     self.import(node, &mut scope);
                     continue;
                 }
+                "global_statement" | "nonlocal_statement" => outer.extend(names(node)),
+                "switch_case" | "switch_default" => open.extend(children(node)),
                 "assignment" | "for_statement" | "for_in_clause" => {
                     patterns.extend(node.child_by_field_name("left"));
                 }
@@ -370,12 +397,15 @@ impl<'a> File<'a> {
                 _ => {}
             }
             let inner = is_function(node) || is_comprehension(node);
-            if self.python && !inner && node.kind() != "class_definition" {
+            if (self.python || all) && !inner && node.kind() != "class_definition" {
                 open.extend(children(node));
             }
         }
         for name in patterns.into_iter().flat_map(names) {
             scope.entry(self.text(name)).or_insert(None);
+        }
+        for name in outer {
+            scope.remove(self.text(name));
         }
         Some(scope)
     }
@@ -399,9 +429,13 @@ impl<'a> File<'a> {
         Ok(parts)
     }
 
+    fn known(&self, name: &str) -> Option<&Import> {
+        let scope = self.scopes.iter().rev();
+        scope.filter_map(|scope| scope.get(name)).next()?.as_ref()
+    }
+
     fn name_used(&mut self, from: &str, chain: &[&'a str]) {
-        let known = self.scopes.iter().rev().find_map(|s| s.get(chain[0]));
-        if let Some(Some(import)) = known.cloned() {
+        if let Some(import) = self.known(chain[0]).cloned() {
             self.uses(from, &import, &chain[1..]);
         }
     }
@@ -437,7 +471,14 @@ impl<'a> File<'a> {
                     if let Some(called) = node.child_by_field_name("function") {
                         let name = self.field(called, "attribute");
                         let name = name.or_else(|| self.field(called, "property"));
-                        self.found.methods.extend(name.map(Into::into));
+                        // Such as `tools.max()` after `import * as tools`.
+                        let known = self.chain(called).is_ok_and(|chain| {
+                            let import = self.known(chain[0]);
+                            chain.len() == 2 && import.is_some_and(|i| i.names.is_empty())
+                        });
+                        self.found
+                            .methods
+                            .extend(name.filter(|_| !known).map(Into::into));
                         let list = node.child_by_field_name("arguments").map(children);
                         let path = list.and_then(|list| list.first().copied());
                         if let Some(path) = path.filter(|_| called.kind() == "import") {
@@ -449,12 +490,19 @@ impl<'a> File<'a> {
             }
             if let Some(scope) = self.scope(node) {
                 self.scopes.push(scope);
+                // Python reads these before it calls the function.
+                let given = node.child_by_field_name("parameters");
+                let given = given.filter(|_| self.python).map(children);
+                let values = given.into_iter().flatten();
+                let values = values.filter_map(|one| one.child_by_field_name("value"));
+                open.extend(values.map(Step::Enter));
                 open.push(Step::Leave);
             }
             let name = node.child_by_field_name("name").map(|node| node.id());
             let named = matches!(node.kind(), "function_definition" | "class_definition");
             let inner = children(node).into_iter();
             let inner = inner.filter(|child| !named || Some(child.id()) != name);
+            let inner = inner.filter(|child| !child.kind().ends_with("parameters") || !self.python);
             open.extend(inner.map(Step::Enter));
         }
     }
@@ -562,6 +610,10 @@ impl<'a> File<'a> {
                         for name in left.into_iter().flat_map(names) {
                             let end = head(set, "right");
                             let name = self.text(name);
+                            // Not in a block, as after `try: import a`.
+                            if block == root && imports.contains_key(name) {
+                                imports.insert(name, None);
+                            }
                             self.define(name, "constant", public(name), (set.start_byte(), end));
                             items.push(Item {
                                 name,
@@ -624,10 +676,7 @@ impl<'a> File<'a> {
                             "default",
                             "constant",
                             true,
-                            (
-                                node.start_byte(),
-                                node.start_byte() + "export default".len(),
-                            ),
+                            (node.start_byte(), code.start_byte()),
                         );
                         items.push(Item {
                             name: "default",
