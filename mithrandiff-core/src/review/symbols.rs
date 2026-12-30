@@ -200,6 +200,7 @@ fn items<'a>(source: &'a str, language: &str) -> Vec<Item<'a>> {
     // With the type around each.
     let mut nodes = vec![(tree.root_node(), "")];
     while let Some((node, owner)) = nodes.pop() {
+        let mut is_class = false;
         let name = match node.kind() {
             "function_item"
             | "function_signature_item"
@@ -219,28 +220,30 @@ fn items<'a>(source: &'a str, language: &str) -> Vec<Item<'a>> {
             | "method_definition"
             | "method_signature"
             | "abstract_method_signature" => node.child_by_field_name("name"),
-            // As in `const add = () => {}`.
+            // As in `const add = () => {}` or `const Cart = class {}`.
             "variable_declarator" | "public_field_definition" => {
                 let value = node.child_by_field_name("value").map(|value| value.kind());
+                is_class = value == Some("class");
                 let functions = [
                     "arrow_function",
                     "function_expression",
                     "generator_function",
                 ];
                 value
-                    .filter(|kind| functions.contains(kind))
+                    .filter(|kind| is_class || functions.contains(kind))
                     .and_then(|_| node.child_by_field_name("name"))
             }
             _ => None,
         };
-        let inside = matches!(
-            node.kind(),
-            "trait_item"
-                | "impl_item"
-                | "class_declaration"
-                | "abstract_class_declaration"
-                | "interface_declaration"
-        );
+        let inside = is_class
+            || matches!(
+                node.kind(),
+                "trait_item"
+                    | "impl_item"
+                    | "class_declaration"
+                    | "abstract_class_declaration"
+                    | "interface_declaration"
+            );
         let name = name.and_then(|name| source.get(name.byte_range()));
         if let Some(name) = name {
             let symbol = Symbol {
@@ -260,7 +263,7 @@ fn items<'a>(source: &'a str, language: &str) -> Vec<Item<'a>> {
             let first = nodes.len();
             let owner = match node.kind() {
                 // The functions in it belong to what holds it, as in `const api = {}`.
-                "object" => {
+                "object" | "class" => {
                     let holder = node.parent();
                     let field = |name| holder.and_then(|holder| holder.child_by_field_name(name));
                     let name = field("name").or_else(|| field("key"));
@@ -444,6 +447,10 @@ const cast = <T,>(a: T) => a
         let found = symbols(source, "javascript");
         let found: Vec<_> = found.iter().map(|s| (s.owner, s.name)).collect();
         assert_eq!(found, [("api", "open"), ("b", "c"), ("object", "d")]);
+        let source = "const Cart = class { add() {} }\nuse(class { b() {} })";
+        let found = symbols(source, "typescript");
+        let found: Vec<_> = found.iter().map(|s| (s.owner, s.name)).collect();
+        assert_eq!(found, [("", "Cart"), ("Cart", "add"), ("object", "b")]);
         // Other languages are found by their braces.
         let source = "function f(a = \"{\") {\n  '\"'; {\"\\\"}\"}\n}\nfunction g() {}\n";
         let found = symbols(source, "php");
