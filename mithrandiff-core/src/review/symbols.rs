@@ -190,6 +190,14 @@ fn blank(text: &mut [u8]) {
         .for_each(|byte| *byte = b' ');
 }
 
+/// What is around a value of a script without changing it, as in `({}) as const`.
+fn is_wrapper(node: &Node) -> bool {
+    matches!(
+        node.kind(),
+        "parenthesized_expression" | "as_expression" | "satisfies_expression"
+    )
+}
+
 /// The functions and types of Rust code outside macros, or of a script, in order.
 fn items<'a>(source: &'a str, language: &str) -> Vec<Item<'a>> {
     let mut found = vec![];
@@ -222,7 +230,11 @@ fn items<'a>(source: &'a str, language: &str) -> Vec<Item<'a>> {
             | "abstract_method_signature" => node.child_by_field_name("name"),
             // As in `const add = () => {}` or `const Cart = class {}`.
             "variable_declarator" | "public_field_definition" => {
-                let value = node.child_by_field_name("value").map(|value| value.kind());
+                let mut value = node.child_by_field_name("value");
+                while let Some(outer) = value.filter(is_wrapper) {
+                    value = outer.named_child(0);
+                }
+                let value = value.map(|value| value.kind());
                 is_class = value == Some("class");
                 let functions = [
                     "arrow_function",
@@ -264,7 +276,10 @@ fn items<'a>(source: &'a str, language: &str) -> Vec<Item<'a>> {
             let owner = match node.kind() {
                 // The functions in it belong to what holds it, as in `const api = {}`.
                 "object" | "class" => {
-                    let holder = node.parent();
+                    let mut holder = node.parent();
+                    while let Some(wrapper) = holder.filter(is_wrapper) {
+                        holder = wrapper.parent();
+                    }
                     let field = |name| holder.and_then(|holder| holder.child_by_field_name(name));
                     let name = field("name").or_else(|| field("key"));
                     let name = name.and_then(|name| source.get(name.byte_range()));
@@ -451,6 +466,12 @@ const cast = <T,>(a: T) => a
         let found = symbols(source, "typescript");
         let found: Vec<_> = found.iter().map(|s| (s.owner, s.name)).collect();
         assert_eq!(found, [("", "Cart"), ("Cart", "add"), ("object", "b")]);
+        let source = "const A = (class { a() {} });\nconst f = ((function () {}));
+            const b = ({ c() {} }) as const;\nconst d = { e() {} } satisfies D;";
+        let found = symbols(source, "typescript");
+        let found: Vec<_> = found.iter().map(|s| (s.owner, s.name)).collect();
+        let expected = [("", "A"), ("A", "a"), ("", "f"), ("b", "c"), ("d", "e")];
+        assert_eq!(found, expected);
         // Other languages are found by their braces.
         let source = "function f(a = \"{\") {\n  '\"'; {\"\\\"}\"}\n}\nfunction g() {}\n";
         let found = symbols(source, "php");
