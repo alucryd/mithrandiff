@@ -172,6 +172,12 @@ pub(super) fn code_only(source: &str, language: &str) -> String {
     let mut bytes = source.as_bytes().to_vec();
     let mut nodes = vec![tree.root_node()];
     while let Some(node) = nodes.pop() {
+        if let Some(name) = node
+            .child_by_field_name("name")
+            .filter(|_| is_type_literal(&node))
+        {
+            blank(&mut bytes[name.byte_range()]);
+        }
         match node.kind() {
             "comment" | "line_comment" | "block_comment" | "string_literal"
             | "raw_string_literal" | "string_content" | "string_fragment" | "regex_pattern"
@@ -194,8 +200,16 @@ fn blank(text: &mut [u8]) {
 fn is_wrapper(node: &Node) -> bool {
     matches!(
         node.kind(),
-        "parenthesized_expression" | "as_expression" | "satisfies_expression"
+        "parenthesized_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
     )
+}
+
+/// Whether this only says what a value has, as in `api as { open(): void }`.
+fn is_type_literal(node: &Node) -> bool {
+    node.kind() == "method_signature" && node.parent().is_some_and(|n| n.kind() == "object_type")
 }
 
 /// The functions and types of Rust code outside macros, or of a script, in order.
@@ -210,6 +224,7 @@ fn items<'a>(source: &'a str, language: &str) -> Vec<Item<'a>> {
     while let Some((node, owner)) = nodes.pop() {
         let mut is_class = false;
         let name = match node.kind() {
+            _ if is_type_literal(&node) => None,
             "function_item"
             | "function_signature_item"
             | "struct_item"
@@ -467,10 +482,19 @@ const cast = <T,>(a: T) => a
         let found: Vec<_> = found.iter().map(|s| (s.owner, s.name)).collect();
         assert_eq!(found, [("", "Cart"), ("Cart", "add"), ("object", "b")]);
         let source = "const A = (class { a() {} });\nconst f = ((function () {}));
-            const b = ({ c() {} }) as const;\nconst d = { e() {} } satisfies D;";
+            const b = ({ c() {} }) as const;\nconst d = { e() {} } satisfies D;
+            const g = (class { h() {} })! as { h(): void };\nuse(x as { i(): void });";
         let found = symbols(source, "typescript");
         let found: Vec<_> = found.iter().map(|s| (s.owner, s.name)).collect();
-        let expected = [("", "A"), ("A", "a"), ("", "f"), ("b", "c"), ("d", "e")];
+        let expected = [
+            ("", "A"),
+            ("A", "a"),
+            ("", "f"),
+            ("b", "c"),
+            ("d", "e"),
+            ("", "g"),
+            ("g", "h"),
+        ];
         assert_eq!(found, expected);
         // Other languages are found by their braces.
         let source = "function f(a = \"{\") {\n  '\"'; {\"\\\"}\"}\n}\nfunction g() {}\n";
@@ -495,6 +519,7 @@ const cast = <T,>(a: T) => a
             ),
             ("javascript", "x = <b c={a}>a</b>", "x = <b c={a}> </b>"),
             ("typescript", "x = <a>'a'", "x = <a>' '"),
+            ("typescript", "x as { a(): a }", "x as {  (): a }"),
             (
                 "python",
                 "def f(b: 'a'): f'a {a}' # a",
