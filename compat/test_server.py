@@ -889,7 +889,7 @@ def test_queued_review_fetches_current_head_on_admission(serve):
 
 def walkthrough(sim, score=5):
     call = sim.walkthroughs.get(timeout=5)
-    while call.disconnected.is_set():  # As after a push.
+    while call.disconnected.wait(0.3):  # As after a push.
         call = sim.walkthroughs.get(timeout=5)
     prompt = call.body["messages"][0]["content"]
     assert "src/cart.rs" in prompt and "price + quantity" not in prompt
