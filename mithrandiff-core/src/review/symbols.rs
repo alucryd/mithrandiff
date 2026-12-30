@@ -108,12 +108,14 @@ fn block_end(lines: &[&str], start: usize, indent: usize) -> usize {
 
 /// The line after the brace that closes the first one.
 fn brace_end(lines: &[&str], start: usize) -> usize {
+    static QUOTED: LazyLock<Regex> =
+        LazyLock::new(|| regex(r#"'(?:\\.|[^'\\])'|"(?:\\.|[^"\\])*""#));
     if lines[start].contains(';') && !lines[start].contains('{') {
         return start + 1; // Only a declaration.
     }
     let mut depth = 0;
     for (at, line) in lines.iter().enumerate().skip(start) {
-        for c in line.chars() {
+        for c in QUOTED.replace_all(line, "").chars() {
             match c {
                 '{' => depth += 1,
                 '}' => {
@@ -215,6 +217,7 @@ fn items<'a>(source: &'a str, language: &str) -> Vec<Item<'a>> {
             | "enum_declaration"
             | "type_alias_declaration"
             | "method_definition"
+            | "method_signature"
             | "abstract_method_signature" => node.child_by_field_name("name"),
             // As in `const add = () => {}`.
             "variable_declarator" | "public_field_definition" => {
@@ -232,7 +235,11 @@ fn items<'a>(source: &'a str, language: &str) -> Vec<Item<'a>> {
         };
         let inside = matches!(
             node.kind(),
-            "trait_item" | "impl_item" | "class_declaration" | "abstract_class_declaration"
+            "trait_item"
+                | "impl_item"
+                | "class_declaration"
+                | "abstract_class_declaration"
+                | "interface_declaration"
         );
         let name = name.and_then(|name| source.get(name.byte_range()));
         if let Some(name) = name {
@@ -251,7 +258,17 @@ fn items<'a>(source: &'a str, language: &str) -> Vec<Item<'a>> {
         };
         if let Some(body) = body {
             let first = nodes.len();
-            let owner = name.filter(|_| inside).unwrap_or(owner);
+            let owner = match node.kind() {
+                // The functions in it belong to what holds it, as in `const api = {}`.
+                "object" => {
+                    let holder = node.parent();
+                    let field = |name| holder.and_then(|holder| holder.child_by_field_name(name));
+                    let name = field("name").or_else(|| field("key"));
+                    let name = name.and_then(|name| source.get(name.byte_range()));
+                    name.unwrap_or("object")
+                }
+                _ => name.filter(|_| inside).unwrap_or(owner),
+            };
             let mut cursor = body.walk();
             let inner = body.named_children(&mut cursor);
             nodes.extend(inner.map(|node| (node, owner)));
@@ -407,6 +424,7 @@ const cast = <T,>(a: T) => a
             ("Cart", "constructor", 7, 7),
             ("Cart", "add", 8, 10),
             ("", "Shop", 12, 14),
+            ("Shop", "open", 13, 13),
             ("", "help", 16, 17),
             ("", "cast", 19, 19),
         ];
@@ -422,7 +440,14 @@ const cast = <T,>(a: T) => a
             ("C", "c", 2),
         ];
         assert_eq!(found, expected);
+        let source = "const api = { open() {}, b: { c() {} } }\nuse({ d() {} })";
+        let found = symbols(source, "javascript");
+        let found: Vec<_> = found.iter().map(|s| (s.owner, s.name)).collect();
+        assert_eq!(found, [("api", "open"), ("b", "c"), ("object", "d")]);
         // Other languages are found by their braces.
+        let source = "function f(a = \"{\") {\n  '\"'; {\"\\\"}\"}\n}\nfunction g() {}\n";
+        let found = symbols(source, "php");
+        assert_eq!(found.iter().map(|s| s.end).collect::<Vec<_>>(), [3, 4]);
         let found = symbols("function f(a = \"(\") {\n}\nfunction g() {}\n", "php");
         assert_eq!(found.iter().map(|s| s.end).collect::<Vec<_>>(), [2, 3]);
     }

@@ -189,8 +189,9 @@ impl Named {
             let mut others = BTreeSet::new();
             let mut definitions = BTreeSet::new();
             let code = code_only(file.content, language(file.path));
+            let code: Vec<_> = code.split('\n').collect();
             let has_comments = !matches!(family(file.path), "rust" | "typescript" | "python");
-            for (i, line) in code.split('\n').enumerate() {
+            for (i, line) in code.iter().enumerate() {
                 let at = i + 1;
                 for start in mentions(line, name) {
                     let holds = |s: &&Symbol| s.start <= at && at <= s.end;
@@ -231,6 +232,10 @@ impl Named {
                             Some("Self" | "self" | "this") => inner.is_some_and(|s| {
                                 let own = if s.owner.is_empty() { s.name } else { s.owner };
                                 types.contains(own)
+                                        // A function inside has a `this` of its own.
+                                        && !code[s.start - 1..at]
+                                            .iter()
+                                            .any(|line| mentions(line, "function").next().is_some())
                             }),
                             Some(owner) => owner == of,
                             None => false,
@@ -414,6 +419,17 @@ mod tests {
         );
         assert!(ask(&files[2..3], "open", None).contains("Used at:\nc.py:2:"));
         assert_eq!(ask(&files[3..], "open", None), "[no use of `open` found.]");
+        // Neither an object with such a function, nor what `this` is in a function.
+        let method = [(
+            "a.ts",
+            "function open() {}\nconst a = {\n  open() {},\n}\nclass Cart {\n  add() {}\n  two() {\n    const f = function () {\n      this.add()\n    }\n  }\n}\n",
+        )];
+        let found = ask(&method, "open", Some("a.ts"));
+        assert!(
+            !found.contains("Used at") && !found.contains("a.ts:3: "),
+            "{found}"
+        );
+        assert!(!ask(&method, "Cart.add", None).contains("Used at"));
         // `this` is not where a function is.
         let method = [(
             "a.ts",
