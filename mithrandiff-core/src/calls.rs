@@ -1178,14 +1178,14 @@ mod tests {
             path: "ui/a.ts".into(),
             content: "import { run } from './x'
                 export { default as shown } from './x'
-                export const shown = function run() {}
+                export const other = function run() { run() }
                 class C { run() {} }"
                 .into(),
         };
         correct(&file, &mut about, &Crates::new("me/whole", ["ui/a.ts"]));
         assert_eq!(
             short(&about, "ui/x.ts"),
-            ["shown ui/x.ts Page", "shown ui/x.ts default"]
+            ["shown ui/x.ts Page", "shown ui/x.ts shown"]
         );
         // A name of a loop only counts in it.
         let code = "import { i } from './x'
@@ -1308,6 +1308,10 @@ class K(Base):
                 "k pkg/a.py late",
             ]
         );
+        let all = script("pkg/__init__.py", "from .a import *");
+        assert!(all.calls.is_empty(), "{:?}", all.calls);
+        let code = "from .a import *\nkit = 1\ndef App(): return kit\n";
+        assert!(script("pkg/x.py", code).calls.is_empty());
         // With `import *`, only the model may know where a name is.
         let code = "from .a import *\nfrom .b import wrong\ndef App(save): kit(save, wrong)\n";
         assert_eq!(

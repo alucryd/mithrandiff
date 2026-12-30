@@ -374,6 +374,10 @@ impl<'a> File<'a> {
             _ => children(node),
         };
         patterns.extend(node.child_by_field_name("left").filter(|_| !self.python));
+        if node.kind() == "function_expression" {
+            // Only it sees its own name.
+            patterns.extend(node.child_by_field_name("name"));
+        }
         if node.kind() == "catch_clause" {
             patterns.extend(node.child_by_field_name("parameter"));
         }
@@ -450,7 +454,10 @@ impl<'a> File<'a> {
     fn name_used(&mut self, from: &str, chain: &[&'a str]) {
         if let Some(import) = self.known(chain[0]).cloned() {
             self.uses(from, &import, &chain[1..]);
-        } else if self.all && !self.scopes.iter().any(|scope| scope.contains_key(chain[0])) {
+        } else if self.all
+            && !self.found.defined.contains_key(chain[0])
+            && !self.scopes.iter().any(|scope| scope.contains_key(chain[0]))
+        {
             // The model may know where it is.
             self.found.methods.insert(chain[0].into());
         }
@@ -782,11 +789,15 @@ impl<'a> File<'a> {
             }
         }
         for (name, alias, module) in exported {
+            let default = module.is_some() && name == "default";
+            if default {
+                self.found.defined.entry(alias.into()).or_insert(true);
+            }
             let import = match module {
                 Some(module) => module.map(|module| Import {
                     module,
-                    names: vec![name.into()],
-                    default: name == "default",
+                    names: vec![if default { alias } else { name }.into()],
+                    default,
                 }),
                 None => imports.get(name).cloned().flatten(),
             };
