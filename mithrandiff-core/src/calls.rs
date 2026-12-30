@@ -160,7 +160,7 @@ struct File<'a> {
     own: [String; 2],
     crates: &'a Crates,
     /// Modules in files of their own that this one declares.
-    children: HashSet<&'a str>,
+    children: HashSet<Vec<String>>,
     imports: HashMap<String, Item>,
     /// Modules from which everything is imported.
     globs: Vec<Item>,
@@ -207,8 +207,9 @@ impl<'a> File<'a> {
             }
             name => {
                 // First, as a function that is imported can have the name of its module.
-                if self.children.contains(name) {
-                    return Some(module.join(path));
+                let child = module.join(&path[..1]);
+                if self.children.contains(&child.path) {
+                    return Some(child.join(rest));
                 }
                 if let Some(item) = self.imports.get(name) {
                     return Some(item.join(rest));
@@ -338,7 +339,10 @@ impl<'a> File<'a> {
         let Some(name) = self.name(node) else {
             return;
         };
-        let public = kind == "macro" || self.is_public(node);
+        // What is in a trait is as public as the trait.
+        let holder = node.parent().and_then(|list| list.parent());
+        let holder = holder.filter(|holder| holder.kind() == "trait_item");
+        let public = kind == "macro" || self.is_public(holder.unwrap_or(node));
         *self.defined.entry(name).or_default() |= public;
         let end = node.child_by_field_name("body").or_else(|| {
             let value = node.child_by_field_name("value");
@@ -365,7 +369,8 @@ impl<'a> File<'a> {
     fn body(&mut self, node: Node<'a>, module: &Item) {
         let mut uses = vec![];
         let mut inner = vec![];
-        let mut open: Vec<_> = node.child_by_field_name("body").into_iter().collect();
+        let code = ["body", "value"].map(|field| node.child_by_field_name(field));
+        let mut open: Vec<_> = code.into_iter().flatten().collect();
         while let Some(node) = open.pop() {
             match node.kind() {
                 "use_declaration" => uses.push(node),
@@ -413,7 +418,7 @@ impl<'a> File<'a> {
                     text: self.text(node),
                     compares,
                 };
-                if named && token.is_name() {
+                if named && matches!(token.kind, "identifier" | "shorthand_field_identifier") {
                     variables.insert(token.text);
                 }
                 tokens.push(token);
@@ -424,11 +429,18 @@ impl<'a> File<'a> {
                 continue;
             }
             let pattern = node.child_by_field_name("pattern").map(|n| n.id());
-            let all = named || matches!(node.kind(), "match_pattern" | "closure_parameters");
+            // The `if` after a pattern.
+            let guard = node.child_by_field_name("condition").map(|n| n.id());
+            let all = match node.kind() {
+                "match_pattern" | "closure_parameters" => true,
+                "scoped_identifier" | "scoped_type_identifier" => false,
+                _ => named,
+            };
             let compares = node.kind() == "binary_expression";
             let at = open.len();
             for child in node.children(&mut node.walk()) {
-                open.push((child, all || Some(child.id()) == pattern, compares));
+                let id = Some(child.id());
+                open.push((child, all && id != guard || id == pattern, compares));
             }
             open[at..].reverse();
         }
@@ -476,7 +488,12 @@ impl<'a> File<'a> {
             // The rest of `a::<T>::b`, which was read with its start.
             let later =
                 absolute && start > 1 && text(start - 2) == ">" && !tokens[start - 2].compares;
-            if matches!(before, "'" | "fn") || later {
+            if matches!(before, "'" | "fn") {
+                continue;
+            }
+            // Of a type that can be anywhere, as in `<T as Trait>::new()`.
+            if later || path[0] == "Self" {
+                self.methods.insert(tokens[at - 1].text);
                 continue;
             }
             if absolute {
@@ -504,6 +521,14 @@ impl<'a> File<'a> {
             }
         }
     }
+}
+
+/// What is in a module of a file.
+#[derive(Default)]
+struct Module<'a> {
+    imports: Vec<Node<'a>>,
+    bodies: Vec<Node<'a>>,
+    local: HashSet<&'a str>,
 }
 
 /// What follows the `<...>` that starts here.
@@ -551,10 +576,10 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
         methods: HashSet::new(),
         used: BTreeSet::new(),
     };
-    let mut imports = vec![];
-    let mut bodies = vec![];
-    let mut open = vec![(tree.root_node(), module)];
+    let mut modules: BTreeMap<_, Module> = BTreeMap::new();
+    let mut open = vec![(tree.root_node(), module.clone())];
     while let Some((node, module)) = open.pop() {
+        let here = modules.entry(module.path.clone()).or_default();
         let mut test = false;
         let methods = node
             .parent()
@@ -570,18 +595,19 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
             }
             let body = item.child_by_field_name("body");
             if !methods && !matches!(kind, "mod_item" | "macro_definition") {
-                code.local.extend(code.name(item));
+                here.local.extend(code.name(item));
             }
             match kind {
-                "use_declaration" => imports.push((item, module.clone())),
+                "use_declaration" => here.imports.push(item),
                 "mod_item" => {
                     let Some(name) = code.name(item) else {
                         continue;
                     };
+                    let child = module.join(&[name.into()]);
                     match body {
-                        Some(body) => open.push((body, module.join(&[name.into()]))),
+                        Some(body) => open.push((body, child)),
                         None => {
-                            code.children.insert(name);
+                            code.children.insert(child.path);
                         }
                     }
                 }
@@ -591,27 +617,50 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
                 "function_item" | "const_item" | "static_item" => {
                     let function = kind == "function_item";
                     code.define(item, if function { "function" } else { "constant" });
-                    bodies.push((item, module.clone()));
+                    here.bodies.push(item);
                 }
-                // From another language.
-                "function_signature_item" if !methods => code.define(item, "function"),
+                "function_signature_item" => code.define(item, "function"),
                 "struct_item" | "union_item" => code.define(item, "struct"),
                 "enum_item" => code.define(item, "enum"),
                 "trait_item" => {
                     code.define(item, "trait");
                     open.extend(body.map(|body| (body, module.clone())));
                 }
-                "type_item" => code.define(item, "type"),
+                "type_item" | "associated_type" => code.define(item, "type"),
                 "macro_definition" => code.define(item, "macro"),
                 _ => {}
             }
         }
     }
-    for (node, module) in imports {
-        code.import_all(node, &module);
-    }
-    for (node, module) in bodies {
-        code.body(node, &module);
+    let mut outer = BTreeMap::new();
+    // Each one after the module that it is in.
+    for (path, here) in modules {
+        let module = Item {
+            path,
+            ..module.clone()
+        };
+        (code.imports, code.globs, code.local) = Default::default();
+        for node in here.imports {
+            code.import_all(node, &module);
+        }
+        code.local = here.local;
+        // As with `use super::*`.
+        let all = code.globs.iter().filter(|item| item.root == module.root);
+        let all: Vec<_> = all
+            .filter_map(|item| outer.get(&item.path).cloned())
+            .collect();
+        for (imports, globs, local) in all {
+            for (name, item) in imports {
+                code.imports.entry(name).or_insert(item);
+            }
+            code.globs.extend(globs);
+            code.local.extend(local);
+        }
+        for node in here.bodies {
+            code.body(node, &module);
+        }
+        let names = (code.imports.clone(), code.globs.clone(), code.local.clone());
+        outer.insert(module.path, names);
     }
 
     let last = |name: &str| {
@@ -842,6 +891,27 @@ mod tests {
     }
 
     #[test]
+    fn keeps_modules_apart() {
+        let code = "use crate::x::foo; use crate::glob::*; mod child; fn here() {}
+            mod a { use crate::y::foo; fn a() { foo(); child::go(); } }
+            mod b { fn b() { foo(); } }
+            mod c { use super::*; fn c() { foo(); child(); here(); } }
+            const N: u8 = { use crate::z::n; n() };
+            fn d(e: E) { match e { E::wide if near() => wide(), _ => {} } }";
+        assert_eq!(
+            links("src/m.rs", code),
+            [
+                "N src/z.rs n",
+                "a src/y.rs foo",
+                "c src/glob.rs child",
+                "c src/x.rs foo",
+                "d src/glob.rs near",
+                "d src/glob.rs wide",
+            ]
+        );
+    }
+
+    #[test]
     fn corrects_the_model() {
         let symbol = |name: &str| Symbol {
             name: name.into(),
@@ -858,6 +928,8 @@ mod tests {
             calls: [
                 call("Tool.run", "Store.save"),
                 call("run", "load"),
+                call("run", "make"),
+                call("run", "new"),
                 call("gone", "save"),
             ]
             .into(),
@@ -865,7 +937,9 @@ mod tests {
         };
         let code = "use crate::{x::Store, y}; pub(crate) struct Tool;
             impl Tool { pub fn run(&self,
-                n: u8) -> u8 { self.store.save(); crate::called::go() } }
+                n: u8) -> u8 { self.store.save(); crate::called::go();
+                Self::make(); <u8 as New>::new() } }
+            pub trait Open { fn must(); } trait Shut { fn never(); }
             fn private() {} pub(self) fn hidden() {} pub const N: u8 = 1;";
         let found = read("src/a.rs", code, about.clone());
         let symbols = found.symbols.iter();
@@ -874,12 +948,16 @@ mod tests {
             symbols,
             [
                 ("pub const N: u8", ""),
+                ("pub trait Open", ""),
                 ("pub(crate) struct Tool", ""),
+                ("fn must()", ""),
                 ("fn private()", "Does private"),
                 ("pub fn run(&self, n: u8) -> u8", "Does Tool::run"),
             ]
         );
-        assert!(found.calls.contains(&call("run", "save")));
+        for name in ["save", "make", "new"] {
+            assert!(found.calls.contains(&call("run", name)), "{name}");
+        }
         assert!(!found.calls.contains(&call("run", "load")));
         assert_eq!(found.summary, "Kept");
         let real = ["src/x.rs", "src/y/mod.rs"].map(String::from);

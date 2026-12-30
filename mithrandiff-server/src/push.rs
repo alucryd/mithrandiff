@@ -360,6 +360,7 @@ impl Run {
         gone.retain(|path| known.contains_key(path));
         let paths = known.keys().filter(|path| !gone.contains(*path));
         let paths = paths.chain(files.iter().map(|file| &file.path));
+        let paths = paths.chain(&unread);
         let crates = Arc::new(Crates::new(&self.repo, paths.map(String::as_str)));
         let mut touched: BTreeSet<String> = files
             .iter()
