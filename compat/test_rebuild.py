@@ -178,3 +178,23 @@ def test_links_of_rust_files_come_from_their_code(serve, repo):  # noqa: F811
         sim.files["app/src/main.rs"] = "fn main() { my_lib::cart::total() }\n"
         assert not push(sim, "repo", [{"modified": ["app/src/main.rs"]}])
         assert rows(app, "repo")["symbol_refs"] == found["symbol_refs"]
+
+
+def test_links_of_scripts_come_from_their_code(serve, repo):  # noqa: F811
+    url, app, _ = repo
+    for table in TABLES.keys() - {"repos", "index_runs"}:
+        app._exec(f"DELETE FROM {table}")
+    with serve(publish=True, database=url) as sim:
+        sim.files.clear()
+        sim.files["ui/src/lib/cart.ts"] = "export const total = () => 1\n"
+        sim.files["ui/src/app.tsx"] = (
+            'import { total } from "@/lib/cart"\nexport const App = () => <b>{total()}</b>\n'
+        )
+        sim.files["shop/cart.py"] = "def total():\n    pass\n"
+        sim.files["shop/app.py"] = "from .cart import total\ndef run():\n    total()\n"
+        assert not push(sim, "repo", [], forced=True)
+        links = rows(app, "repo")["symbol_refs"]
+        assert [row for row in links if row[2] in sim.files] == [
+            ("shop/app.py", "run", "shop/cart.py", "total"),
+            ("ui/src/app.tsx", "App", "ui/src/lib/cart.ts", "total"),
+        ]

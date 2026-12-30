@@ -1,6 +1,9 @@
-//! Which code of other files a Rust file uses, read from its syntax. A model that lists
-//! this misses some and invents others.
-use crate::index::{Source, Summary, Symbol};
+//! Which code of other files a file uses, read from its syntax. A model that lists this
+//! misses some and invents others.
+mod scripts;
+
+use crate::index::{Source, Summary, Symbol, folder};
+use scripts::SCRIPTS;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Parser};
 
@@ -11,6 +14,10 @@ pub struct Crates {
     libraries: BTreeMap<String, String>,
     /// Folders with a `main.rs`, other than source folders.
     programs: HashSet<String>,
+    /// Python and TypeScript files without their extension, and the folders with some.
+    modules: HashSet<String>,
+    /// Extensions of the TypeScript and JavaScript files.
+    scripts: BTreeSet<&'static str>,
 }
 
 impl Crates {
@@ -18,7 +25,18 @@ impl Crates {
     pub fn new<'a>(repo: &str, paths: impl IntoIterator<Item = &'a str>) -> Self {
         let mut found = BTreeMap::new();
         let mut programs = HashSet::new();
+        let mut modules = HashSet::new();
+        let mut scripts = BTreeSet::new();
         for path in paths {
+            let (stem, end) = path.rsplit_once('.').unwrap_or((path, ""));
+            let script = SCRIPTS.into_iter().find(|known| *known == end);
+            scripts.extend(script);
+            if script.is_some() || end == "py" {
+                let mut place = stem;
+                while !place.is_empty() && modules.insert(place.to_owned()) {
+                    place = folder(place);
+                }
+            }
             let Some((source, file)) = path.rsplit_once('/') else {
                 continue;
             };
@@ -48,6 +66,8 @@ impl Crates {
         Self {
             libraries,
             programs,
+            modules,
+            scripts,
         }
     }
 }
@@ -154,6 +174,25 @@ impl Token<'_> {
     }
 }
 
+/// What the code of a file says.
+#[derive(Default)]
+struct Found {
+    symbols: Vec<Symbol>,
+    /// Whether another file can see it, by name.
+    defined: HashMap<String, bool>,
+    /// Whether files below this one also see what is private.
+    inner: bool,
+    /// What it uses from an unknown place. Here the model's links count.
+    methods: HashSet<String>,
+    used: BTreeSet<(String, String, String)>,
+    /// Files that an import can mean.
+    imported: BTreeSet<String>,
+    /// Who uses something of a file under a name that it may not have.
+    open: BTreeSet<(String, String)>,
+    /// Last part of the imports from an unknown place.
+    unknown: HashSet<String>,
+}
+
 struct File<'a> {
     source: &'a str,
     /// Where this file's own module can be.
@@ -164,15 +203,9 @@ struct File<'a> {
     imports: HashMap<String, Item>,
     /// Modules from which everything is imported.
     globs: Vec<Item>,
-    /// Files that an import can mean.
-    imported: BTreeSet<String>,
     /// What a plain name can mean here without an import.
     local: HashSet<&'a str>,
-    /// Whether another file can see it, by name.
-    defined: BTreeMap<&'a str, bool>,
-    symbols: Vec<Symbol>,
-    methods: HashSet<&'a str>,
-    used: BTreeSet<(String, String, String)>,
+    found: Found,
 }
 
 impl<'a> File<'a> {
@@ -241,7 +274,7 @@ impl<'a> File<'a> {
             if wrong {
                 continue;
             }
-            self.used.insert((from.into(), file, name.clone()));
+            self.found.used.insert((from.into(), file, name.clone()));
         }
     }
 
@@ -328,10 +361,12 @@ impl<'a> File<'a> {
     }
 
     fn reach(&mut self, item: &Item) {
-        self.imported.extend(files(&item.root, &item.path));
+        self.found.imported.extend(files(&item.root, &item.path));
         // A function or type is in the module before it, and a variant in the one before that.
         for outer in item.path.len().saturating_sub(2)..item.path.len() {
-            self.imported.extend(files(&item.root, &item.path[..outer]));
+            self.found
+                .imported
+                .extend(files(&item.root, &item.path[..outer]));
         }
     }
 
@@ -343,7 +378,7 @@ impl<'a> File<'a> {
         let holder = node.parent().and_then(|list| list.parent());
         let holder = holder.filter(|holder| holder.kind() == "trait_item");
         let public = kind == "macro" || self.is_public(holder.unwrap_or(node));
-        *self.defined.entry(name).or_default() |= public;
+        *self.found.defined.entry(name.into()).or_default() |= public;
         let end = node.child_by_field_name("body").or_else(|| {
             let value = node.child_by_field_name("value");
             value.filter(|_| kind == "constant")
@@ -357,7 +392,7 @@ impl<'a> File<'a> {
                 text.split_whitespace().collect::<Vec<_>>().join(" ")
             }
         };
-        self.symbols.push(Symbol {
+        self.found.symbols.push(Symbol {
             name: name.into(),
             kind: kind.into(),
             signature,
@@ -464,7 +499,7 @@ impl<'a> File<'a> {
             let before = start.checked_sub(1).map_or("", text);
             if before == "." {
                 if matches!(text(at), "(" | "::") {
-                    self.methods.insert(tokens[start].text);
+                    self.found.methods.insert(tokens[start].text.into());
                 }
                 continue;
             }
@@ -493,7 +528,7 @@ impl<'a> File<'a> {
             }
             // Of a type that can be anywhere, as in `<T as Trait>::new()`.
             if later || path[0] == "Self" {
-                self.methods.insert(tokens[at - 1].text);
+                self.found.methods.insert(tokens[at - 1].text.into());
                 continue;
             }
             if absolute {
@@ -548,19 +583,16 @@ fn generics(tokens: &[Token], start: usize) -> Option<usize> {
     None
 }
 
-/// Take the symbols and links of a Rust file from its code. The summary and the
-/// descriptions stay. So do the model's links to methods that are called here, as the
-/// syntax does not say where they are. Without valid syntax, everything stays.
-pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
-    if !file.path.ends_with(".rs") {
-        return;
-    }
+/// None if the syntax is not valid.
+fn rust(file: &Source, crates: &Crates) -> Option<Found> {
     let mut parser = Parser::new();
-    let ready = parser.set_language(&tree_sitter_rust::LANGUAGE.into());
-    let tree = ready.ok().and_then(|()| parser.parse(&file.content, None));
-    let Some(tree) = tree.filter(|tree| !tree.root_node().has_error()) else {
-        return;
-    };
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .ok()?;
+    let tree = parser.parse(&file.content, None)?;
+    if tree.root_node().has_error() {
+        return None;
+    }
     let module = Item::module(&file.path, crates);
     let mut code = File {
         source: &file.content,
@@ -569,12 +601,8 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
         children: HashSet::new(),
         imports: HashMap::new(),
         globs: vec![],
-        imported: BTreeSet::new(),
         local: HashSet::new(),
-        defined: BTreeMap::new(),
-        symbols: vec![],
-        methods: HashSet::new(),
-        used: BTreeSet::new(),
+        found: Found::default(),
     };
     let mut modules: BTreeMap<_, Module> = BTreeMap::new();
     let mut open = vec![(tree.root_node(), module.clone())];
@@ -663,6 +691,22 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
         outer.insert(module.path, names);
     }
 
+    code.found.inner = !code.children.is_empty();
+    Some(code.found)
+}
+
+/// Take the symbols and links of a file from its code. The summary and the descriptions
+/// stay. So do the model's links to methods that are called here, as the syntax does not
+/// say where they are. For other languages, or without valid syntax, everything stays.
+pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
+    let found = match file.path.rsplit_once('.').map_or("", |(_, end)| end) {
+        "rs" => rust(file, crates),
+        end if end == "py" || SCRIPTS.contains(&end) => scripts::find(file, crates),
+        _ => None,
+    };
+    let Some(mut found) = found else {
+        return;
+    };
     let last = |name: &str| {
         let name = name.rsplit(['.', ':']).next().unwrap_or(name);
         name.trim_start_matches("r#").to_owned()
@@ -671,12 +715,10 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
         .into_iter()
         .map(|symbol| (last(&symbol.name), symbol.description))
         .collect();
-    // Files below this one also see what is private.
-    let inner = !code.children.is_empty();
     let mut symbols = BTreeMap::new();
-    for mut symbol in std::mem::take(&mut code.symbols) {
+    for mut symbol in std::mem::take(&mut found.symbols) {
         let known = told.get(&symbol.name);
-        if known.is_some() || inner || code.defined[&*symbol.name] {
+        if known.is_some() || found.inner || found.defined[&symbol.name] {
             symbol.description = known.cloned().unwrap_or_default();
             symbols.entry(symbol.name.clone()).or_insert(symbol);
         }
@@ -684,12 +726,17 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
     about.symbols = symbols.into_values().collect();
     let kept = std::mem::take(&mut about.calls).into_iter();
     let kept = kept.map(|(from, path, to)| (last(&from), path, last(&to)));
-    let kept = kept
-        .filter(|(from, _, to)| code.methods.contains(&**to) && code.defined.contains_key(&**from));
+    let kept = kept.filter(|(from, path, to)| {
+        found.defined.contains_key(from)
+            && (found.methods.contains(to) || found.open.contains(&(from.clone(), path.clone())))
+    });
     about.calls = kept.collect();
     // The model knows which of the files it can be exists, but also invents some.
-    about.imports.retain(|path| code.imported.contains(path));
-    about.calls.append(&mut code.used);
+    about.imports.retain(|path| {
+        let mut parts = path.split(['/', '.']);
+        found.imported.contains(path) || parts.any(|part| found.unknown.contains(part))
+    });
+    about.calls.append(&mut found.used);
     about.calls.retain(|(_, path, _)| *path != file.path);
 }
 
@@ -963,9 +1010,315 @@ mod tests {
         let real = ["src/x.rs", "src/y/mod.rs"].map(String::from);
         assert_eq!(found.imports, real.into());
         // Neither broken code nor other languages.
-        for (path, code) in [("src/a.rs", "fn {"), ("a.py", "x = 1")] {
+        for (path, code) in [("src/a.rs", "fn {"), ("a.rb", "x = 1")] {
             assert_eq!(read(path, code, about.clone()), about);
         }
+    }
+
+    fn script(path: &str, content: &str) -> Summary {
+        let paths = [
+            "ui/src/app.tsx",
+            "ui/src/lib/api.ts",
+            "ui/old.js",
+            "pkg/shop/cart.py",
+            "pkg/shop/__init__.py",
+            "src/tool/run.py",
+        ];
+        let file = Source {
+            path: path.into(),
+            content: content.into(),
+        };
+        let mut about = Summary {
+            symbols: vec![Symbol {
+                name: "invented".into(),
+                ..Symbol::default()
+            }],
+            imports: [
+                "ui/src/lib/api.ts",
+                "packages/kit/index.ts",
+                "ui/invented.ts",
+            ]
+            .map(Into::into)
+            .into(),
+            calls: ["save", "kit", "wrong"]
+                .map(|to| ("App".into(), "x.ts".into(), to.into()))
+                .into(),
+            ..Summary::default()
+        };
+        correct(&file, &mut about, &Crates::new("me/whole", paths));
+        about
+    }
+
+    /// Links to one of the files that a module can be.
+    fn short(about: &Summary, end: &str) -> Vec<String> {
+        let calls = about.calls.iter();
+        let calls = calls.filter(|(_, file, _)| {
+            file.ends_with(end) && !file.contains("index.") && !file.contains("__init__")
+        });
+        calls
+            .map(|(from, file, to)| format!("{from} {file} {to}"))
+            .collect()
+    }
+
+    #[test]
+    fn reads_typescript() {
+        let code = r#"
+            import Page, { api as client, Kind, type Row } from "@/lib/api"
+            import * as tools from "../tools/list.js"
+            import { kit } from "@acme/kit"
+            export { deep as shallow } from "./deep"
+            export * from "./rest"
+            const LIMIT: number = tools.max(1), other = 2
+            export default function App({ rows, one = 1 }: { rows: Row[] }) {
+                const Page = 1
+                rows.map((client) => client.save(kit))
+                { const tools = 1; tools.no() }
+                return <Kind.Box a={{ client, tools: 1 }} b={Page}>{Kind.make()}</Kind.Box>
+            }
+            export const load = async (id: string): Promise<Row> => tools.find(id)
+            export class Store extends Kind {
+                private hidden = () => 1
+                constructor() { tools.start() }
+                run(at: number): void { client.go() }
+            }
+            interface Shape { a: Row }
+            export { LIMIT }"#;
+        let about = script("ui/src/pages/app.tsx", code);
+        assert_eq!(
+            short(&about, ".ts"),
+            [
+                "App ui/src/lib/api.ts Box",
+                "App ui/src/lib/api.ts Kind",
+                "App ui/src/lib/api.ts api",
+                "App ui/src/lib/api.ts make",
+                "App x.ts kit",
+                "App x.ts save",
+                "LIMIT ui/src/tools/list.ts max",
+                "Store ui/src/lib/api.ts Kind",
+                "Store ui/src/tools/list.ts start",
+                "load ui/src/tools/list.ts find",
+                "run ui/src/lib/api.ts api",
+                "shallow ui/src/pages/deep.ts deep",
+            ]
+        );
+        let signatures: Vec<_> = about.symbols.iter().map(|s| &*s.signature).collect();
+        assert_eq!(
+            signatures,
+            [
+                "function App({ rows, one = 1 }: { rows: Row[] })",
+                "const LIMIT: number",
+                "class Store extends Kind",
+                "const load = async (id: string): Promise<Row>",
+                "run(at: number): void",
+            ]
+        );
+        // One from here, and one that can be a package of this repository.
+        let real = ["packages/kit/index.ts", "ui/src/lib/api.ts"].map(String::from);
+        assert_eq!(about.imports, real.into());
+        let code = r#"
+            import wrong, { value, max } from "./x"
+            import * as save from "./tools"
+            import { a } from "@/lib/../../out"
+            import { b } from "@/lib/../../../../out"
+            export /* é */ default () => { a(b); save.save(); }
+            function App() { { var value = 1 } value(); wrong() }
+            function pick(x) { switch (x) { case 1: const max = 1; return max } }"#;
+        let about = script("ui/src/x/a.ts", code);
+        assert_eq!(
+            short(&about, ".ts"),
+            [
+                "App ui/src/x/x.ts wrong",
+                "default ui/out.ts a",
+                "default ui/src/x/tools.ts save",
+            ]
+        );
+        // What the model says of a default import stays.
+        let mut about = Summary {
+            calls: ["f", "g", "h"]
+                .map(|from| (from.into(), "ui/x.ts".into(), "Page".into()))
+                .into(),
+            ..Summary::default()
+        };
+        let file = Source {
+            path: "ui/a.ts".into(),
+            content: "import render, * as all from './x'
+                function f() { render() }
+                function g() { all.save() }
+                function h() { all[1]() }"
+                .into(),
+        };
+        correct(&file, &mut about, &Crates::new("me/whole", ["ui/a.ts"]));
+        assert_eq!(
+            short(&about, "ui/x.ts"),
+            [
+                "f ui/x.ts Page",
+                "f ui/x.ts render",
+                "g ui/x.ts save",
+                "h ui/x.ts Page"
+            ]
+        );
+        // A folder is its index.
+        for (path, from, index) in [
+            ("a.ts", "./", "index.ts"),
+            ("ui/a.ts", "..", "index.ts"),
+            ("ui/a.ts", ".", "ui/index.ts"),
+        ] {
+            let code = format!("import {{ b }} from '{from}'\nexport const c = b");
+            let about = script(path, &code);
+            let files: Vec<_> = about.calls.iter().map(|(_, file, _)| &**file).collect();
+            assert!(files.contains(&index), "{files:?}");
+            assert!(!files.contains(&"ui.ts") && !files.contains(&".ts"));
+        }
+        // Neither the name of a function here, nor the model's link to a default export.
+        let mut about = Summary {
+            calls: [("shown".into(), "ui/x.ts".into(), "Page".into())].into(),
+            ..Summary::default()
+        };
+        let file = Source {
+            path: "ui/a.ts".into(),
+            content: "import { run } from './x'
+                export { default as shown } from './x'
+                export const other = function run() { run() }
+                class C { run() {} }"
+                .into(),
+        };
+        correct(&file, &mut about, &Crates::new("me/whole", ["ui/a.ts"]));
+        assert_eq!(
+            short(&about, "ui/x.ts"),
+            ["shown ui/x.ts Page", "shown ui/x.ts shown"]
+        );
+        // A name of a loop only counts in it.
+        let code = "import { i } from './x'
+            function f() { for (let i = 0; i < 1; i++) {} i() }";
+        assert_eq!(short(&script("ui/a.ts", code), "ui/x.ts"), ["f ui/x.ts i"]);
+        // Without a file that it can mean, it is unknown.
+        let mut about = Summary {
+            imports: ["ui/x.mjs".into()].into(),
+            ..Summary::default()
+        };
+        correct(&file, &mut about, &Crates::new("me/whole", ["ui/x.mjs"]));
+        assert_eq!(about.imports.len(), 1);
+        // Not read, so nothing changes.
+        for code in ["const a = require('./a')", "function {"] {
+            assert_eq!(script("ui/a.js", code).calls.len(), 3);
+        }
+    }
+
+    #[test]
+    fn reads_python() {
+        let code = r#"
+import json, shop.cart
+import tool.run as runner
+from . import near
+from ..up import (fixture, Thing as Other)
+from shop import cart, total
+try:
+    from .fast import quick
+except ImportError:
+    quick = None
+LIMIT: int = cart.limit(1)
+_hidden = 1
+
+@near.wrap
+def test_all(fixture, total, *rest) -> int:  # A comment
+    from .late import late
+    late(quick, key=total, near=1)
+    json.dumps(shop.cart.add(1))
+    [runner for runner in rest]
+    return Other.make(f"{runner.go()}")
+
+class Shop(Other):
+    size = total
+    def __init__(self):
+        near.start()
+    async def run(self, at=1): return self.save(late)
+
+if __name__ == "__main__":
+    args = 1
+"#;
+        let about = script("pkg/tests/test_a.py", code);
+        assert_eq!(
+            short(&about, ".py"),
+            [
+                // A name can be in a package, or a module of it.
+                "LIMIT pkg/shop.py cart",
+                "LIMIT pkg/shop/cart.py limit",
+                "Shop pkg/shop.py total",
+                "Shop pkg/tests.py near",
+                "Shop pkg/tests/near.py start",
+                "Shop pkg/up.py Thing",
+                "test_all pkg.py shop",
+                "test_all pkg/shop.py cart",
+                "test_all pkg/shop.py total",
+                "test_all pkg/shop/cart.py add",
+                "test_all pkg/tests.py near",
+                "test_all pkg/tests/fast.py quick",
+                "test_all pkg/tests/late.py late",
+                "test_all pkg/tests/near.py wrap",
+                "test_all pkg/up.py Thing",
+                "test_all pkg/up.py fixture",
+                "test_all pkg/up.py make",
+                "test_all src/tool/run.py go",
+            ]
+        );
+        let signatures: Vec<_> = about.symbols.iter().map(|s| &*s.signature).collect();
+        assert_eq!(
+            signatures,
+            [
+                "LIMIT: int",
+                "class Shop(Other)",
+                "quick",
+                "async def run(self, at=1)",
+                "def test_all(fixture, total, *rest) -> int",
+            ]
+        );
+        // A package passes on what it imports.
+        let about = script("pkg/shop/__init__.py", "from .cart import add as plus");
+        assert_eq!(short(&about, ".py"), ["plus pkg/shop/cart.py add"]);
+
+        let code = r#"
+from .a import value, other, late
+from .c import size
+size = 1
+def f(x=value):
+    from .b import value
+    return value
+def g():
+    global other
+    other(size)
+    other = 1
+match 1:
+    case 1:
+        def h(): late()
+def i(x=lambda late: 1): return late
+def j():
+    global value
+    value = 1
+class K(Base):
+    def k(self): return late
+"#;
+        assert_eq!(
+            short(&script("pkg/x.py", code), ".py"),
+            [
+                "f pkg/a.py value",
+                "f pkg/b.py value",
+                "g pkg/a.py other",
+                "h pkg/a.py late",
+                "i pkg/a.py late",
+                "k pkg/a.py late",
+            ]
+        );
+        let all = script("pkg/__init__.py", "from .a import *");
+        assert!(all.calls.is_empty(), "{:?}", all.calls);
+        let code = "from .a import *\nkit = 1\ndef App(): return kit\n";
+        assert!(script("pkg/x.py", code).calls.is_empty());
+        // With `import *`, only the model may know where a name is.
+        let code = "from .a import *\nfrom .b import wrong\ndef App(save): kit(save, wrong)\n";
+        assert_eq!(
+            short(&script("pkg/x.py", code), "s"),
+            ["App x.ts kit"],
+            "{code}"
+        );
     }
 
     #[test]
@@ -976,6 +1329,12 @@ mod tests {
             ")".repeat(50_000)
         );
         assert!(links("src/a.rs", &deep).is_empty());
+        let deep = format!("f({}1{})", "(".repeat(50_000), ")".repeat(50_000));
+        for path in ["a.py", "a.ts"] {
+            script(path, &format!("x = lambda: {deep}"));
+            script(path, &format!("const x = () => {deep}"));
+            script(path, &format!("x = (1){}", ".b".repeat(50_000)));
+        }
         let deep = format!("use {}a{};", "a::{".repeat(5000), "}".repeat(5000));
         assert!(links("src/a.rs", &deep).is_empty());
     }

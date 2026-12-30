@@ -125,8 +125,9 @@ def test_a_push_updates_only_what_changed(serve, repo):  # noqa: F811
         assert not any("README" in path or "node_modules" in path for path, _ in sim.gets)
 
         assert index.all_paths() == {"a/app.py", "a/new.py", "a/small.py", "b/same.py"}
+        # The symbol is the one in the code, not the one the model named.
         new = index.get_summary("a/app.py")
-        assert (new.summary, [s.name for s in new.symbols]) == ("Rust on a/app.py", ["new"])
+        assert (new.summary, [s.name for s in new.symbols]) == ("Rust on a/app.py", ["x"])
         assert index.get_summary("b/same.py").summary == "Python on b/same.py"
         assert index.get_directory_summary("a").summary == "Rust on a"
         row = app.get_repo("demo", "repo")

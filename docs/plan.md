@@ -123,6 +123,10 @@ what it needs to ask twice is slow. Replay past reviews with
     - **Done for [Rust](guide.md#keep-the-index-up-to-date)**, except for calls of methods. Of
       the 427 links by path between the files of this repository that rust-analyzer finds, it
       misses 3.
+    - **Done for TypeScript, JavaScript and Python.** Of the 740 links between the files of the
+      dashboard that the TypeScript compiler finds, it misses 4, all through `export *`.
+    - **SQL:** link a query in the code to the tables it names. A new migration is not in the
+      index yet, so a review has to look for the tables that it changes.
     - Use the `tree-sitter` crate with a grammar for each language, the most used ones first.
       Other languages keep the links from the model. dbt (`ref`, `source`) and MuleSoft
       (`flow-ref`) only need patterns.

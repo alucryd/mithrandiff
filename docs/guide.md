@@ -448,11 +448,15 @@ needs read access to **Contents**. Admins start the first index
   tries them again. The list of repositories shows **Incomplete** until then, with the number
   of files. After a restart during a run, the next push checks every file.
 - The model also lists the functions and types of a file, and what they use in other files.
-  In **Rust** files, both come from the code instead, and the model only describes them. A call
-  such as `store.save()` does not say where `save` is, so there the model's answer counts, if
-  the file has such a call. A crate is found by the name of its folder. A file that was
-  indexed before an upgrade gets this when it changes, or when an admin
-  [summarizes every file again](#index-repositories-from-the-dashboard).
+  In **Rust, TypeScript, JavaScript and Python** files, both come from the code instead, and the
+  model only describes them. A call such as `store.save()` does not say where `save` is, so
+  there the model's answer counts, if the file has such a call.
+  - A Rust crate is found by the name of its folder.
+  - In TypeScript, `@/` and `~/` are the source folder. For other aliases and for packages of
+    the same repository, the model's answer counts. Links stop at a file with `export *`.
+  - A file with `require` or `module.exports` keeps the model's answer.
+  - A file that was indexed before an upgrade gets this when it changes, or when an admin
+    [summarizes every file again](#index-repositories-from-the-dashboard).
 - Repositories take turns. Summaries can run next to reviews and add up to
   `index.llm_concurrency` model requests, 8 by default. **For a local model, set
   [the requests at once](#controlling-load) instead.**
