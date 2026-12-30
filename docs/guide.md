@@ -455,6 +455,8 @@ needs read access to **Contents**. Admins start the first index
   - In TypeScript, `@/` and `~/` are the source folder. For other aliases and for packages of
     the same repository, the model's answer counts. Links stop at a file with `export *`.
   - A file with `require` or `module.exports` keeps the model's answer.
+  - Strings with SQL link to the tables they name. If a pull request changes a table in a
+    `.sql` file, the review sees which functions have queries on it.
   - A file that was indexed before an upgrade gets this when it changes, or when an admin
     [summarizes every file again](#index-repositories-from-the-dashboard).
 - Repositories take turns. Summaries can run next to reviews and add up to

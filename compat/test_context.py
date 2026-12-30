@@ -125,6 +125,27 @@ def test_the_prompt_matches_python(serve, indexed):  # noqa: F811
     assert "**actual source code** of affected functions" in system
 
 
+def test_a_migration_shows_the_queries_on_its_tables(serve, indexed):  # noqa: F811
+    url, _, index = indexed
+    refs = [(f"load{i:02}", "table:", "roms") for i in range(22)]
+    refs += [("other", "table:", "games"), ("wrong", "src/roms.py", "roms")]
+    index.upsert_summary(FileSummary("db.py", "", "Queries", symbol_refs=refs))
+    index._commit()
+    with serve(database=url, review=QUIET) as sim:
+        sim.diff = (
+            "--- /dev/null\n+++ b/migrations/2.sql\n@@ -0,0 +1,2 @@\n"
+            "+-- Not the table games\n+ALTER TABLE roms ADD COLUMN size INTEGER;\n"
+        )
+        sim.webhook(1)
+        call = sim.call()
+        call.reply(json.dumps({"comments": []}))
+        assert sim.result()["result"]["status"] == "completed"
+        (user,) = [m["content"] for m in call.body["messages"] if m["role"] == "user"]
+    (line,) = [line for line in user.split("\n") if line.startswith("- `roms`")]
+    assert line.startswith("- `roms`: `db.py` in `load00`, `load01`")
+    assert line.endswith("`load19` and 2 more") and "- `games`" not in user
+
+
 def test_the_context_only_takes_the_room_that_is_left(serve, indexed):  # noqa: F811
     url, _, _ = indexed
     with serve(database=url, review=QUIET | {"code_context": False}) as sim:
