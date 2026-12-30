@@ -681,7 +681,8 @@ target/release/mithrandiff serve --config /path/to/mithrandiff.yaml
 
 ## Connect coding agents over MCP
 
-`--mcp read-only` or `MITHRANDIFF_MCP=read-only` serves the same tools as Python at `/mcp`.
+`--mcp read-only` or `MITHRANDIFF_MCP=read-only` serves the same tools as Python at `/mcp`,
+and `list_vulnerabilities`.
 It uses the same database as the dashboard and works without the dashboard pages.
 
 - Send `Authorization: Bearer <key>` with a key from either dashboard's **MCP API
@@ -693,6 +694,8 @@ It uses the same database as the dashboard and works without the dashboard pages
   that send an `Origin` header need this.
 - A learning is a [rule](#guide-reviews) of one repository. Rules for all repositories
   are only in the dashboard. Rejecting a learning and disabling it are the same.
+- `list_vulnerabilities` lists what [the scans](#scan-indexed-packages-for-vulnerabilities)
+  found, for all repositories or one, and by severity.
 - `list_review_logs` shows no hops for reviews made by Rust, because it does not
   record them. `steps` has the time, tokens and model of each part of a review.
 

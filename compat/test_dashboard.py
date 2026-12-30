@@ -1298,6 +1298,8 @@ def test_mcp_answers_like_python(mithrandiff, serve, history, clean, pages, monk
             return result.isError, text, result.structuredContent
 
         listed = (await session.list_tools()).tools
+        # Python does not have this one.
+        listed = [tool for tool in listed if tool.name != "list_vulnerabilities"]
         for tool in listed:
             if tool.name == "review_learning":  # Rejected and off are the same here.
                 tool.description = ""

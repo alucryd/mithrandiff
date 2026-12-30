@@ -26,7 +26,7 @@ use std::{
 use tokio::sync::{Mutex, mpsc};
 use tower::ServiceExt;
 
-/// Python's list. `test_dashboard.py` compares them.
+/// Python's list, and `list_vulnerabilities`. `test_dashboard.py` compares them.
 static TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("tools.json")).expect("valid embedded tools")
 });
@@ -154,6 +154,13 @@ enum Tool {
         #[serde(default = "ten")]
         limit: u32,
     },
+    ListVulnerabilities {
+        owner: Option<String>,
+        repo: Option<String>,
+        severity: Option<String>,
+        #[serde(default = "fifty")]
+        limit: u32,
+    },
     ListLearnings {
         #[serde(default = "pending")]
         status: Status,
@@ -216,6 +223,32 @@ fn path(start: &str, owner: &str, repo: &str, end: &[&str]) -> Answer<Url> {
         segments.extend(parts).extend(end);
     }
     Ok(url)
+}
+
+/// The most vulnerabilities a dashboard lists at once.
+const LISTED: usize = 5000;
+
+/// Python's dashboard ignores the filters, so rows can be missing from a full list.
+fn matching(
+    rows: &mut Vec<Value>,
+    severity: Option<&str>,
+    wanted: Option<(&str, &str)>,
+    limit: usize,
+) -> Answer<()> {
+    let all = rows.len();
+    rows.retain(|row| {
+        severity.is_none_or(|s| row["severity"] == *s)
+            && wanted.is_none_or(|(owner, repo)| row["owner"] == *owner && row["repo"] == *repo)
+    });
+    let found = rows.len();
+    if all >= LISTED && found < all && found < limit {
+        return Err(format!(
+            "This dashboard lists only its {LISTED} most severe vulnerabilities. {found} of them \
+             match, and there can be more. Those can be listed with a limit up to their number"
+        ));
+    }
+    rows.truncate(limit);
+    Ok(())
 }
 
 fn local(path: &str) -> Url {
@@ -356,6 +389,47 @@ impl Caller<'_> {
                         .append_pair("pr_number", &number.to_string());
                 }
                 self.get(url).await
+            }
+            Tool::ListVulnerabilities {
+                owner,
+                repo,
+                severity,
+                limit,
+            } => {
+                within("limit", limit, 1..=1000)?;
+                let levels = ["critical", "high", "moderate", "low", "unknown"];
+                if severity.as_ref().is_some_and(|s| !levels.contains(&&**s)) {
+                    return Err(format!("severity must be one of {}", levels.join(", ")));
+                }
+                let mut url = local(&format!("/api/vulnerabilities?limit={LISTED}"));
+                if let Some(severity) = &severity {
+                    url.query_pairs_mut().append_pair("severity", severity);
+                }
+                let wanted = match (owner, repo) {
+                    (None, None) => None,
+                    (Some(owner), Some(repo)) => {
+                        // An empty list would look like a repository without any.
+                        let known = self.get(local("/api/repos")).await?;
+                        let known = known.as_array().is_some_and(|rows| {
+                            rows.iter()
+                                .any(|row| row["owner"] == *owner && row["repo"] == *repo)
+                        });
+                        if !known {
+                            return Err("Unknown repository, see list_repositories".into());
+                        }
+                        url.query_pairs_mut()
+                            .append_pair("owner", &owner)
+                            .append_pair("repo", &repo);
+                        Some((owner, repo))
+                    }
+                    _ => return Err("Provide both owner and repo, or neither".into()),
+                };
+                let mut found = self.get(url).await?;
+                if let Some(rows) = found.as_array_mut() {
+                    let wanted = wanted.as_ref().map(|(owner, repo)| (&**owner, &**repo));
+                    matching(rows, severity.as_deref(), wanted, limit as usize)?;
+                }
+                Ok(found)
             }
             Tool::ListLearnings { status, limit } => {
                 within("limit", limit, 1..=2000)?;
@@ -717,6 +791,22 @@ mod tests {
         ] {
             assert!(path("/api/repos", owner, repo, &[]).is_err());
         }
+    }
+
+    #[test]
+    fn a_full_list_without_enough_matches_is_an_error() {
+        let row = |repo: &str| json!({"owner":"a","repo":repo,"severity":"low"});
+        let mut rows = vec![row("b"); LISTED - 1];
+        rows.push(row("c"));
+        let ask = |rows: &[Value], repo, limit| {
+            let mut rows = rows.to_vec();
+            matching(&mut rows, Some("low"), Some(("a", repo)), limit).map(|()| rows.len())
+        };
+        assert!(ask(&rows, "c", 50).is_err() && ask(&rows, "d", 50).is_err());
+        assert_eq!(ask(&rows, "c", 1), Ok(1));
+        assert_eq!(ask(&rows, "b", 50), Ok(50));
+        assert_eq!(ask(&rows[1..], "c", 50), Ok(1));
+        assert_eq!(ask(&vec![row("b"); LISTED], "b", 9000), Ok(LISTED));
     }
 
     #[test]
