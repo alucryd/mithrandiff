@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 const WINDOW: usize = 12_000;
 /// Characters of all results for one request of the review.
 pub const TOTAL: usize = 80_000;
-const HITS: usize = 30;
+pub(super) const HITS: usize = 30;
 const LINE: usize = 240;
 /// Files a search reads one by one if they could not be read together.
 pub const SCANNED: usize = 40;
@@ -159,7 +159,7 @@ pub struct Search {
 /// A function or type to read by its name.
 pub struct Named {
     /// Plain or `Type.method`.
-    name: String,
+    pub(super) name: String,
     /// Finds the files that mention it.
     pub search: Search,
 }
@@ -473,8 +473,28 @@ fn excerpt(
     format!("`{path}` lines {start}-{end}, {label}`{name}`:\n```\n{lines}\n```")
 }
 
+/// These lines of files, each on a line of its own.
+pub(super) fn listed(places: &[(&str, &str, Vec<usize>)], most: usize) -> String {
+    let mut text = String::new();
+    let mut left = most;
+    for (path, content, hits) in places {
+        let all: Vec<_> = content.split('\n').collect();
+        for hit in hits.iter().take(left) {
+            let (line, long) = cut(all[hit - 1].trim(), LINE);
+            let more = if long { "…" } else { "" };
+            text += &format!("\n{path}:{hit}: {line}{more}");
+        }
+        left = left.saturating_sub(hits.len());
+    }
+    let total: usize = places.iter().map(|(_, _, hits)| hits.len()).sum();
+    if total > most {
+        text += &format!("\nand {} more", total - most);
+    }
+    text
+}
+
 /// The functions or types that hold these lines, as far as they fit.
-fn around(places: &[(&str, &str, Vec<usize>)]) -> String {
+pub(super) fn around(places: &[(&str, &str, Vec<usize>)]) -> String {
     let mut parts = String::new();
     let mut left = AROUND;
     for (path, content, hits) in places {

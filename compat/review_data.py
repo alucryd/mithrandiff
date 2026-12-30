@@ -37,9 +37,9 @@ _suffix = passes._tools_system_suffix
 def tools_suffix(turns):
     """Python's text, which does not say that a turn can hold several calls."""
     helpers = {
-        "You have two helpers": "You have three helpers",
+        "You have two helpers": "You have four helpers",
         "checks: `read_file(path, start_line?, end_line?)` and `grep_repo(": "checks: "
-        "`read_symbol(name, path?)`, `read_file(path, start_line?, end_line?, before?)` and `grep_repo(",
+        "`find_callers(name, path?)`, `read_symbol(name, path?)`, `read_file(path, start_line?, end_line?, before?)` and `grep_repo(",
     }
     ours = "rather than browsing, and ask for all of it in one turn, which can hold several calls;"
     text = _suffix(turns).replace("rather than browsing;", ours)
@@ -49,7 +49,7 @@ def tools_suffix(turns):
 
 
 def lookups():
-    """Python's definitions, but a search reads every file and shows functions. One tool more."""
+    """Python's definitions, but a search reads every file and shows functions. Two tools more."""
     text = json.dumps(agentic_tools.AGENTIC_TOOLS)
     for theirs, ours in {
         "scans the files most related to the PR first (same directories, same language, "
@@ -81,14 +81,32 @@ def lookups():
             "required": ["name"],
         },
     }
+    callers = {
+        "name": "find_callers",
+        "description": "Find what uses a function, method or type, with the code around each use. "
+        "Tells apart others of the same name where the code allows it, unlike a search. Use this "
+        "to check what a changed signature or behaviour breaks.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": by_name["parameters"]["properties"]["name"],
+                "path": {
+                    "type": ["string", "null"],
+                    "description": "Optional repo-relative file that defines it, if several do.",
+                },
+            },
+            "required": ["name"],
+        },
+    }
     # Already there when a test loads this a second time.
-    theirs = [t for t in json.loads(text) if t["function"]["name"] != "read_symbol"]
+    ours = ("read_symbol", "find_callers")
+    theirs = [t for t in json.loads(text) if t["function"]["name"] not in ours]
     theirs[0]["function"]["parameters"]["properties"]["before"] = {
         "type": ["boolean", "null"],
         "description": "If true, return the file as it was before the pull request, also if it was "
         "deleted or renamed. Use this to compare behaviour.",
     }
-    return [*theirs, {"type": "function", "function": by_name}]
+    return [*theirs, *({"type": "function", "function": tool} for tool in (by_name, callers))]
 
 
 def vocabulary():

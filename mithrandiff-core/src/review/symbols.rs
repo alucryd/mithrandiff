@@ -112,9 +112,14 @@ fn brace_end(lines: &[&str], start: usize) -> usize {
         return start + 1; // Only a declaration.
     }
     let mut depth = 0;
+    // The braces of parameters, as in `function Page({ id }) {`, are not the body.
+    let mut parentheses = 0;
     for (at, line) in lines.iter().enumerate().skip(start) {
         for c in line.chars() {
             match c {
+                '(' if depth == 0 => parentheses += 1,
+                ')' if depth == 0 => parentheses -= 1,
+                '{' | '}' if parentheses > 0 => {}
                 '{' => depth += 1,
                 '}' => {
                     depth -= 1;
@@ -277,6 +282,14 @@ pub fn symbols<'a>(source: &'a str, language: &str) -> Vec<Symbol<'a>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parameters_are_not_the_body() {
+        let source = "function Page({\n  id,\n}: { id: string }) {\n  go({ id })\n}\nconst f = ({ a }) => {\n  a\n}\n";
+        let found = symbols(source, "typescript");
+        let found: Vec<_> = found.iter().map(|s| (s.name, s.start, s.end)).collect();
+        assert_eq!(found, [("Page", 1, 5), ("f", 6, 8)]);
+    }
 
     #[test]
     fn finds_the_owners_of_rust_methods() {
