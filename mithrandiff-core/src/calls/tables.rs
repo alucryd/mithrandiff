@@ -33,8 +33,11 @@ pub(super) fn queried(text: &str) -> BTreeSet<String> {
     static ANY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(r"(?i)\b(?:from|join|into|update|table){NAME}")).unwrap()
     });
-    // Line breaks as the code writes them would be part of the next word.
-    let text = text.replace("\\n", " ").replace("\\t", " ");
+    // Escapes as the code writes them would be part of the next word.
+    let text = text.trim_matches(['"', '\'']).replace("\\\"", "\"");
+    let text = ["\\n", "\\t", "\\\r", "\\\n"]
+        .iter()
+        .fold(text, |text, escape| text.replace(escape, " "));
     // Other text also has words such as "from".
     all(if QUERY.is_match(&text) { &ANY } else { &UPPER }, &text)
 }

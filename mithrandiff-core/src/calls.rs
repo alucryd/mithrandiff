@@ -458,7 +458,8 @@ impl<'a> File<'a> {
         // Not recursive, as code can be nested deeper than the stack allows.
         let mut open = vec![(node, false, false)];
         while let Some((node, named, compares)) = open.pop() {
-            if node.child_count() == 0 {
+            // Escapes would split a string.
+            if node.child_count() == 0 || node.kind() == "string_literal" {
                 let token = Token {
                     kind: node.kind(),
                     text: self.text(node),
@@ -504,7 +505,7 @@ impl<'a> File<'a> {
         while at < tokens.len() {
             let start = at;
             at += 1;
-            if tokens[start].kind == "string_content" {
+            if matches!(tokens[start].kind, "string_literal" | "string_content") {
                 self.found.query(from, tokens[start].text);
             }
             if !tokens[start].is_name() {
@@ -808,6 +809,9 @@ mod tests {
                     self.go().map_err(failed)?;
                     println!("{}", store::open::<u8>(plain(1)));
                     sqlx::query!("SELECT 1 FROM roms");
+                    sqlx::query("select 1 \
+                        from\n \"games\"");
+                    sqlx::query(r"select 1 from raw");
                     Source::new(write());
                     super::up::go();
                     child::go(child());
@@ -831,6 +835,8 @@ mod tests {
                 "run app/src/store.rs text",
                 "run my-lib/src/index.rs Source",
                 "run my-lib/src/index.rs new",
+                "run table: games",
+                "run table: raw",
                 "run table: roms",
             ]
         );
@@ -1090,6 +1096,7 @@ mod tests {
                 rows.map((client) => client.save(kit))
                 { const tools = 1; tools.no() }
                 sql`DELETE FROM carts WHERE id = ${one}`
+                sql('select 1\nfrom items')
                 return <Kind.Box a={{ client, tools: 1 }} b={Page}>{Kind.make()}</Kind.Box>
             }
             export const load = async (id: string): Promise<Row> => tools.find(id)
@@ -1129,7 +1136,10 @@ mod tests {
                 "run(at: number): void",
             ]
         );
-        assert_eq!(short(&about, "table:"), ["App table: carts"]);
+        assert_eq!(
+            short(&about, "table:"),
+            ["App table: carts", "App table: items"]
+        );
         // One from here, and one that can be a package of this repository.
         let real = ["packages/kit/index.ts", "ui/src/lib/api.ts"].map(String::from);
         assert_eq!(about.imports, real.into());

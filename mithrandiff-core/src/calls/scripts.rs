@@ -490,7 +490,9 @@ impl<'a> File<'a> {
                     }
                     continue;
                 }
-                "string_content" | "string_fragment" => {
+                "string_content" | "string" | "string_fragment"
+                    if !self.python || node.kind() != "string" =>
+                {
                     self.found.query(from, self.text(node));
                     continue;
                 }
