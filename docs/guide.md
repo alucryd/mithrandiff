@@ -156,7 +156,7 @@ without a check. The local `conclusion` describes the intended result.
   close the check. GitHub may have accepted a write before cancellation.
   Inspect `check_error` and stderr if GitHub did not confirm a check update.
 - Mithrandiff suppresses a finding matching an open bot thread by path,
-  anchor, severity and title. The model also sees the 30 latest open and the 30 latest
+  anchor, severity and title. The model also sees the titles of the 30 latest open and the 30 latest
   resolved findings of the pull request, and is told not to raise them again. The security pass
   and the search for simpler code see them too.
 - `@mithrandiff reject: <reason>` also tells the model why, so that it does not come back with the

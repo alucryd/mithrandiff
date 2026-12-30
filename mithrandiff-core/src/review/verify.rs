@@ -7,8 +7,6 @@ use std::collections::BTreeSet;
 /// A fix can be far from its finding, so only longer files are cut.
 const FULL_FILE_LINES: usize = 2000;
 const CONTEXT_LINES: usize = 50;
-/// Characters of each finding. The example that shows the problem is often at the end.
-const FINDING: usize = 1500;
 
 const SYSTEM: &str = "You are verifying whether code review issues have been fixed.
 
@@ -83,9 +81,9 @@ fn sections(lines: &[&str], issues: &[Issue]) -> String {
         .join("\n...\n")
 }
 
-/// The first characters of the title and explanation, without the badge, suggestion and
-/// agent prompt.
-pub(super) fn description(body: &str, most: usize) -> String {
+/// The title and explanation without the badge, suggestion and agent prompt. Not cut, as
+/// the example that shows the problem is often at the end.
+fn description(body: &str) -> String {
     let mut text = body;
     for marker in ["**Suggested fix:**", "```suggestion", "<details>"] {
         if let Some((before, _)) = text.split_once(marker) {
@@ -103,14 +101,7 @@ pub(super) fn description(body: &str, most: usize) -> String {
     {
         paragraphs.remove(0);
     }
-    let result = paragraphs.join(" ");
-    match result.char_indices().nth(most) {
-        None => result,
-        Some((cut, _)) => {
-            let head = &result[..cut];
-            format!("{}…", head.rsplit_once(' ').map_or(head, |(kept, _)| kept))
-        }
-    }
+    paragraphs.join(" ")
 }
 
 fn render(file: &FileIssues, content: &str) -> String {
@@ -133,7 +124,7 @@ fn render(file: &FileIssues, content: &str) -> String {
                 "{}. (id: \"{}\") {place}{tag}: {}",
                 i + 1,
                 issue.id,
-                description(&issue.body, FINDING)
+                description(&issue.body)
             )
         })
         .collect();
@@ -242,8 +233,7 @@ mod tests {
             format!("<!-- mithrandiff:finding warning bug -->\n![Warning]({url}) **Bug**"),
         ] {
             let body = format!("{start}\n\n**Title**\n\nWhy");
-            assert_eq!(description(&body, 300), "Title Why");
-            assert_eq!(description(&body, 7), "Title…");
+            assert_eq!(description(&body), "Title Why");
         }
     }
 
@@ -272,12 +262,12 @@ mod tests {
     #[test]
     fn shows_whole_findings_and_files() {
         let mut files = [file("a", 2000, &[200])];
-        files[0].issues[0].body += &" word".repeat(100);
+        files[0].issues[0].body += &" word".repeat(1000);
         files[0].issues[0].body += " Example";
         let text = &requests(&files, 100_000, |_| 0)[0].messages[1].content;
         assert!(text.contains("2000| code 2000") && text.ends_with("Example"));
         // Only the lines around it if the file does not fit.
-        let calls = requests(&files, 4000, |s| s.chars().count() / 4);
+        let calls = requests(&files, 5000, |s| s.chars().count() / 4);
         let text = &calls[0].messages[1].content;
         assert!(!text.contains("2000| code 2000") && text.ends_with("Example"));
     }

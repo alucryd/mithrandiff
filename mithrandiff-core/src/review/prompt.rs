@@ -3,7 +3,7 @@ use super::{
     context::shorten,
     diff::{Change, File},
     findings::SIMPLIFICATIONS,
-    instruct, moved, recent, verify,
+    instruct, moved, recent,
 };
 use minijinja::{Environment, context, syntax::SyntaxConfig, value::Serde};
 use regex::Regex;
@@ -203,14 +203,15 @@ fn review(
     Ok(messages)
 }
 
-/// The latest ones, as a long discussion must not crowd out the diff.
+/// The latest ones, as a long discussion must not crowd out the diff. The title is enough
+/// to not repeat a finding.
 fn earlier(config: &Config, resolved: bool) -> Vec<Value> {
     const EARLIER: usize = 30;
     let found = config.earlier.iter().rev();
     let found = found.filter(|e| e.resolved == resolved).take(EARLIER);
     found
         .map(|e| {
-            let mut description = verify::description(&e.body, 300);
+            let mut description = e.title.clone();
             match e.rejected.as_deref() {
                 Some("") => description += " (A maintainer rejected this.)",
                 Some(why) => {

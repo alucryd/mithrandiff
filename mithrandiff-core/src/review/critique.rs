@@ -13,8 +13,6 @@ use serde_json::Value;
 /// Diff lines shown on each side of the cited lines.
 const CONTEXT: usize = 20;
 const MAX_DIFF: usize = 2400;
-/// Characters of a comment. Its conclusion, such as that a test fails, comes last.
-const BODY: usize = 1500;
 /// Confidence a finding needs when its evidence is only plausible.
 const PLAUSIBLE: f64 = 0.75;
 
@@ -170,7 +168,8 @@ impl Critic {
                     format!("{:?}", c.severity).to_uppercase(),
                     c.category,
                     c.title,
-                    c.body.trim().chars().take(BODY).collect::<String>(),
+                    // Not cut, as its conclusion, such as that a test fails, comes last.
+                    c.body.trim(),
                     c.evidence,
                 )
             })

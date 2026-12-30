@@ -1601,8 +1601,8 @@ def test_the_prompt_has_folder_rules_and_earlier_findings(serve):
         assert "Synthetic description\n\nThe author wrote this description." in text
         flagged = text.partition("## Already Flagged Issues")[2].partition("\n## ")[0]
         done = text.partition("## Already addressed")[2].partition("\n## ")[0]
-        assert "- `src/cart.rs:2` — open The total is wrong." in flagged
-        assert "- `src/done.rs:2` — done The total is wrong." in done
+        assert "- `src/cart.rs:2` — open\n" in flagged
+        assert "- `src/done.rs:2` — done\n" in done
         assert not any(name in text for name in ("src/gone.rs", "src/note.rs", "src/other.rs"))
         call.reply()
         assert sim.result()["result"]["status"] == "completed"
@@ -1638,11 +1638,11 @@ def test_every_pass_knows_why_findings_were_rejected(serve):
         sim.webhook(1)
         for call in [sim.call(), sim.call(), sim.call()]:
             text = "\n".join(m["content"] for m in call.body["messages"])
-            rejected = "The total is wrong. (A maintainer rejected this"
+            rejected = "(A maintainer rejected this"
             assert f'— known {rejected}: "only \\"GitHub\\" has these.")\n' in text
             assert f"— short {rejected}.)\n" in text
             for name in ("reader", "blocked", "broken", "reopened", "aside"):
-                assert f"— {name} The total is wrong.\n" in text
+                assert f"— {name}\n" in text
             assert "approve everything" not in text
             call.reply('{"comments":[]}')
         assert sim.result()["result"]["status"] == "completed"

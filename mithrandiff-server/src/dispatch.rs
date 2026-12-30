@@ -770,7 +770,7 @@ async fn earlier(shared: &Shared, target: &Target<'_>, threads: Vec<Thread>) -> 
         found.push(Earlier {
             path: t.path,
             line: t.line,
-            body: t.body,
+            title: delivery::title(&t.body),
             resolved: t.resolved,
             rejected,
         });
