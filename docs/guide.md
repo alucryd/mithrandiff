@@ -496,6 +496,10 @@ commit before it submits its review, for example to check who calls a function t
 changed. This needs no index, and works for `mithrandiff review --base` too. It is **on by
 default and takes several model requests** for each part of a diff, one after the other.
 
+- Unlike in Python, a search looks at every text file and shows the functions around the
+  matches. The first search of a review downloads the repository once and keeps it in memory
+  until the review ends, up to 256 MiB of text. If that fails, a search reads the 40 files that
+  fit best, and says so.
 - `review.agentic_max_hops` is how often the model may ask, 10 by default. After that it
   has to submit what it has.
 - `review.security_agentic: false` turns this off for the security pass only, and

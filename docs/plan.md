@@ -112,9 +112,9 @@ what it needs to ask twice is slow. Replay past reviews with
 22. **Done.** **[Count what it asks for](guide.md#see-what-is-running).** Each step has its
     searches and reads, and how many came back empty. The instructions also say that one turn
     can hold several calls, which already worked.
-23. **Search every file.** A search opens the 40 files that rank best, so "nobody calls this"
-    can be wrong, and it shows lines without the function around them, so a read follows.
-    Download the repository once for each review, as indexing does.
+23. **Done.** **[Search every file](guide.md#let-the-model-look-around).** A search opened the 40
+    files that ranked best, so "nobody calls this" could be wrong, and it showed lines without
+    the function around them, so a read followed.
 24. **Read a function or type by its name**, instead of guessing its lines.
 25. **Call links from the code.** The indexing model lists the calls today, and can miss or
     invent some. First measure how often they are wrong on one repository, as that decides

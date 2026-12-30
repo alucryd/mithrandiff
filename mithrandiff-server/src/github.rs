@@ -4,8 +4,10 @@ mod forgejo;
 use crate::{
     Result, base_url,
     command::{Actor, is_reply},
-    fetch, limited_body,
+    fetch::{self, Snapshot},
+    limited_body,
     progress::Usage,
+    tools::LONGEST,
 };
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use mithrandiff_core::scheduler::{Platform, PullRequest};
@@ -909,10 +911,18 @@ impl Target<'_> {
         }
     }
 
+    pub fn snapshot(&self) -> Snapshot {
+        // GitHub also accepts the commit as the tree.
+        Snapshot {
+            commit: self.sha.into(),
+            tree: self.sha.into(),
+        }
+    }
+
     /// A text file at the reviewed commit.
     pub async fn file(&self, path: &str) -> Result<String> {
         self.github
-            .file(&self.pr.repo, self.sha, path, 4 * 1024 * 1024, self.token)
+            .file(&self.pr.repo, self.sha, path, LONGEST, self.token)
             .await?
             .ok_or("file is missing, too large or not text")
     }

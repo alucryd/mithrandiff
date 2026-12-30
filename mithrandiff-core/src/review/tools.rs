@@ -1,6 +1,11 @@
 //! What a model gets when it looks around in the repository. The caller reads
 //! the files.
-use super::{DATA, prompt::redact, select::globs};
+use super::{
+    DATA,
+    prompt::{language, redact},
+    select::globs,
+    symbols::symbols,
+};
 use globset::GlobSet;
 use regex::Regex;
 use serde::Deserialize;
@@ -14,8 +19,13 @@ const WINDOW: usize = 12_000;
 pub const TOTAL: usize = 80_000;
 const HITS: usize = 30;
 const LINE: usize = 240;
-/// Files one search reads.
-const SCANNED: usize = 40;
+/// Files a search reads one by one if they could not be read together.
+pub const SCANNED: usize = 40;
+/// Characters of code shown around the matches of one search.
+const AROUND: usize = 8_000;
+/// Longer functions are cut to the lines near the match.
+const WHOLE: usize = 60;
+const NEAR: usize = 15;
 pub const SPENT: &str =
     "[tool budget exhausted — no more tool calls accepted; submit your review now]";
 pub const PROSE: &str = "Your previous response was prose, not a tool call. Call `submit_review` now with the findings you have. Do not answer in prose.";
@@ -146,10 +156,11 @@ pub struct Search {
     pub names: bool,
 }
 
-/// Files to read for a search, and how many it leaves out.
-pub struct Selection {
-    pub paths: Vec<String>,
-    pub left_out: usize,
+/// Whether searches look at this file.
+pub fn searchable(path: &str) -> bool {
+    let texts = &DATA.tools;
+    !texts.skip_extensions.iter().any(|end| path.ends_with(end))
+        && !texts.skip_folders.iter().any(|dir| path.contains(dir))
 }
 
 fn extension(path: &str) -> String {
@@ -209,9 +220,9 @@ impl Search {
         format!("Path matches:\n{}", found.join("\n"))
     }
 
-    /// The files most likely to hold a match: named like the pattern, then
-    /// close to the changed files.
-    pub fn select(&self, tree: &BTreeSet<String>, changed: &[String]) -> Selection {
+    /// The files to search, the most likely ones first: named like the pattern,
+    /// then close to the changed files.
+    pub fn ranked(&self, tree: &BTreeSet<String>, changed: &[String]) -> Vec<String> {
         static WORD: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"[A-Za-z_][A-Za-z0-9_]{3,}").unwrap());
         let texts = &DATA.tools;
@@ -243,65 +254,131 @@ impl Search {
                     0
                 }
         };
-        let readable = tree.iter().filter(|path| {
-            self.wants(path)
-                && !texts.skip_extensions.iter().any(|end| path.ends_with(end))
-                && !texts.skip_folders.iter().any(|dir| path.contains(dir))
-        });
+        let readable = tree.iter().filter(|p| self.wants(p) && searchable(p));
         let mut ranked: Vec<_> = readable.map(|path| (-score(path), path)).collect();
         ranked.sort();
-        Selection {
-            left_out: ranked.len().saturating_sub(SCANNED),
-            paths: ranked
-                .into_iter()
-                .take(SCANNED)
-                .map(|(_, path)| path.clone())
-                .collect(),
-        }
+        ranked.into_iter().map(|(_, path)| path.clone()).collect()
     }
 
-    /// Matching lines, given what could be read of the selected files.
+    /// Matching lines, given what could be read of the files, and the code
+    /// around them if they are few.
     pub fn lines<'a>(
         &self,
         files: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
         left_out: usize,
     ) -> String {
         let mut hits = vec![];
-        let mut scanned = 0;
+        let mut places = vec![];
+        let (mut found, mut scanned) = (0, 0);
         for (path, content) in files {
-            if hits.len() == HITS {
-                break;
-            }
             scanned += 1;
-            for (i, line) in content.unwrap_or_default().split('\n').enumerate() {
-                if content.is_some() && self.regex.is_match(line) {
+            let Some(content) = content else { continue };
+            let mut lines = vec![];
+            for (i, line) in content.split('\n').enumerate() {
+                if !self.regex.is_match(line) {
+                    continue;
+                }
+                found += 1;
+                if hits.len() < HITS {
                     let (text, long) = cut(line.trim(), LINE);
                     let more = if long { "…" } else { "" };
                     hits.push(format!("{path}:{}: {text}{more}", i + 1));
-                    if hits.len() == HITS {
-                        break;
-                    }
+                    lines.push(i + 1);
                 }
             }
+            if !lines.is_empty() {
+                places.push((path, content, lines));
+            }
         }
+        let more = match left_out {
+            0 => String::new(),
+            n => format!("; {n} more files not scanned — narrow with `path_glob`"),
+        };
         if hits.is_empty() {
-            let more = match left_out {
-                0 => String::new(),
-                n => format!("; {n} more files not scanned — narrow with `path_glob`"),
-            };
             return format!(
                 "[no content matches for `{}` (scanned {scanned} files{more})]",
                 self.pattern
             );
         }
-        let first = if hits.len() == HITS {
-            format!(" showing first {HITS}")
+        let (first, around) = if found > HITS {
+            (format!(" showing first {HITS} of {found}"), String::new())
         } else {
-            String::new()
+            (String::new(), around(&places))
         };
         format!(
-            "Content matches (scanned {scanned} files):{first}\n{}",
+            "Content matches (scanned {scanned} files{more}):{first}\n{}{around}",
             hits.join("\n")
         )
+    }
+}
+
+/// The functions or types that hold these lines, as far as they fit.
+fn around(places: &[(&str, &str, Vec<usize>)]) -> String {
+    let mut parts = String::new();
+    let mut left = AROUND;
+    for (path, content, hits) in places {
+        let all: Vec<_> = content.split('\n').collect();
+        let symbols = symbols(content, language(path));
+        // The last line shown of this file.
+        let mut shown = 0;
+        for &hit in hits.iter() {
+            // The innermost one starts last.
+            let holds = |s: &&super::symbols::Symbol| s.start <= hit && hit <= s.end;
+            let Some(symbol) = symbols.iter().rfind(holds) else {
+                continue;
+            };
+            if hit <= shown {
+                continue;
+            }
+            let (mut start, mut end) = (symbol.start, symbol.end.min(all.len()));
+            if end - start >= WHOLE {
+                start = start.max(hit.saturating_sub(NEAR));
+                end = end.min(hit + NEAR);
+            }
+            start = start.max(shown + 1);
+            let lines = all[start - 1..end].iter().enumerate();
+            let lines = lines.map(|(i, line)| format!("{:>5}  {}", start + i, cut(line, LINE).0));
+            let dot = if symbol.owner.is_empty() { "" } else { "." };
+            let part = format!(
+                "\n\n`{path}` lines {start}-{end}, in `{}{dot}{}`:\n```\n{}\n```",
+                symbol.owner,
+                symbol.name,
+                lines.collect::<Vec<_>>().join("\n")
+            );
+            let size = part.chars().count();
+            if size <= left {
+                left -= size;
+                parts += &part;
+                shown = end;
+            }
+        }
+    }
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn shows_the_functions_around_matches() {
+        let body = "    step();\n".repeat(100);
+        let source = format!(
+            "use a::cart;\n\nfn one() {{\n    cart();\n    cart();\n}}\n\nfn long() {{\n{body}    cart();\n{body}}}\n"
+        );
+        let search = Search::new(&json!({"pattern":"cart"})).unwrap();
+        let answer = search.lines([("a.rs", Some(source.as_str())), ("b.bin", None)], 0);
+        assert!(answer.starts_with("Content matches (scanned 2 files):\na.rs:1: use a::cart;"));
+        // Once for both matches in it, and nothing for the import.
+        assert_eq!(answer.matches("in `one`").count(), 1);
+        assert!(answer.contains("`a.rs` lines 3-6, in `one`:\n```\n    3  fn one() {"));
+        assert!(answer.contains("`a.rs` lines 94-124, in `long`"));
+        assert_eq!(answer.matches("```").count(), 4);
+
+        let search = Search::new(&json!({"pattern":"step"})).unwrap();
+        let answer = search.lines([("a.rs", Some(source.as_str()))], 3);
+        let head = "Content matches (scanned 1 files; 3 more files not scanned — narrow with `path_glob`): showing first 30 of 200\n";
+        assert!(answer.starts_with(head) && !answer.contains("```"));
     }
 }
