@@ -3,6 +3,7 @@ use crate::{fetch::unpacked, git::Branch, github::Target};
 use futures_util::future::join_all;
 use mithrandiff_core::review::{
     Config, Plan,
+    before::Originals,
     tools::{Named, SCANNED, Search, clean, missing, searchable, window},
 };
 use serde_json::Value;
@@ -41,6 +42,7 @@ type Content = Option<Arc<str>>;
 pub(crate) struct Tools<'a> {
     source: Source<'a>,
     changed: Vec<String>,
+    originals: Arc<Originals>,
     /// How often the model may ask for something.
     pub turns: usize,
     /// Whether the security pass may use them too.
@@ -61,6 +63,7 @@ impl<'a> Tools<'a> {
         (config.review.agentic_tools && !changed.is_empty()).then(|| Self {
             source,
             changed,
+            originals: plan.originals(),
             turns: config.review.agentic_max_hops,
             security: config.review.security_agentic,
             second_look: config.review.second_look,
@@ -176,6 +179,17 @@ impl<'a> Tools<'a> {
                 let Some(path) = args["path"].as_str().filter(|s| !s.is_empty()) else {
                     return "[error: missing `path` argument]".into();
                 };
+                // A file that did not change is still what it was.
+                if args["before"] == true
+                    && let Some(current) = self.originals.current(path)
+                {
+                    // Not from memory, as hidden secrets would not match the diff.
+                    let now = self.source.read(current).await;
+                    return match self.originals.content(path, now.as_deref()) {
+                        Ok(text) => window(path, &clean(&text), args),
+                        Err(answer) => answer,
+                    };
+                }
                 let tree = self.tree().await;
                 if !tree.is_empty() && !tree.contains(path) {
                     return missing(path, tree);

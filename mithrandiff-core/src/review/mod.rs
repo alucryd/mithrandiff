@@ -1,5 +1,6 @@
 //! Transport-independent first review pass. The caller supplies a model
 //! transport and owns the future for the entire review.
+pub mod before;
 mod context;
 mod critique;
 mod diagram;
@@ -268,6 +269,7 @@ pub enum Pass {
 }
 
 pub struct Plan {
+    originals: std::sync::Arc<before::Originals>,
     config: Config,
     chunks: Vec<Vec<diff::File>>,
     security: Vec<Vec<diff::File>>,
@@ -346,6 +348,7 @@ impl Plan {
             return Err("invalid confidence threshold");
         }
         let mut patch = diff::parse(text)?;
+        let originals = before::Originals(patch.clone()).into();
         moved::mark(&mut patch);
         if let Some(since) = &config.since {
             recent::mark(&mut patch, since);
@@ -398,6 +401,7 @@ impl Plan {
             security,
             quality,
             manifests,
+            originals,
             packages: vec![],
             context: String::new(),
             scanned,
@@ -436,6 +440,11 @@ impl Plan {
     /// Tell that request what the repository already depends on.
     pub fn set_packages(&mut self, names: Vec<String>) {
         self.packages = names;
+    }
+
+    /// For reading files as they were.
+    pub fn originals(&self) -> std::sync::Arc<before::Originals> {
+        self.originals.clone()
     }
 
     /// Every file in the diff, including those left out.

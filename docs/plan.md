@@ -130,7 +130,8 @@ what it needs to ask twice is slow. Replay past reviews with
       file, then in imported ones, then for a name that exists once. Leave out what stays
       unclear.
 26. **Find callers.** Each call with its code and the function around it, from these links.
-27. **Read a file as it was before the pull request**, to compare behaviour.
+27. **Done.** **[Read a file as it was before the pull request](guide.md#let-the-model-look-around)**,
+    to compare behaviour. This undoes the diff, as the base branch may have moved on.
 
 Not planned: a shell, running code or web access, as a malicious pull request could misuse
 them. Git history rarely decides whether a finding is right, and the self-check already has the
