@@ -1482,7 +1482,8 @@ def test_resolves_only_confirmed_threads_before_the_review(serve):
         sim.unresolvable = {"stuck"}
         sim.expected_error = "could not resolve 1 of 2 fixed threads"
         sim.webhook(1)
-        call = sim.call()
+        # Side by side, each about one finding.
+        calls = [sim.call() for _ in range(3)]
         assert sim.calls.empty() and sim.resolved == []
 
         def thread(name, line, outdated=False):
@@ -1490,21 +1491,25 @@ def test_resolves_only_confirmed_threads_before_the_review(serve):
 
         lines = long.splitlines()
         windows = [thread("stuck", 300, True)]
-        python = build_verify_fixes_prompt(
-            [
-                ("src/cart.rs", "1| one\n2| two", [thread("fixed", 2), thread("open", 1)]),
-                ("a dir/long#1.rs", _extract_sections(lines, windows, 50), windows),
-            ]
-        )
-        sent = call.body["messages"]
-        # Python does not say that a fix can be elsewhere.
-        more = " The fix can also be elsewhere in the code shown, such as in a caller."
-        assert more in sent[0]["content"]
-        assert sent[0]["content"].replace(more, "") == python[0]["content"]
-        assert sent[1]["content"].startswith(python[1]["content"])
-        assert call.body["temperature"] == 0
+        files = [
+            ("src/cart.rs", "1| one\n2| two", [thread("fixed", 2)]),
+            ("src/cart.rs", "1| one\n2| two", [thread("open", 1)]),
+            ("a dir/long#1.rs", _extract_sections(lines, windows, 50), windows),
+        ]
+        expected = [build_verify_fixes_prompt([file]) for file in files]
+        sent = [call.body["messages"] for call in calls]
+        for python in expected:
+            [ours] = [m for m in sent if m[1]["content"].startswith(python[1]["content"])]
+            # Python does not say that a fix can be elsewhere.
+            more = " The fix can also be elsewhere in the code shown, such as in a caller."
+            assert more in ours[0]["content"]
+            assert ours[0]["content"].replace(more, "") == python[0]["content"]
+        assert all(call.body["temperature"] == 0 for call in calls)
 
-        call.reply(verdicts(fixed=True, open=False, stuck=True, gone=True, human=True, other=True))
+        # A reply about other threads changes nothing.
+        reply = verdicts(fixed=True, open=False, stuck=True, gone=True, human=True, other=True)
+        for call in calls:
+            call.reply(reply)
         sim.call().reply()
         result = sim.result()["result"]
         assert result["status"] == "completed"
@@ -1515,7 +1520,7 @@ def test_resolves_only_confirmed_threads_before_the_review(serve):
             "failed_requests": 0,
         }
         assert sorted(sim.resolved) == ["fixed", "stuck"]
-        assert result["token_usage"]["attempts"] == 2
+        assert result["token_usage"]["attempts"] == 4
 
 
 @pytest.mark.parametrize("reply", ["not json", "{}", None])
@@ -1789,7 +1794,8 @@ def test_reads_replies_that_do_not_mention_it(serve):
         says("bot", ("other", "Automated", "Bot"))
         says("blocked", ("troll", "It is fine", user))
         sim.webhook(1)
-        sim.call().reply(verdicts())
+        for _ in names + ignored:
+            sim.call().reply(verdicts())
         answers = {
             "owner": "ACCEPTED: `two` checks it, @dev.",
             "guest": "ACCEPTED: `one` checks it.",

@@ -304,9 +304,9 @@ fixed in the current files, then resolves the confirmed ones. Resolved blockers 
 longer lower the merge confidence. Set `review.auto_resolve_conversations: false`
 to disable it.
 
-- This adds at least one model request per review when open findings exist.
-  Requests run before the review chunks, never alongside them, and are split to
-  fit `llm.max_context_tokens`.
+- This adds one model request per open finding, so that the model looks at nothing else.
+  They run before the review chunks. `max_concurrent_chunks` or the
+  [requests at once](#controlling-load) decide how many run at the same time.
 - The model sees the whole file up to 2000 lines, if it fits. Of longer files it sees 50 lines
   on each side of a finding, so a fix further away may leave the thread open.
 - `thread_resolution` in the JSON output counts checked, fixed and resolved
