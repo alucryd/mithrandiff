@@ -190,12 +190,18 @@ impl<'a> Tools<'a> {
                     Ok(named) => named,
                     Err(answer) => return answer,
                 };
+                if !(args["path"].is_null() || args["path"].is_string()) {
+                    return "[error: `path` must be a string]".into();
+                }
                 let tree = self.tree().await;
                 let (found, left_out) = match args["path"].as_str().filter(|s| !s.is_empty()) {
                     Some(path) if !tree.is_empty() && !tree.contains(path) => {
                         return missing(path, tree);
                     }
-                    Some(path) => (vec![(path.to_owned(), self.read(path).await)], 0),
+                    Some(path) => match self.read(path).await {
+                        None => return format!("[failed to read `{path}`]"),
+                        content => (vec![(path.to_owned(), content)], 0),
+                    },
                     None if tree.is_empty() => {
                         return "[repo tree not loaded; pass `path`]".into();
                     }

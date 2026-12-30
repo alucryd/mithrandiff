@@ -51,8 +51,12 @@ static RUST: LazyLock<Patterns> = LazyLock::new(|| {
     patterns(&[
         (r"^\s*impl(?:<[^>]*>)?\s+(?<name>\w+)", true),
         (
-            r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+(?<name>\w+)",
+            r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum)\s+(?<name>\w+)",
             false,
+        ),
+        (
+            r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?trait\s+(?<name>\w+)",
+            true,
         ),
         (
             r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe)\s+)*fn\s+(?<name>\w+)",

@@ -141,13 +141,20 @@ def test_reads_functions_by_name(review, github, shop):  # noqa: F811
 
     with review(base="main", config=settings(github)) as run:
         looks = [named("total"), named("total", path="tests/total_test.rs"), named("a b")]
-        use(github.call(), *looks, named("total", path="nowhere"), named("absent"))
+        use(
+            github.call(),
+            *looks,
+            named("total", path="nowhere"),
+            named("absent"),
+            named("total", path=3),
+        )
         call = github.call()
-        whole, elsewhere, invalid, nowhere, absent = answers(call)
+        whole, elsewhere, invalid, nowhere, absent, number = answers(call)
         assert "lines 1-3, `total`:\n```\n    1  fn total() {\n    2      cart()\n    3  }" in whole
         assert elsewhere == "[no function or type `total` found; try `grep_repo`]"
         assert invalid.startswith("[error") and nowhere.startswith("[file not found")
         assert absent.startswith("[no function or type")
+        assert number == "[error: `path` must be a string]"
         use(call, ("submit_review", CLEAN))
         run.finish()
 

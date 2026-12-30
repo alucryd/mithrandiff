@@ -196,14 +196,18 @@ impl Named {
     pub fn read<'a>(
         &self,
         files: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
-        left_out: usize,
+        mut left_out: usize,
     ) -> String {
         let plain = self.name.rsplit('.').next().unwrap_or_default();
         let mut exact = vec![];
         // The type may be a module, or one the patterns do not know.
         let mut alike = vec![];
         for (path, content) in files {
-            let content = content.unwrap_or_default();
+            let Some(content) = content else {
+                // Others hold no code.
+                left_out += usize::from(!language(path).is_empty());
+                continue;
+            };
             if !content.contains(plain) {
                 continue;
             }
@@ -229,8 +233,11 @@ impl Named {
         let mut parts = vec![];
         let mut others = vec![];
         let mut left = WINDOW;
+        let (mut of, mut all) = ("", vec![]);
         for (path, content, symbol) in found {
-            let all: Vec<_> = content.split('\n').collect();
+            if of != path {
+                (of, all) = (path, content.split('\n').collect());
+            }
             let mut end = symbol.end.min(all.len());
             let mut part = excerpt(path, &all, symbol.start, end, "", &symbol);
             if parts.is_empty() && part.chars().count() > left {
@@ -267,6 +274,9 @@ impl Named {
             parts.push(format!(
                 "Also defined at {places}{rest}. Pass `path` to see one."
             ));
+        }
+        if left_out > 0 {
+            parts.push(format!("[{left_out} files were not read]"));
         }
         parts.join("\n\n")
     }
@@ -438,7 +448,11 @@ fn excerpt(
     symbol: &Symbol,
 ) -> String {
     let lines = all[start - 1..end].iter().enumerate();
-    let lines = lines.map(|(i, line)| format!("{:>5}  {}", start + i, cut(line, LINE).0));
+    let lines = lines.map(|(i, line)| {
+        let (text, long) = cut(line, LINE);
+        let more = if long { "… [line cut]" } else { "" };
+        format!("{:>5}  {text}{more}", start + i)
+    });
     let lines = lines.collect::<Vec<_>>().join("\n");
     let dot = if symbol.owner.is_empty() { "" } else { "." };
     let name = format!("{}{dot}{}", symbol.owner, symbol.name);
@@ -532,5 +546,19 @@ mod tests {
         let named = Named::new(&json!({"name":"long"})).unwrap();
         let cut = named.read([("a.rs", Some(long.as_str()))], 0);
         assert!(cut.chars().count() < WINDOW + 200 && cut.contains("[cut: it ends at line 2002;"));
+
+        let source = format!(
+            "pub trait Open {{\n    fn open(&self) {{\n        \"{}\";\n    }}\n}}\n",
+            "x".repeat(300)
+        );
+        let files = [
+            ("a.rs", Some(source.as_str())),
+            ("late.rs", None),
+            ("b.bin", None),
+        ];
+        let named = Named::new(&json!({"name":"Open.open"})).unwrap();
+        let found = named.read(files, 2);
+        assert!(found.starts_with("`a.rs` lines 2-4, `Open.open`:"));
+        assert!(found.contains("x… [line cut]\n") && found.ends_with("[3 files were not read]"));
     }
 }

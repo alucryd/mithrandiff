@@ -81,6 +81,7 @@ def lookups():
             "required": ["name"],
         },
     }
+    # Already there when a test loads this a second time.
     theirs = [t for t in json.loads(text) if t["function"]["name"] != "read_symbol"]
     return [*theirs, {"type": "function", "function": by_name}]
 
