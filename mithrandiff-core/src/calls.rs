@@ -168,6 +168,7 @@ struct Token<'a> {
     text: &'a str,
     /// Whether it compares, for `<` and `>`.
     compares: bool,
+    line: usize,
 }
 
 impl Token<'_> {
@@ -186,7 +187,10 @@ struct Found {
     inner: bool,
     /// What it uses from an unknown place. Here the model's links count.
     methods: HashSet<String>,
-    used: BTreeSet<(String, String, String)>,
+    /// With the line of each use, or 0 for one that only passes it on.
+    used: BTreeSet<(String, String, String, usize)>,
+    /// The line that is read, from 1, or 0 for what is not in a function or constant.
+    line: usize,
     /// Files that an import can mean.
     imported: BTreeSet<String>,
     /// Who uses something of a file under a name that it may not have.
@@ -196,11 +200,16 @@ struct Found {
 }
 
 impl Found {
+    fn link(&mut self, from: &str, file: String, name: &str) {
+        self.used
+            .insert((from.into(), file, name.into(), self.line));
+    }
+
     /// Link to the tables in a string.
     fn query(&mut self, from: &str, text: &str) {
         let tables = tables::queried(text).into_iter();
         self.used
-            .extend(tables.map(|name| (from.into(), tables::TABLE.into(), name)));
+            .extend(tables.map(|name| (from.into(), tables::TABLE.into(), name, self.line)));
     }
 }
 
@@ -285,7 +294,7 @@ impl<'a> File<'a> {
             if wrong {
                 continue;
             }
-            self.found.used.insert((from.into(), file, name.clone()));
+            self.found.link(from, file, name);
         }
     }
 
@@ -363,6 +372,7 @@ impl<'a> File<'a> {
                 let name = name.to_owned();
                 // Whoever uses it from here uses what is behind it.
                 if public {
+                    self.found.line = 0;
                     self.link(&name, &item);
                 }
                 self.reach(&item);
@@ -464,6 +474,7 @@ impl<'a> File<'a> {
                     kind: node.kind(),
                     text: self.text(node),
                     compares,
+                    line: node.end_position().row + 1,
                 };
                 if named && matches!(token.kind, "identifier" | "shorthand_field_identifier") {
                     variables.insert(token.text);
@@ -505,6 +516,7 @@ impl<'a> File<'a> {
         while at < tokens.len() {
             let start = at;
             at += 1;
+            self.found.line = tokens[start].line;
             if matches!(tokens[start].kind, "string_literal" | "string_content") {
                 self.found.query(from, tokens[start].text);
             }
@@ -534,6 +546,7 @@ impl<'a> File<'a> {
                     break;
                 }
             }
+            self.found.line = tokens[at - 1].line;
             let absolute = before == "::";
             // The rest of `a::<T>::b`, which was read with its start.
             let later =
@@ -710,16 +723,27 @@ fn rust(file: &Source, crates: &Crates) -> Option<Found> {
     Some(code.found)
 }
 
+/// None for other languages, or without valid syntax.
+fn read(file: &Source, crates: &Crates) -> Option<Found> {
+    match file.path.rsplit_once('.').map_or("", |(_, end)| end) {
+        "rs" => rust(file, crates),
+        end if end == "py" || SCRIPTS.contains(&end) => scripts::find(file, crates),
+        _ => None,
+    }
+}
+
+/// What uses something of another file, that file, what it uses there, and the line of the
+/// use or 0 if it only passes it on. Not every file exists, as code can mean one of several.
+pub fn places(file: &Source, crates: &Crates) -> Vec<(String, String, String, usize)> {
+    let used = read(file, crates).map(|found| found.used);
+    used.into_iter().flatten().collect()
+}
+
 /// Take the symbols and links of a file from its code. The summary and the descriptions
 /// stay. So do the model's links to methods that are called here, as the syntax does not
 /// say where they are. For other languages, or without valid syntax, everything stays.
 pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
-    let found = match file.path.rsplit_once('.').map_or("", |(_, end)| end) {
-        "rs" => rust(file, crates),
-        end if end == "py" || SCRIPTS.contains(&end) => scripts::find(file, crates),
-        _ => None,
-    };
-    let Some(mut found) = found else {
+    let Some(mut found) = read(file, crates) else {
         return;
     };
     let last = |name: &str| {
@@ -751,7 +775,10 @@ pub fn correct(file: &Source, about: &mut Summary, crates: &Crates) {
         let mut parts = path.split(['/', '.']);
         found.imported.contains(path) || parts.any(|part| found.unknown.contains(part))
     });
-    about.calls.append(&mut found.used);
+    let used = found.used.into_iter();
+    about
+        .calls
+        .extend(used.map(|(from, path, to, _)| (from, path, to)));
     about.calls.retain(|(_, path, _)| *path != file.path);
 }
 
@@ -930,6 +957,22 @@ mod tests {
                 "f src/m/type.rs go",
             ]
         );
+    }
+
+    #[test]
+    fn knows_the_line_of_each_use() {
+        let file = Source {
+            path: "src/m.rs".into(),
+            content: "pub use crate::a::b;\nfn f() {\n    b();\n    \"SELECT 1 FROM carts\";\n}\n"
+                .into(),
+        };
+        let found = places(&file, &Crates::new("whole", ["src/a.rs"]));
+        let lines = |name: &str| -> BTreeSet<_> {
+            let own = found.iter().filter(|(_, _, to, _)| to == name);
+            own.map(|(from, _, _, line)| (&**from, *line)).collect()
+        };
+        assert_eq!(lines("b"), [("b", 0), ("f", 3)].into());
+        assert_eq!(lines("carts"), [("f", 4)].into());
     }
 
     #[test]

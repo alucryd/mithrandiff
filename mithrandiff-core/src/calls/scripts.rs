@@ -175,7 +175,7 @@ impl<'a> File<'a> {
 
     fn link(&mut self, from: &str, module: &str, name: &str) {
         for file in self.files(module) {
-            self.found.used.insert((from.into(), file, name.into()));
+            self.found.link(from, file, name);
         }
     }
 
@@ -473,6 +473,7 @@ impl<'a> File<'a> {
                 self.scopes.pop();
                 continue;
             };
+            self.found.line = node.end_position().row + 1;
             match node.kind() {
                 "import_statement"
                 | "import_from_statement"
@@ -865,6 +866,7 @@ pub(super) fn find(file: &Source, crates: &Crates) -> Option<Found> {
         let given = function.filter(|_| python && item.name.starts_with("test"));
         let given = given.and_then(|node| node.child_by_field_name("parameters"));
         for name in given.into_iter().flat_map(names) {
+            code.found.line = name.start_position().row + 1;
             code.name_used(item.name, &[code.text(name)]);
         }
         code.read(item);

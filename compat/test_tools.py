@@ -182,6 +182,24 @@ def test_reads_functions_by_name(review, github, shop):  # noqa: F811
         run.finish()
 
 
+def test_finds_callers(review, github, shop):  # noqa: F811
+    def callers(name, **more):
+        return "find_callers", {"name": name, **more}
+
+    with review(base="main", config=settings(github)) as run:
+        looks = [callers("total"), callers("total", path=""), callers("total", path="nowhere")]
+        use(github.call(), *looks, callers("absent"), callers("total", path=3), callers(""))
+        call = github.call()
+        found, same, nowhere, absent, number, invalid = answers(call)
+        assert found.startswith("`total` is defined at src/total.rs:1.") and same == found
+        assert "tests/total_test.rs:1: fn check() { total(); }" in found
+        assert nowhere.startswith("[file not found") and invalid.startswith("[error")
+        assert absent == "[no use of `absent` found.]"
+        assert number == "[error: `path` must be a string]"
+        use(call, ("submit_review", CLEAN))
+        run.finish()
+
+
 def test_reads_files_as_they_were(review, github, shop):  # noqa: F811
     def before(path):
         return read(path, before=True)

@@ -512,6 +512,10 @@ default and takes several model requests** for each part of a diff, one after th
   fit best, and says so.
 - It can also read a function or type by its name, wherever it is defined, and a file as it
   was before the pull request.
+- It can also ask what uses a function or type. In Rust, TypeScript, JavaScript and Python this
+  tells apart functions of the same name, by what each file imports. Uses that stay unclear,
+  such as `cart.add()` without the type of `cart`, are listed apart, and so are those in other
+  languages. This reads the reviewed commit, not the index.
 - It only sees this repository, not the code of its libraries. Searches skip lockfiles, images
   and folders such as `vendor/`. A search that finds nothing says why, so that the model can
   correct it.

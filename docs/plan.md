@@ -133,7 +133,9 @@ what it needs to ask twice is slow. Replay past reviews with
     - Tree-sitter only knows the syntax, not which `save()` a call means. Look in the same
       file, then in imported ones, then for a name that exists once. Leave out what stays
       unclear.
-26. **Find callers.** Each call with its code and the function around it, from these links.
+26. **Done.** **[Find callers](guide.md#let-the-model-look-around).** Each use with the function
+    around it. This reads the links from the reviewed commit, as the index only has the default
+    branch.
 27. **Done.** **[Read a file as it was before the pull request](guide.md#let-the-model-look-around)**,
     to compare behaviour. This undoes the diff, as the base branch may have moved on.
 

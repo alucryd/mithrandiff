@@ -387,6 +387,10 @@ def test_indexing_matches_python(binary, monkeypatch):  # noqa: F811
         assert bool(found) == (is_manifest(path) and len(content) > 2), path
     for (language, code), found in zip(CODE, report["symbols"], strict=True):
         python = [(s.name, s.start_line, s.end_line) for s in extract_symbols(code, language)]
+        if language == "typescript":
+            # Python does not see the methods of a class.
+            assert [s["name"] for s in found if s["owner"]] == ["run"]
+            found = [s for s in found if not s["owner"]]
         assert [(s["name"], s["start"], s["end"]) for s in found] == python, language
         assert python or language in ("", "css")
     # Python's limits lost most of a longer file.

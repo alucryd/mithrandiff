@@ -1,10 +1,13 @@
 //! Lets the model read and search the repository at the reviewed commit.
 use crate::{fetch::unpacked, git::Branch, github::Target};
 use futures_util::future::join_all;
-use mithrandiff_core::review::{
-    Config, Plan,
-    before::Originals,
-    tools::{Named, SCANNED, Search, clean, missing, searchable, window},
+use mithrandiff_core::{
+    calls::Crates,
+    review::{
+        Config, Plan,
+        before::Originals,
+        tools::{Named, SCANNED, Search, clean, missing, searchable, window},
+    },
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -227,6 +230,43 @@ impl<'a> Tools<'a> {
                         files.map(|(path, text)| (&**path, text.as_deref())),
                         left_out,
                     )
+                });
+                answer
+                    .await
+                    .unwrap_or_else(|_| "[error: the search failed]".into())
+            }
+            "find_callers" => {
+                let named = match Named::new(args) {
+                    Ok(named) => named,
+                    Err(answer) => return answer,
+                };
+                let only = match &args["path"] {
+                    Value::Null => None,
+                    Value::String(path) => Some(path.clone()).filter(|path| !path.is_empty()),
+                    _ => return "[error: `path` must be a string]".into(),
+                };
+                let tree = self.tree().await;
+                if tree.is_empty() {
+                    return "[search unavailable: repo tree not loaded]".into();
+                }
+                if let Some(path) = only.as_ref().filter(|path| !tree.contains(*path)) {
+                    return missing(path, tree);
+                }
+                let repo = match &self.source {
+                    Source::Github(target) => target.pr.repo.as_str(),
+                    _ => "",
+                };
+                let crates = Crates::new(repo, tree.iter().map(String::as_str));
+                // First, as a search can leave it out.
+                if let Some(path) = &only {
+                    self.load(tree).await;
+                    self.read(path).await;
+                }
+                let (found, left_out) = self.gather(tree, &named.search).await;
+                let answer = tokio::task::spawn_blocking(move || {
+                    let files = found.iter();
+                    let files = files.map(|(path, text)| (&**path, text.as_deref()));
+                    named.callers(files, only.as_deref(), &crates, left_out)
                 });
                 answer
                     .await
