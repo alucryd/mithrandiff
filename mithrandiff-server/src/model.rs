@@ -10,6 +10,7 @@ use crate::{
     stream,
     tools::Tools,
 };
+use futures_util::future::{Either, join, maybe_done, select};
 use mithrandiff_core::confidence::Score;
 use mithrandiff_core::review::{
     ChangedFile, Message, Outcome, Pass, Plan, diagram, review_object, tools as texts,
@@ -18,9 +19,10 @@ use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::pin::pin;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::time::timeout_at;
+use tokio::{sync::Semaphore, time::timeout_at};
 
 /// Output budget for one more try after a reply was cut off.
 const RETRY_TOKENS: u32 = 16384;
@@ -687,53 +689,79 @@ impl Model {
         let (security, fallback) = self.security();
         let guarded = tools.filter(|tools| tools.security);
         let reasons: Vec<OnceLock<String>> = passes.iter().map(|_| OnceLock::new()).collect();
-        let mut outcome = plan
-            .execute(
-                |index, messages| {
-                    let (failure, usage) = (&reasons[index], &usage);
-                    let pass = passes[index].0;
-                    let same = |passes: &[(Pass, _)]| passes.iter().filter(|p| p.0 == pass).count();
-                    let (part, parts) = (same(&passes[..=index]), same(&passes));
-                    let (security, fallback) = (&security, &fallback);
-                    async move {
-                        let usage = &usage.part(stage(pass), part, parts);
-                        let reply = match (pass, fallback) {
-                            (Pass::Review, _) => {
-                                let again = tools.is_some_and(|t| t.second_look);
-                                self.examine(messages, tools, again, usage).await
-                            }
-                            (Pass::Quality, _) => self.examine(messages, tools, false, usage).await,
-                            (Pass::Dependency, _) => self.chunk(messages, usage, Some(0.0)).await,
-                            (Pass::Security, None) => {
-                                security.examine(messages, guarded, false, usage).await
-                            }
-                            (Pass::Security, Some(fallback)) => {
-                                match security
-                                    .examine(messages.clone(), guarded, false, usage)
-                                    .await
-                                {
-                                    Err(reason) => {
-                                        usage
-                                            .note(format!("Used the review model after: {reason}"));
-                                        fallback.chunk(messages, usage, None).await
-                                    }
-                                    reply => reply,
+        // For everything this review asks.
+        let room = Semaphore::new(plan.concurrency());
+        // One for each pass that has started.
+        let started = Semaphore::new(0);
+        let count = passes.len() as u32;
+        // It only needs the diff, so it does not wait for the findings. But it must not
+        // delay them, so every pass gets its place first.
+        let walkthrough = async {
+            let Some(messages) = prompt else {
+                return (Description::default(), None);
+            };
+            let _all = started.acquire_many(count).await;
+            let _place = room.acquire().await;
+            let usage = usage.open("walkthrough");
+            let model = self.step(self.settings.steps.walkthrough.as_ref());
+            let (found, error) = model.describe(messages, &usage, gated).await;
+            if let Some(reason) = &error {
+                usage.fail(reason);
+            }
+            (found, error)
+        };
+        let mut walkthrough = Box::pin(maybe_done(walkthrough));
+        let passed = plan.execute(
+            |index, messages| {
+                let (failure, usage) = (&reasons[index], &usage);
+                let pass = passes[index].0;
+                let same = |passes: &[(Pass, _)]| passes.iter().filter(|p| p.0 == pass).count();
+                let (part, parts) = (same(&passes[..=index]), same(&passes));
+                let (security, fallback) = (&security, &fallback);
+                let (room, started) = (&room, &started);
+                async move {
+                    let _place = room.acquire().await;
+                    started.add_permits(1);
+                    let usage = &usage.part(stage(pass), part, parts);
+                    let reply = match (pass, fallback) {
+                        (Pass::Review, _) => {
+                            let again = tools.is_some_and(|t| t.second_look);
+                            self.examine(messages, tools, again, usage).await
+                        }
+                        (Pass::Quality, _) => self.examine(messages, tools, false, usage).await,
+                        (Pass::Dependency, _) => self.chunk(messages, usage, Some(0.0)).await,
+                        (Pass::Security, None) => {
+                            security.examine(messages, guarded, false, usage).await
+                        }
+                        (Pass::Security, Some(fallback)) => {
+                            match security
+                                .examine(messages.clone(), guarded, false, usage)
+                                .await
+                            {
+                                Err(reason) => {
+                                    usage.note(format!("Used the review model after: {reason}"));
+                                    fallback.chunk(messages, usage, None).await
                                 }
-                            }
-                        };
-                        match reply {
-                            Ok(content) => Ok(Some(content)),
-                            Err(reason) => {
-                                usage.fail(&reason);
-                                failure.get_or_init(|| reason);
-                                Ok(None)
+                                reply => reply,
                             }
                         }
+                    };
+                    match reply {
+                        Ok(content) => Ok(Some(content)),
+                        Err(reason) => {
+                            usage.fail(&reason);
+                            failure.get_or_init(|| reason);
+                            Ok(None)
+                        }
                     }
-                },
-                None,
-            )
-            .await?;
+                }
+            },
+            None,
+        );
+        let mut outcome = match select(pin!(passed), walkthrough.as_mut()).await {
+            Either::Left((outcome, _)) => outcome,
+            Either::Right((_, passed)) => passed.await,
+        }?;
         let mut failures = vec![];
         let mut previous = None;
         let mut chunk = 0;
@@ -753,25 +781,25 @@ impl Model {
             .iter()
             .map(|f| json!({"stage":f.stage,"chunk":f.chunk,"reason":f.reason}))
             .collect();
-        // Do not exceed the per-review chunk limit by running an extra request
-        // alongside the chunk pass.
-        // shortcut: also grades findings already open on GitHub, which are only
-        // dropped later. Load the threads first if repeat reviews cost too much.
-        let checks = match target {
-            // shortcut: waits in its place among the running reviews, so others may
-            // wait for this CI too. Give up the place if that hurts.
-            Some((target, patience)) if critic.is_some() && !outcome.comments.is_empty() => {
-                let checks = target.final_checks(patience, &usage).await;
-                checks.unwrap_or_else(|reason| {
-                    eprintln!("Mithrandiff self-check runs without CI results: {reason}");
-                    vec![]
-                })
-            }
-            _ => vec![],
-        };
-        if let Some(critic) = critic
-            && let Some(messages) = critic.messages(&outcome.comments, &checks)
-        {
+        let describes = outcome.failed_chunks < outcome.total_chunks;
+        let check = async {
+            // shortcut: also grades findings already open on GitHub, which are only
+            // dropped later. Load the threads first if repeat reviews cost too much.
+            let critic = critic.filter(|_| !outcome.comments.is_empty())?;
+            let checks = match target {
+                // shortcut: waits in its place among the running reviews, so others may
+                // wait for this CI too. Give up the place if that hurts.
+                Some((target, patience)) => {
+                    let checks = target.final_checks(patience, &usage).await;
+                    checks.unwrap_or_else(|reason| {
+                        eprintln!("Mithrandiff self-check runs without CI results: {reason}");
+                        vec![]
+                    })
+                }
+                None => vec![],
+            };
+            let messages = critic.messages(&outcome.comments, &checks)?;
+            let _place = room.acquire().await;
             let usage = usage.open("self_critique");
             let effort = self.settings.steps.critique.as_ref();
             let mut model = self.step(effort);
@@ -780,30 +808,27 @@ impl Model {
             let fixed = effort.is_none_or(|s| s.is_empty()).then_some(0.0);
             let reply = model.complete(messages, &usage, fixed, true).await;
             // A failed check says nothing about the findings, so keep them all.
-            if let Err(reason) =
-                reply.and_then(|s| critic.apply(&s, &mut outcome).map_err(Into::into))
-            {
-                usage.fail(&reason);
-                errors.push(json!({"stage":"self_critique","reason":reason}));
-            }
-        }
-        // A fully failed review needs no walkthrough.
+            let checked = reply.and_then(|s| critic.apply(&s, &mut outcome).map_err(Into::into));
+            let reason = checked.err()?;
+            usage.fail(&reason);
+            Some(json!({"stage":"self_critique","reason":reason}))
+        };
         let mut described = Description::default();
-        if let Some(messages) = prompt
-            && outcome.failed_chunks < outcome.total_chunks
-        {
-            let usage = usage.open("walkthrough");
-            let model = self.step(self.settings.steps.walkthrough.as_ref());
-            let (found, error) = model.describe(messages, &usage, gated).await;
-            described = found;
-            if let Some(reason) = error {
-                usage.fail(&reason);
-                errors.push(json!({"stage":"walkthrough","reason":reason}));
+        if describes {
+            let (failed, ()) = join(check, walkthrough.as_mut()).await;
+            errors.extend(failed);
+            if let Some((found, error)) = walkthrough.as_mut().take_output() {
+                described = found;
+                errors.extend(error.map(|reason| json!({"stage":"walkthrough","reason":reason})));
             }
+        } else {
+            // A fully failed review needs none. The check may need its place.
+            drop(walkthrough);
+            errors.extend(check.await);
         }
         Ok(Report {
             outcome,
-            usage,
+            usage: usage.clone(),
             errors,
             failures,
             described,

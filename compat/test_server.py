@@ -14,7 +14,7 @@ import tarfile
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -322,7 +322,9 @@ class Services(BaseHTTPRequestHandler):
             sim.unexpected.append(self.path)
             return self.send(400, {})
         call = Call(self)
-        sim.calls.put(call)
+        about = str(call.body["messages"][0]["content"])
+        walkthrough = "Produce a high-level walkthrough" in about
+        (sim.walkthroughs if walkthrough else sim.calls).put(call)
         while not sim.done.is_set():
             if select.select([self.connection], [], [], 0)[0]:
                 call.disconnected.set()
@@ -411,6 +413,7 @@ class Simulation:
         self.unexpected = []
         self.done = threading.Event()
         self.calls = queue.Queue()
+        self.walkthroughs = queue.Queue()
         self.results = queue.Queue()
 
     def expiry(self):
@@ -523,7 +526,16 @@ class Simulation:
         assert len(self.writes) == count, self.writes
 
     def call(self):
-        return self.calls.get(timeout=5)
+        """The next model request. The walkthrough runs next to the others, so it comes last."""
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            with suppress(queue.Empty):
+                return self.calls.get(timeout=0.3)
+            with suppress(queue.Empty):
+                call = self.walkthroughs.get_nowait()
+                if not call.disconnected.is_set():  # As after a push.
+                    return call
+        raise queue.Empty
 
     def result(self):
         return json.loads(self.results.get(timeout=5))
@@ -884,6 +896,44 @@ def walkthrough(sim, score=5):
     files = [{"path": path, "description": "Adds a | b"} for path in paths]
     described = {"summary": "Updates cart totals.", "confidence_score": {"score": score}}
     call.reply(json.dumps(described | {"change_groups": [{"label": "Cart", "files": files}]}))
+
+
+def test_the_walkthrough_runs_next_to_the_review(serve):
+    review = {"security_pass": True, "min_merge_confidence": 4}
+    with serve(publish=True, review=review) as sim:
+        sim.webhook(1)
+        passes = [sim.call(), sim.call()]
+        walkthrough(sim)  # Before any other answer.
+        for call in passes:
+            call.reply(CLEAN)
+        assert sim.result()["result"]["walkthrough_published"] is True
+
+        # If everything fails, nobody waits for it.
+        sim.webhook(2)
+        for call in [sim.call(), sim.call()]:
+            call.reply("", status=400)
+        assert sim.walkthroughs.get(timeout=3).disconnected.wait(3)
+        assert sim.result()["result"]["status"] != "completed"
+
+    # One request at a time, and the passes go first.
+    with serve(publish=True, review=review | {"max_concurrent_chunks": 1}) as sim:
+        sim.webhook(1)
+        for _ in range(2):
+            call = sim.call()
+            time.sleep(0.2)
+            assert sim.calls.empty() and sim.walkthroughs.empty()
+            call.reply(CLEAN)
+        walkthrough(sim)
+        assert sim.result()["result"]["status"] == "completed"
+
+    # The unneeded walkthrough gives its place to the self-check.
+    review |= {"max_concurrent_chunks": 1, "self_critique": True}
+    with serve(publish=True, review=review) as sim:
+        sim.webhook(1)
+        sim.call().reply("", status=400)
+        sim.call().reply(REPLY)
+        sim.call().reply(json.dumps({"verdicts": [{"index": 0, "evidence": "proven"}]}))
+        assert sim.result()["result"]["findings"] == 1
 
 
 def test_publish_review_and_confidence_check(serve):
@@ -1920,12 +1970,12 @@ def test_steps_think_as_much_as_they_are_told(serve):
         sim.webhook(1)
         calls = [sim.call()]
         calls[0].reply()
-        for reply in (CLEAN, json.dumps({"verdicts": []}), '{"summary":"Updates totals."}'):
+        for reply in (CLEAN, '{"summary":"Updates totals."}', json.dumps({"verdicts": []})):
             calls.append(sim.call())
             calls[-1].reply(reply)
         sim.result()
     efforts = [call.body.get("reasoning_effort") for call in calls]
-    assert efforts == ["high", None, "low", "max"]
+    assert efforts == ["high", None, "max", "low"]
     assert [call.body.get("temperature") for call in calls] == [None, 0, None, None]
 
 
@@ -2028,6 +2078,7 @@ def test_self_check_waits_for_ci(serve):
         sim.checks = [check("Lint"), approval, check("Mithrandiff")]
         sim.webhook(1)
         sim.call().reply(REPLY)
+        walkthrough(sim)  # Does not wait for it.
         time.sleep(0.5)
         assert sim.calls.empty()
         # The next job shows up once the first one is done.
@@ -2039,7 +2090,6 @@ def test_self_check_waits_for_ci(serve):
         prompt = graded.body["messages"][0]["content"]
         assert "\n- Lint: success\n- Test: failure\n- Deploy: waiting\n" in prompt
         graded.reply('{"verdicts":[{"index":0,"evidence":"proven"}]}')
-        walkthrough(sim)
         assert sim.result()["result"]["findings"] == 1
 
         # Without findings there is nothing to check.
@@ -3073,7 +3123,9 @@ def test_burst_with_every_pass_stays_within_limits(serve):
             try:
                 call = sim.calls.get(timeout=0.05)
             except queue.Empty:
-                continue
+                if sim.walkthroughs.empty():
+                    continue
+                call = sim.walkthroughs.get()
             active.add(call)
             peak = max(peak, len(active))
             prompt = str(call.body["messages"])
