@@ -29,6 +29,7 @@ from mira.mcp_server import create_server
 from mira.platforms.mcp import MCPHttp
 from mira.review_outcome import ReviewOutcome
 from test_server import CLEAN, DIFF, REPLY, SECRET, add_thread, serve  # noqa: F401
+from test_tools import grep, read, use
 
 PASSWORD = "synthetic"
 
@@ -598,9 +599,10 @@ def running(client, *states, seconds=5):
 def test_shows_what_is_running(serve, clean, pages):  # noqa: F811
     url, app = clean
     llm = {"max_retries": 2, "retry_min_wait": 0}
-    review = {"walkthrough": False}
+    review = {"walkthrough": False, "agentic_tools": True}
+    files = {"src/cart.rs": "cart\n"}
     with (
-        serve(database=url, pages=pages, review=review, llm=llm) as sim,
+        serve(database=url, pages=pages, review=review, llm=llm, files=files) as sim,
         rust_client(sim)() as admin,
     ):
         assert admin.get("/api/activity/running").status_code == 401
@@ -622,6 +624,10 @@ def test_shows_what_is_running(serve, clean, pages):  # noqa: F811
             sign_in(member, "member")
             for work in member.get("/api/activity/running").json():
                 assert not any({"notes", "error"} & step.keys() for step in work["steps"])
+        use(again, read("src/cart.rs"), read("nowhere"), grep("absent"), ("unknown", {}))
+        again = sim.call()
+        step = running(admin, ("review", 1, ["review"]), ("review", 2, ["waiting"]))[0]["steps"][-1]
+        assert (step["files_read"], step["searches"], step["empty"]) == (2, 1, 2)
         again.reply(CLEAN)
         sim.result()
         second = sim.call()

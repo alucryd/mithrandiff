@@ -279,6 +279,10 @@ export interface StepModel {
   requests: number
   tokens: number
   files_read: number
+  // Missing in older reviews.
+  searches?: number
+  /** Reads and searches that brought nothing. */
+  empty?: number
   failed: boolean
   error?: string | null
   notes?: string[]

@@ -28,6 +28,9 @@ struct Step {
     effort: String,
     counts: Counts,
     files_read: usize,
+    searches: usize,
+    /// Reads and searches that brought nothing.
+    empty: usize,
     notes: Vec<String>,
     error: Option<String>,
 }
@@ -81,6 +84,8 @@ impl Usage {
             effort: String::new(),
             counts: Counts::default(),
             files_read: 0,
+            searches: 0,
+            empty: 0,
             notes: vec![],
             error: None,
         });
@@ -128,8 +133,17 @@ impl Usage {
         });
     }
 
-    pub fn read(&self) {
-        self.update(|step| step.files_read += 1);
+    /// The model used this tool, and got `answer`.
+    pub fn looked(&self, tool: &str, answer: &str) {
+        self.update(|step| {
+            match tool {
+                "read_file" => step.files_read += 1,
+                "grep_repo" => step.searches += 1,
+                _ => return,
+            }
+            // Only messages start like this, never code.
+            step.empty += usize::from(answer.starts_with('['));
+        });
     }
 
     /// Something that did not go as planned but did not stop the step.
@@ -160,7 +174,8 @@ impl Usage {
                 "duration_ms":millis(step.took.unwrap_or_else(|| step.begun.elapsed())),
                 "model":step.model,"effort":step.effort,"requests":step.counts.attempts,
                 "tokens":step.counts.prompt_tokens + step.counts.completion_tokens,
-                "files_read":step.files_read,"failed":step.error.is_some()});
+                "files_read":step.files_read,"searches":step.searches,
+                "empty":step.empty,"failed":step.error.is_some()});
             if admin {
                 value["error"] = json!(step.error);
                 value["notes"] = json!(step.notes);

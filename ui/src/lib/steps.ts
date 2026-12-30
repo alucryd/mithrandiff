@@ -35,12 +35,14 @@ export function duration(ms: number): string {
 const count = (n: number, unit: string) => `${n.toLocaleString()} ${unit}${n === 1 ? "" : "s"}`
 
 export function effortCounts(steps: StepModel[]): string {
-  const sum = (key: "requests" | "tokens" | "files_read") =>
-    steps.reduce((total, step) => total + step[key], 0)
+  const sum = (key: "requests" | "tokens" | "files_read" | "searches" | "empty") =>
+    steps.reduce((total, step) => total + (step[key] ?? 0), 0)
   return [
     sum("requests") && count(sum("requests"), "request"),
     sum("tokens") && count(sum("tokens"), "token"),
     sum("files_read") && `${count(sum("files_read"), "file")} read`,
+    sum("searches") && `${sum("searches").toLocaleString()} ${sum("searches") === 1 ? "search" : "searches"}`,
+    sum("empty") && `${sum("empty").toLocaleString()} found nothing`,
   ]
     .filter(Boolean)
     .join(", ")
