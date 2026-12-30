@@ -33,6 +33,8 @@ pub struct Nearby {
     pub folders: Vec<(String, String, i32)>,
     /// By depth and path.
     pub dependents: Vec<Dependent>,
+    /// Table that a migration changes, file with a query on it, and the functions there.
+    pub queries: Vec<(String, String, Vec<String>)>,
     /// Links from other repositories to this one.
     pub repos: Vec<Edge>,
 }
@@ -53,6 +55,7 @@ impl Nearby {
         self.files.is_empty()
             && self.folders.is_empty()
             && self.dependents.is_empty()
+            && self.queries.is_empty()
             && self.repos.iter().all(|edge| edge.refs.is_empty())
     }
 
@@ -140,6 +143,24 @@ impl Nearby {
         if !dependents.is_empty() {
             parts.push(format!(
                 "### Blast Radius (code that depends on changed files)\n{dependents}"
+            ));
+        }
+        let queries = self.queries.iter().map(|(table, path, functions)| {
+            // One file can have all queries of a program.
+            let more = functions.len().saturating_sub(20);
+            let functions = functions.iter().take(20).map(|name| format!("`{name}`"));
+            let functions = functions.collect::<Vec<_>>().join(", ");
+            let more = if more == 0 {
+                String::new()
+            } else {
+                format!(" and {more} more")
+            };
+            format!("- `{table}`: `{path}` in {functions}{more}\n")
+        });
+        let queries: String = queries.collect();
+        if !queries.is_empty() {
+            parts.push(format!(
+                "### Queries on Changed Tables (check them against the new schema)\n{queries}"
             ));
         }
         let repos = self.repos();

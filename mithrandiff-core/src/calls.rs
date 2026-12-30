@@ -1,10 +1,12 @@
 //! Which code of other files a file uses, read from its syntax. A model that lists this
 //! misses some and invents others.
 mod scripts;
+mod tables;
 
 use crate::index::{Source, Summary, Symbol, folder};
 use scripts::SCRIPTS;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+pub use tables::changed as changed_tables;
 use tree_sitter::{Node, Parser};
 
 /// Where the crates of a repository are.
@@ -191,6 +193,15 @@ struct Found {
     open: BTreeSet<(String, String)>,
     /// Last part of the imports from an unknown place.
     unknown: HashSet<String>,
+}
+
+impl Found {
+    /// Link to the tables in a string.
+    fn query(&mut self, from: &str, text: &str) {
+        let tables = tables::queried(text).into_iter();
+        self.used
+            .extend(tables.map(|name| (from.into(), tables::TABLE.into(), name)));
+    }
 }
 
 struct File<'a> {
@@ -493,6 +504,9 @@ impl<'a> File<'a> {
         while at < tokens.len() {
             let start = at;
             at += 1;
+            if tokens[start].kind == "string_content" {
+                self.found.query(from, tokens[start].text);
+            }
             if !tokens[start].is_name() {
                 continue;
             }
@@ -793,6 +807,7 @@ mod tests {
                     let now = now();
                     self.go().map_err(failed)?;
                     println!("{}", store::open::<u8>(plain(1)));
+                    sqlx::query!("SELECT 1 FROM roms");
                     Source::new(write());
                     super::up::go();
                     child::go(child());
@@ -816,6 +831,7 @@ mod tests {
                 "run app/src/store.rs text",
                 "run my-lib/src/index.rs Source",
                 "run my-lib/src/index.rs new",
+                "run table: roms",
             ]
         );
     }
@@ -1073,6 +1089,7 @@ mod tests {
                 const Page = 1
                 rows.map((client) => client.save(kit))
                 { const tools = 1; tools.no() }
+                sql`DELETE FROM carts WHERE id = ${one}`
                 return <Kind.Box a={{ client, tools: 1 }} b={Page}>{Kind.make()}</Kind.Box>
             }
             export const load = async (id: string): Promise<Row> => tools.find(id)
@@ -1112,6 +1129,7 @@ mod tests {
                 "run(at: number): void",
             ]
         );
+        assert_eq!(short(&about, "table:"), ["App table: carts"]);
         // One from here, and one that can be a package of this repository.
         let real = ["packages/kit/index.ts", "ui/src/lib/api.ts"].map(String::from);
         assert_eq!(about.imports, real.into());
@@ -1223,6 +1241,7 @@ _hidden = 1
 def test_all(fixture, total, *rest) -> int:  # A comment
     from .late import late
     late(quick, key=total, near=1)
+    late("SELECT 1 FROM\n items")
     json.dumps(shop.cart.add(1))
     [runner for runner in rest]
     return Other.make(f"{runner.go()}")
@@ -1272,6 +1291,7 @@ if __name__ == "__main__":
                 "def test_all(fixture, total, *rest) -> int",
             ]
         );
+        assert_eq!(short(&about, "table:"), ["test_all table: items"]);
         // A package passes on what it imports.
         let about = script("pkg/shop/__init__.py", "from .cart import add as plus");
         assert_eq!(short(&about, ".py"), ["plus pkg/shop/cart.py add"]);

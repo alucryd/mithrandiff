@@ -490,6 +490,10 @@ impl<'a> File<'a> {
                     }
                     continue;
                 }
+                "string_content" | "string_fragment" => {
+                    self.found.query(from, self.text(node));
+                    continue;
+                }
                 "keyword_argument" => {
                     open.extend(node.child_by_field_name("value").map(Step::Enter));
                     continue;

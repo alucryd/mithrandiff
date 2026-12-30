@@ -9,6 +9,7 @@ use crate::{
 };
 use futures_util::future::join_all;
 use mithrandiff_core::{
+    calls::changed_tables,
     index::{folder, folder_conventions, folder_rules},
     links::Edge,
     review::{Dependent, Entry, Nearby, Plan},
@@ -32,7 +33,16 @@ pub(crate) async fn add(
     if changed.is_empty() {
         return;
     }
-    let load = tokio::time::timeout(Duration::from_secs(20), store.nearby(target.pr, changed));
+    // A new migration is not in the index, so its tables come from the diff.
+    let migrations = changed.iter().filter(|path| path.ends_with(".sql"));
+    let tables: BTreeSet<_> = migrations
+        .flat_map(|path| changed_tables(&plan.patch(path)))
+        .collect();
+    let tables: Vec<_> = tables.into_iter().collect();
+    let load = tokio::time::timeout(
+        Duration::from_secs(20),
+        store.nearby(target.pr, changed, &tables),
+    );
     let mut nearby = match load.await.unwrap_or(Err("database timed out")) {
         Ok(nearby) => nearby,
         Err(reason) => {
@@ -88,7 +98,12 @@ impl Store {
         Ok(found.unwrap_or_default())
     }
 
-    async fn nearby(&self, pr: &PullRequest, changed: &[String]) -> Result<Nearby> {
+    async fn nearby(
+        &self,
+        pr: &PullRequest,
+        changed: &[String],
+        tables: &[String],
+    ) -> Result<Nearby> {
         let (owner, repo, _) = coordinates(pr)?;
         macro_rules! rows {
             ($query:expr $(; $lite:expr)? $(, $value:expr)*) => {
@@ -193,11 +208,27 @@ impl Store {
                 depth,
             }));
         }
+        let found: Vec<(String, String, String)> = rows!(
+            sql!("SELECT DISTINCT target_symbol, source_path, source_symbol FROM symbol_refs \
+             WHERE owner=$1 AND repo=$2 AND target_path='table:' AND target_symbol", [list "$3"], " \
+             AND source_path", [except "$4"]),
+            tables,
+            changed
+        );
+        let mut queries: BTreeMap<_, BTreeSet<String>> = BTreeMap::new();
+        for (table, path, function) in found {
+            queries.entry((table, path)).or_default().insert(function);
+        }
+        let queries = queries
+            .into_iter()
+            .map(|((table, path), functions)| (table, path, functions.into_iter().collect()))
+            .collect();
         Ok(Nearby {
             changed: ranked,
             files,
             folders,
             dependents,
+            queries,
             repos: vec![],
         })
     }
