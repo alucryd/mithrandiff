@@ -2035,6 +2035,21 @@ def test_cut_off_reply_gets_one_larger_budget(serve, second):
         assert sim.calls.empty()
 
 
+def test_cut_off_thinking_gets_more_room_and_less_thinking(serve):
+    with serve(llm={"max_tokens": 2048, "max_retries": 1}) as sim:
+        sim.expected_error = "retrying with less thinking"
+        sim.webhook(1)
+        call = sim.call()
+        choice = {"message": {"content": ""}, "finish_reason": "length"}
+        usage = {"prompt_tokens": 33, "completion_tokens": 12}
+        usage["completion_tokens_details"] = {"reasoning_tokens": 12}
+        call.response.put((200, {"choices": [choice], "usage": usage}))
+        call = sim.call()
+        assert (call.body["max_tokens"], call.body["reasoning_effort"]) == (16384, "low")
+        call.reply()
+        assert sim.result()["result"]["status"] == "completed"
+
+
 CHECKED = {"self_critique": True}
 
 

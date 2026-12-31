@@ -138,6 +138,8 @@ struct Refusal {
     reason: String,
     /// The endpoint refused the request itself, so another model will not help.
     definitive: bool,
+    /// Reached the output limit again in the retry.
+    cut_off: bool,
 }
 
 impl<T: Into<String>> From<T> for Refusal {
@@ -145,6 +147,7 @@ impl<T: Into<String>> From<T> for Refusal {
         Self {
             reason: reason.into(),
             definitive: false,
+            cut_off: false,
         }
     }
 }
@@ -977,7 +980,8 @@ impl Model {
         for _ in 0..tools.turns {
             let message = match self.turn(messages, turns, Call::Any, usage).await {
                 Ok(message) => message,
-                Err(refusal) if !answered => return Err(refusal),
+                // A model that thinks until the limit would do so again.
+                Err(refusal) if !answered || refusal.cut_off => return Err(refusal),
                 // What it has seen is still worth a review.
                 Err(_) => {
                     limit = false;
@@ -1073,6 +1077,7 @@ impl Model {
         Err(Refusal {
             reason: "no review submitted".into(),
             definitive: true,
+            cut_off: false,
         })
     }
 
@@ -1142,7 +1147,11 @@ impl Model {
         let mut other = self.clone();
         other.settings.model = name.to_owned();
         let reply = other.turn_once(messages, turns, call, usage).await;
-        reply.map_err(|e| format!("{}, fallback: {}", first.reason, e.reason).into())
+        reply.map_err(|e| Refusal {
+            reason: format!("{}, fallback: {}", first.reason, e.reason),
+            definitive: false,
+            cut_off: first.cut_off || e.cut_off,
+        })
     }
 
     async fn turn_once(
@@ -1312,6 +1321,7 @@ impl Model {
                             return Err(Refusal {
                                 reason: failure,
                                 definitive: (400..500).contains(&code),
+                                cut_off: false,
                             });
                         }
                     } else {
@@ -1326,33 +1336,34 @@ impl Model {
                         let choice = &data["choices"][0];
                         let reason = choice["finish_reason"].as_str();
                         if reason == Some("length") && !cut_off {
-                            cut_off = true;
                             // Thinking counts against the output budget. If it used
                             // nearly all of it, more room does not help.
                             let mostly = thought > 0
                                 && thought.saturating_mul(10) >= total.saturating_mul(9);
                             let larger = RETRY_TOKENS.min(self.budget_cap());
                             let raise = body[field].as_u64() < Some(larger.into());
-                            let switch = self.provider["reasoning_off_payload"].is_object();
                             // Local servers rarely report how much was thinking.
-                            let less = effort.is_some() && (!raise || (mostly && switch));
+                            let less = effort.is_some() && (!raise || mostly);
+                            let how = match effort {
+                                Some(effort) if less && effort != "low" => "less thinking",
+                                _ if raise => "more room",
+                                // Whether a model gets stuck is partly chance.
+                                _ => "the same settings",
+                            };
                             if less {
                                 eprintln!(
-                                    "Mithrandiff model reply was cut off, retrying with less thinking"
+                                    "Mithrandiff model reply was cut off, retrying with {how}"
                                 );
-                                body = if switch {
-                                    self.plain(&base)
-                                } else {
-                                    // Without a switch, leaving the mode out may not lower it.
-                                    effort = Some("low");
-                                    self.thinking(&base, "low")
-                                };
+                                // Not off, as the answer would be worse.
+                                effort = Some("low");
+                                body = self.thinking(&base, "low");
+                                usage.using(self.name(), effort);
                             }
                             if raise {
                                 body[field] = json!(larger);
                             }
                             if less || raise {
-                                let how = if less { "less thinking" } else { "more room" };
+                                cut_off = true;
                                 usage.note(format!(
                                     "The output limit cut the reply off, asked again with {how}"
                                 ));
@@ -1369,6 +1380,7 @@ impl Model {
                             return Err(Refusal {
                                 reason: reason.into(),
                                 definitive: filtered,
+                                cut_off: cut_off && !filtered,
                             });
                         }
                         return Ok(choice["message"].clone());
@@ -1380,6 +1392,7 @@ impl Model {
                     let refusal = |reason| Refusal {
                         reason,
                         definitive: true,
+                        cut_off: false,
                     };
                     let tools = !base["tools"].is_null();
                     if matches!(status.as_u16(), 400 | 422)
