@@ -1,5 +1,9 @@
 //! What a review learns from the code index about files the diff only names.
-use super::{DATA, language, recent::Lines, symbols::symbols};
+use super::{
+    DATA, language,
+    recent::Lines,
+    symbols::{Symbol, symbols},
+};
 use crate::links::Edge;
 use std::{
     cmp::Reverse,
@@ -229,21 +233,25 @@ impl Nearby {
                     continue;
                 }
                 let (start, end) = (symbol.start, symbol.end);
-                // A change in a method does not need the whole type.
-                let holds_others = symbols.iter().any(|other| {
+                let inner = symbols.iter().filter(|other| {
                     start <= other.start
                         && other.end <= end
                         && other.end - other.start < end - start
                 });
-                let mut changes = touched.iter();
-                let rank = if dependent.is_some() {
-                    1
-                } else if !holds_others
-                    && changes.any(|&(from, to)| from <= end as u64 && start as u64 <= to)
-                {
-                    0
-                } else {
-                    2
+                let inner: Vec<_> = inner.collect();
+                let overlaps = |symbol: &Symbol, &(from, to): &Lines| {
+                    from <= symbol.end as u64 && symbol.start as u64 <= to
+                };
+                // A change in a method does not need the whole type.
+                let changed = touched.iter().any(|place| {
+                    let declared = place.0 <= start as u64;
+                    overlaps(symbol, place)
+                        && (declared || !inner.iter().any(|other| overlaps(other, place)))
+                });
+                let rank = match (dependent, changed) {
+                    (Some(_), _) => 2,
+                    (None, true) => usize::from(!inner.is_empty()),
+                    (None, false) => 3,
                 };
                 let text = format!(
                     "#### `{path}` — `{}` (lines {start}-{end})\n```{language}\n{}\n```\n",
@@ -372,6 +380,24 @@ mod tests {
         assert_eq!(shown(700), ["first", "total", "user", "rest"]);
         assert_eq!(shown(850), ["first", "total", "user", "rest", "big"]);
         assert_eq!(shown(2000).len(), 6);
+
+        // The type itself changed, at its declaration or between its methods.
+        let source = "class Cart:\n    rate = 1\n    def total(self):\n        return 1\n";
+        let sources = [
+            ("a.py".to_owned(), function("rest")),
+            ("b.py".to_owned(), source.to_owned()),
+        ];
+        for (place, whole) in [
+            ((1, 1), true),
+            ((2, 2), true),
+            ((1, 4), true),
+            ((4, 4), false),
+        ] {
+            let touched = BTreeMap::from([("b.py", vec![place])]);
+            let (text, _) = nearby.code(&sources, &touched, 275);
+            assert_eq!(text.contains("rate = 1"), whole, "{place:?}");
+            assert!(text.contains("return 1") && text.contains("def rest") != whole);
+        }
     }
 
     #[test]
