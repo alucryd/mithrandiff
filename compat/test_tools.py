@@ -562,9 +562,10 @@ def test_self_check_looks_up_code(serve):  # noqa: F811
             # All the same up to here, for the prompt cache.
             assert system == checks.setdefault("system", system)
             assert "- Test: success\n" in system and "read_file" in str(call.body["tools"])
-        use(checks[titles[0]], read("src/a.rs"))
+        # A grade given along with a read has not seen the file.
+        use(checks[titles[0]], read("src/a.rs"), graded("UNSUPPORTED: a guess."))
         call = sim.call()
-        assert "guard" in answers(call)[0]
+        assert "guard" in answers(call)[0] and "not submitted" in answers(call)[1]
         use(call, graded("UNSUPPORTED: `guard` rules it out."))
         use(checks[titles[1]], graded("PROVEN: nothing frees it."))
         use(checks[titles[2]], graded("Hard to say."))

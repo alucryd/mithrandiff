@@ -147,8 +147,8 @@ pub fn verdict(raw: &str) -> Option<Value> {
         _ => return None,
     };
     let known = ["proven", "plausible", "unsupported"].contains(&evidence);
-    let reason = reason.trim_start_matches(['*', '`', ' ']);
-    known.then(|| json!({"evidence":evidence,"rare":rare,"reason":reason}))
+    let reason = reason.trim_start_matches(['*', '`', ' ']).trim();
+    (known && !reason.is_empty()).then(|| json!({"evidence":evidence,"rare":rare,"reason":reason}))
 }
 
 fn draft(index: usize, c: &Comment) -> String {
@@ -496,6 +496,8 @@ mod tests {
             "NOT PROVEN: x",
             "FINE: x",
             "PROVEN NOT RARE: x",
+            "UNSUPPORTED:",
+            "**UNSUPPORTED:** \n",
         ] {
             assert_eq!(read(summary), None, "{summary}");
         }

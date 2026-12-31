@@ -1009,12 +1009,19 @@ impl Model {
             room = room.saturating_sub(turn.to_string().chars().count());
             turns.push(turn);
             let mut submitted = None;
+            let name = |call: &Value| {
+                let name = call["function"]["name"].as_str();
+                name.unwrap_or_default().to_owned()
+            };
+            let alone = calls.iter().all(|call| name(call) == "submit_review");
             for call in &calls {
-                let name = call["function"]["name"].as_str().unwrap_or_default();
+                let name = &*name(call);
                 let raw = arguments(call);
                 let answer = if name == "submit_review" {
                     match submission(&raw) {
-                        Some(review) if !on => return Ok(review),
+                        Some(review) if !on && alone => return Ok(review),
+                        // It has not seen the answers to its other calls yet.
+                        Some(_) if !on => texts::EARLY.into(),
                         Some(review) => {
                             let receipt = receipt(&review);
                             submitted = Some(review);
