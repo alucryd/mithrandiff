@@ -239,14 +239,16 @@ impl Nearby {
                         && other.end - other.start < end - start
                 });
                 let inner: Vec<_> = inner.collect();
-                let overlaps = |symbol: &Symbol, &(from, to): &Lines| {
-                    from <= symbol.end as u64 && symbol.start as u64 <= to
+                // A change in a method, or a comment above it, does not need the whole type.
+                let own = |number: &usize| {
+                    let line = lines[number - 1].trim_start();
+                    let covers = |other: &&Symbol| (other.start..=other.end).contains(number);
+                    !inner.iter().any(covers)
+                        && !(line.is_empty() || line.starts_with(['/', '*', '#', '@']))
                 };
-                // A change in a method does not need the whole type.
-                let changed = touched.iter().any(|place| {
-                    let declared = place.0 <= start as u64;
-                    overlaps(symbol, place)
-                        && (declared || !inner.iter().any(|other| overlaps(other, place)))
+                let changed = touched.iter().any(|&(from, to)| {
+                    let mut lines = start.max(from as usize)..=end.min(to as usize);
+                    !lines.is_empty() && (inner.is_empty() || lines.any(|number| own(&number)))
                 });
                 let rank = match (dependent, changed) {
                     (Some(_), _) => 2,
@@ -274,9 +276,13 @@ impl Nearby {
         found.sort_by_key(|(order, _)| *order);
         let mut chosen: Vec<Block> = vec![];
         for (_, block) in found {
-            let inside = |other: &Block| {
-                other.file == block.file && block.start <= other.start && other.end <= block.end
+            let holds = |outer: &Block, inner: &Block| {
+                outer.file == inner.file && outer.start <= inner.start && inner.end <= outer.end
             };
+            if chosen.iter().any(|other| holds(other, &block)) {
+                continue;
+            }
+            let inside = |other: &Block| holds(&block, other);
             let freed: usize = chosen.iter().filter(|b| inside(b)).map(|b| b.size).sum();
             if block.size > room + freed {
                 continue;
@@ -382,7 +388,8 @@ mod tests {
         assert_eq!(shown(2000).len(), 6);
 
         // The type itself changed, at its declaration or between its methods.
-        let source = "class Cart:\n    rate = 1\n    def total(self):\n        return 1\n";
+        let source =
+            "class Cart:\n    rate = 1\n    # All.\n    def total(self):\n        return 1\n";
         let sources = [
             ("a.py".to_owned(), function("rest")),
             ("b.py".to_owned(), source.to_owned()),
@@ -390,13 +397,14 @@ mod tests {
         for (place, whole) in [
             ((1, 1), true),
             ((2, 2), true),
-            ((1, 4), true),
-            ((4, 4), false),
+            ((2, 5), true),
+            ((3, 5), false),
+            ((5, 5), false),
         ] {
             let touched = BTreeMap::from([("b.py", vec![place])]);
             let (text, _) = nearby.code(&sources, &touched, 275);
             assert_eq!(text.contains("rate = 1"), whole, "{place:?}");
-            assert!(text.contains("return 1") && text.contains("def rest") != whole);
+            assert!(text.matches("return 1").count() == 1 && text.contains("def rest") != whole);
         }
     }
 
