@@ -3168,7 +3168,9 @@ def test_burst_with_every_pass_stays_within_limits(serve):
             if "response_format" not in call.body:
                 kind = text = "Prose."
             kinds.add(kind)
-            threading.Timer(0.02, answer, (call, text)).start()
+            # Long enough at first that all requests at once can come together.
+            hold = 0.02 if peak >= reviews * chunks else 0.5
+            threading.Timer(hold, answer, (call, text)).start()
 
     with serve(publish=True, review=review, llm={"max_context_tokens": 9_000}) as sim:
         sim.diff, sim.gets = diff, Timed()

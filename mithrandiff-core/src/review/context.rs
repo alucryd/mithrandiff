@@ -246,9 +246,18 @@ impl Nearby {
                     !inner.iter().any(covers)
                         && !(line.is_empty() || line.starts_with(['/', '*', '#', '@']))
                 };
-                let changed = touched.iter().any(|&(from, to)| {
-                    let mut lines = start.max(from as usize)..=end.min(to as usize);
-                    !lines.is_empty() && (inner.is_empty() || lines.any(|number| own(&number)))
+                // Lines that are gone were between two others, which are not in the range.
+                let overlaps = |symbol: &Symbol, &(from, to): &Lines| {
+                    from <= symbol.end as u64 && symbol.start as u64 <= to
+                };
+                let changed = touched.iter().any(|place| {
+                    let (from, to) = *place;
+                    overlaps(symbol, place)
+                        && if inner.is_empty() || to < from {
+                            !inner.iter().any(|other| overlaps(other, place))
+                        } else {
+                            (start.max(from as usize)..=end.min(to as usize)).any(|n| own(&n))
+                        }
                 });
                 let rank = match (dependent, changed) {
                     (Some(_), _) => 2,
@@ -400,6 +409,8 @@ mod tests {
             ((2, 5), true),
             ((3, 5), false),
             ((5, 5), false),
+            ((4, 3), true),
+            ((5, 4), false),
         ] {
             let touched = BTreeMap::from([("b.py", vec![place])]);
             let (text, _) = nearby.code(&sources, &touched, 275);

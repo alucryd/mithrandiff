@@ -503,7 +503,7 @@ impl Plan {
         let mut touched: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for file in self.chunks.iter().flatten() {
             let places = touched.entry(file.path.as_str()).or_default();
-            places.extend(recent::places(file));
+            places.extend(recent::touched(file));
         }
         let budget = self.config.review.context_token_budget;
         self.context = nearby.text(sources, &touched, budget);
