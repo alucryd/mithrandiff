@@ -167,7 +167,7 @@ without a check. The local `conclusion` describes the intended result.
   new since the last complete review, so that it looks closely at those and at what they
   can break. This needs the shared database. After a rebase, or if somebody asks with
   `@mithrandiff review`, nothing is marked and everything gets the same attention. The step
-  "Reading the pull request" in the timeline says which of the two it was.
+  "Preparation" in the timeline says which of the two it was.
 - Such a review of a push only posts warnings and blockers with a confidence of at least 0.8, and does
   not look for simpler code. `@mithrandiff review` asks for everything again.
 - The model reads the pull request's description, and is told not to report a choice or
@@ -330,7 +330,7 @@ review comments**. Mention the bot by
 | Command | Effect |
 | --- | --- |
 | `@mithrandiff review` | Review the current commit. Also retries a failed review. |
-| `@mithrandiff review-rest` | Review files that were skipped or failed. Needs the shared database. Aliases: `rest`, `continue`. |
+| `@mithrandiff review-rest` | Review files that were skipped or failed. The author may use it after a failed review. Needs the shared database. Aliases: `rest`, `continue`. |
 | `@mithrandiff pause` | Stop automatic reviews by adding the `mithrandiff-paused` label. |
 | `@mithrandiff resume` | Remove the label. The next push is reviewed. |
 | `@mithrandiff help` | List the commands. |
@@ -341,7 +341,9 @@ A manual review joins the same queue and bypasses the author, branch, pause and
 Without `--publish` only the two review commands are accepted, because the
 others write to GitHub.
 
-Repository write access is required by default. The deployment YAML accepts the
+Repository write access is required by default. The author of a pull request may also use
+`review-rest` without it, if part of the last review failed, nothing was pushed since, and reviews are not
+paused. The deployment YAML accepts the
 same `commands` section as Python: `allowed_users`, `blocked_users`,
 `allow_repo_write_access` and overrides per command. A failed permission lookup
 denies the command. Denials and failures are logged to stderr, not posted.
@@ -617,8 +619,8 @@ admins, looks for problems in the code that is already there.
 ### See what is running
 
 The Activity page starts with everything that waits or runs: reviews, index runs, answers to
-comments and lessons from merges. Each has a line with its current step, for example
-"Reviewing, part 1 of 2", and the model requests, tokens, files read, searches and time so
+comments and lessons from merges. Each has a line with its current steps, for example
+"Review + Security", and the model requests, tokens, files read, searches and time so
 far. "Found nothing" counts the reads and searches that came back empty. It refreshes every
 three seconds. When a review ends, the graph and the table below reload too.
 

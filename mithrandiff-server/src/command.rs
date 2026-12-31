@@ -3,7 +3,7 @@ use crate::{
     Result, Shared,
     delivery::severity,
     dispatch::Command,
-    github::{ReviewComment, Target, Thread, valid_name},
+    github::{Label, ReviewComment, Target, Thread, valid_name},
     rescore,
     settings::Settings,
     skips,
@@ -259,7 +259,7 @@ fn help(shared: &Shared) -> String {
     let bot = &shared.bot;
     let rest = if shared.store.is_some() {
         format!(
-            "| `@{bot} review-rest` | Review files that were skipped or failed. Aliases: `rest`, `continue`. |\n"
+            "| `@{bot} review-rest` | Review files that were skipped or failed. The author may use it after a failed review. Aliases: `rest`, `continue`. |\n"
         )
     } else {
         String::new()
@@ -320,6 +320,25 @@ async fn allowed(shared: &Shared, target: &Target<'_>, verb: &Verb, actor: &Acto
     }
 }
 
+/// Whether this is the author of a pull request whose last review failed halfway. Without
+/// write access, they could otherwise only push again. A pause still holds.
+async fn may_finish(shared: &Shared, target: &Target<'_>, actor: &Actor) -> Result<bool> {
+    let listed = shared.access.listed(&Verb::ReviewRest, actor);
+    let Some(store) = shared.store.as_ref().filter(|_| listed.is_none()) else {
+        return Ok(false);
+    };
+    let state = target.github.state(target.pr, target.token).await?;
+    // Only of this commit, as nobody asked for a review of a later one.
+    if !store.review_failed(target.pr, &state.head.sha).await? {
+        return Ok(false);
+    }
+    let author = state
+        .user
+        .is_some_and(|author| author.login.eq_ignore_ascii_case(&actor.login));
+    let paused = |label: &Label| [PAUSE_LABEL, OLD_PAUSE_LABEL].contains(&&*label.name);
+    Ok(author && !state.labels.iter().any(paused))
+}
+
 /// Whether this person may close a finding.
 pub(crate) async fn may_reject(
     shared: &Shared,
@@ -350,7 +369,9 @@ async fn execute(
         token: &token,
         sha: "",
     };
-    if !allowed(shared, &target, verb, actor).await? {
+    let may = allowed(shared, &target, verb, actor).await?;
+    let finishes = !may && *verb == Verb::ReviewRest && may_finish(shared, &target, actor).await?;
+    if !may && !finishes {
         if matches!(verb, Verb::Review | Verb::ReviewRest) {
             skips::record(&origin, skips::DENIED);
         }
@@ -361,7 +382,12 @@ async fn execute(
     let reply = match verb {
         Verb::Review => {
             return tx
-                .send(Command::Review(pr.clone(), installation, false, origin))
+                .send(Command::Review(
+                    pr.clone(),
+                    installation,
+                    (true, false),
+                    origin,
+                ))
                 .await
                 .map_err(|_| "server is stopping");
         }
@@ -373,7 +399,12 @@ async fn execute(
             let progress = store.progress(pr).await?;
             if progress.as_ref().is_some_and(|p| !p.remaining.is_empty()) {
                 return tx
-                    .send(Command::Review(pr.clone(), installation, true, origin))
+                    .send(Command::Review(
+                        pr.clone(),
+                        installation,
+                        (may, true),
+                        origin,
+                    ))
                     .await
                     .map_err(|_| "server is stopping");
             }

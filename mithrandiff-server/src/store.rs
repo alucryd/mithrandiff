@@ -310,6 +310,28 @@ impl Store {
         load(&mut tx, pr).await
     }
 
+    /// Whether the last review was of this commit and part of it failed, so that
+    /// `review-rest` can retry it.
+    pub async fn review_failed(&self, pr: &PullRequest, sha: &str) -> Result<bool> {
+        let (owner, repo, number) = coordinates(pr)?;
+        let last: Option<String> = self
+            .pool
+            .query_scalar(
+                "SELECT outcome_json FROM review_events WHERE owner=$1 AND repo=$2 \
+                 AND pr_number=$3 ORDER BY id DESC LIMIT 1",
+            )
+            .bind(&owner)
+            .bind(repo)
+            .bind(number)
+            .fetch_optional()
+            .await
+            .map_err(failed)?;
+        let outcome: Value = serde_json::from_str(&last.unwrap_or_default()).unwrap_or_default();
+        let failures = outcome["diagnostics"]["failures"].as_array();
+        let failed = failures.is_some_and(|all| all.iter().any(|f| f["stage"] == "review"));
+        Ok(failed && outcome["sha"] == sha)
+    }
+
     /// Keep why a delivery was skipped. A repeated delivery changes nothing.
     pub async fn skipped(&self, skip: &Skip, (filter, reason): (&str, &str)) -> Result<()> {
         let hash = |text: &str| hex::encode(Sha256::digest(text));

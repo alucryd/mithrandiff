@@ -41,9 +41,9 @@ use tokio::{
 pub(crate) enum Command {
     Delivery(Box<Trigger>, oneshot::Sender<&'static str>),
     Head(RunId, String),
-    /// A manual review that already passed authorization.
-    /// The flag limits it to files earlier reviews left out.
-    Review(PullRequest, Option<u64>, bool, skips::From),
+    /// A review that somebody asked for and that already passed authorization.
+    /// The flags are the ones of [`Job`]: whether it is manual, and only for the rest.
+    Review(PullRequest, Option<u64>, (bool, bool), skips::From),
     Index(Box<Push>, skips::From),
     /// An admin asked to index this repository.
     Update(Box<Update>, Arc<Indexing>),
@@ -57,7 +57,8 @@ struct Job {
     installation: Option<u64>,
     /// Manual reviews bypass the automatic review filters and the pause label.
     manual: bool,
-    /// Review only the files earlier reviews left out.
+    /// Review only the files earlier reviews left out. Unless it is manual, the author
+    /// asked, and part of the last review of this commit must have failed.
     rest: bool,
     origin: skips::From,
     /// What the dashboard shows of it, from the moment it waits.
@@ -336,7 +337,7 @@ pub(crate) async fn serve(
             Some(command)=rx.recv()=>match command{
                 Command::Delivery(trigger,respond)=>{let _=respond.send(dispatcher.delivery(*trigger));}
                 Command::Head(run,sha)=>dispatcher.apply(Event::Head{run,sha},Job::default()),
-                Command::Review(pr,installation,rest,origin)=>dispatcher.apply(Event::Request{pr},Job{installation,manual:true,rest,origin,..Job::default()}),
+                Command::Review(pr,installation,(manual,rest),origin)=>dispatcher.apply(Event::Request{pr},Job{installation,manual,rest,origin,..Job::default()}),
                 Command::Index(push,origin)=>dispatcher.background(|shared,alive|push::run(shared,*push,origin,alive)),
                 Command::Update(update,job)=>dispatcher.background(|shared,alive|push::index(shared,*update,job,alive)),
                 Command::Analyze(request,job)=>dispatcher.background(|shared,alive|analysis::run(shared,*request,job,alive)),
@@ -634,6 +635,10 @@ async fn perform(
     }
     let only = if job.rest {
         let store = shared.store.as_ref().ok_or("missing database")?;
+        // There can be a push while it waits.
+        if !job.manual && !store.review_failed(&pr, &state.head.sha).await? {
+            return Ok(json!({"status":"skipped"}));
+        }
         // Read after admission, since the previous run may have covered them.
         let remaining = store.progress(&pr).await?.unwrap_or_default().remaining;
         if remaining.is_empty() {
@@ -896,7 +901,7 @@ async fn analyze(
     cfg.only_paths = only;
     cfg.bot_name = shared.bot.clone();
     // Who asks for a review gets a full one.
-    if !manual {
+    if !manual && !rest {
         cfg.since = since(shared, target).await.unwrap_or_else(|reason| {
             eprintln!(
                 "Mithrandiff reviews {}#{} in full: {reason}",
@@ -1112,6 +1117,7 @@ async fn analyze(
                 && matches!(delivery, Delivery::Delivered | Delivery::Skipped);
             let mut stored = receipt.outcome(&report, review.kept.len(), &settings.model);
             stored["follow_up"] = json!(follow_up);
+            stored["sha"] = json!(target.sha);
             Record {
                 title: state.title.clone(),
                 url: state.html_url.clone(),
