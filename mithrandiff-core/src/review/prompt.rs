@@ -208,10 +208,15 @@ fn review(
 fn checks(config: &Config) -> Vec<String> {
     const CHECKS: usize = 30;
     let names = config.checks.iter().take(CHECKS);
-    let plain = |c: &char| !c.is_control() && *c != '`';
-    names
-        .map(|name| name.chars().filter(plain).take(100).collect())
-        .collect()
+    let plain = |name: &String| {
+        // One line each, also without Unicode's own line breaks.
+        let words: Vec<_> = name.split_whitespace().collect();
+        let name = words
+            .join(" ")
+            .replace(|c: char| c.is_control() || c == '`', "");
+        name.chars().take(100).collect()
+    };
+    names.map(plain).collect()
 }
 
 /// The latest ones, as a long discussion must not crowd out the diff. The title is enough
