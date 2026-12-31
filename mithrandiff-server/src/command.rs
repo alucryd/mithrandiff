@@ -3,7 +3,7 @@ use crate::{
     Result, Shared,
     delivery::severity,
     dispatch::Command,
-    github::{ReviewComment, Target, Thread, valid_name},
+    github::{Label, ReviewComment, Target, Thread, valid_name},
     rescore,
     settings::Settings,
     skips,
@@ -259,7 +259,7 @@ fn help(shared: &Shared) -> String {
     let bot = &shared.bot;
     let rest = if shared.store.is_some() {
         format!(
-            "| `@{bot} review-rest` | Review files that were skipped or failed. Aliases: `rest`, `continue`. |\n"
+            "| `@{bot} review-rest` | Review files that were skipped or failed. The author may use it after a failed review. Aliases: `rest`, `continue`. |\n"
         )
     } else {
         String::new()
@@ -312,12 +312,35 @@ async fn allowed(shared: &Shared, target: &Target<'_>, verb: &Verb, actor: &Acto
     match shared.access.listed(verb, actor) {
         Some(answer) => Ok(answer),
         None => {
-            target
-                .github
-                .can_write(&target.pr.repo, &actor.login, target.token)
-                .await
+            let github = target.github;
+            let write = github.can_write(&target.pr.repo, &actor.login, target.token);
+            let write = write.await;
+            if write != Ok(true)
+                && *verb == Verb::ReviewRest
+                && may_finish(shared, target, actor).await?
+            {
+                return Ok(true);
+            }
+            write
         }
     }
+}
+
+/// Whether this is the author of a pull request whose last review failed halfway. Without
+/// write access, they could otherwise only push again. A pause still holds.
+async fn may_finish(shared: &Shared, target: &Target<'_>, actor: &Actor) -> Result<bool> {
+    let Some(store) = &shared.store else {
+        return Ok(false);
+    };
+    if !store.review_failed(target.pr).await? {
+        return Ok(false);
+    }
+    let state = target.github.state(target.pr, target.token).await?;
+    let author = state
+        .user
+        .is_some_and(|author| author.login.eq_ignore_ascii_case(&actor.login));
+    let paused = |label: &Label| [PAUSE_LABEL, OLD_PAUSE_LABEL].contains(&&*label.name);
+    Ok(author && !state.labels.iter().any(paused))
 }
 
 /// Whether this person may close a finding.

@@ -191,6 +191,49 @@ def test_failed_chunk_is_retried_by_review_rest_after_a_restart(serve, database)
         assert sim.calls.empty()
 
 
+def test_authors_can_only_finish_a_failed_review(serve, database):  # noqa: F811
+    url, app, _ = database
+    app._exec("DELETE FROM webhook_skips")
+    denied, clean = [], json.dumps({"summary": "", "comments": []})
+
+    def deny(number, user, text="review-rest"):
+        sim.comment(number, f"@miracodeai {text}", user)
+        denied.append(number)
+        wait_for(lambda: [row[1] for row in skipped(app)] == denied)
+        assert sim.calls.empty()
+
+    # Left out for its size, which is not a failure.
+    seed(app, 91, reviewed=["src/cart.rs"], skipped=["src/other.rs"])
+    llm = {"max_context_tokens": 2001, "max_retries": 1}
+    review = {"max_concurrent_chunks": 1, "walkthrough": False}
+    with serve(publish=True, database=url, llm=llm, review=review) as sim:
+        sim.expected_error = "user not allowed"
+        sim.diff = TWO_FILES
+        deny(91, "author")
+        sim.webhook(92)
+        sim.call().reply(clean)
+        sim.call().reply(status=400)
+        assert sim.result()["result"]["status"] == "incomplete"
+        deny(92, "reader")
+        deny(92, "author", "review")
+        sim.labels = ["mithrandiff-paused"]
+        deny(92, "author")
+        sim.labels = []
+        sim.comment(92, "@miracodeai review-rest", "Author")
+        sim.call().reply(clean)
+        assert sim.result()["result"]["reviewed_files"] == 1
+        deny(92, "author")
+    commands = {"blocked_users": ["author"]}
+    with serve(publish=True, database=url, llm=llm, review=review, commands=commands) as sim:
+        sim.expected_error = "user not allowed"
+        sim.diff = TWO_FILES
+        sim.webhook(93)
+        sim.call().reply(clean)
+        sim.call().reply(status=400)
+        sim.result()
+        deny(93, "author")
+
+
 def test_rust_continues_a_python_review_without_writing_in_read_only(serve, database):  # noqa: F811
     url, app, index = database
     seed(app, 3, reviewed=["src/cart.rs"], skipped=["src/other.rs"])
