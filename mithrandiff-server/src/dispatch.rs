@@ -910,7 +910,8 @@ async fn analyze(
             None
         });
     }
-    if cfg.since.is_some() {
+    let follow_up = cfg.since.is_some();
+    if follow_up {
         // Only warnings and blockers from now on, or a pull request is never done.
         cfg.round = 2;
         reading.note("Marked what is new since the last complete review".into());
@@ -1115,6 +1116,7 @@ async fn analyze(
                 && outcome.failed_chunks + outcome.failed_security == 0
                 && matches!(delivery, Delivery::Delivered | Delivery::Skipped);
             let mut stored = receipt.outcome(&report, review.kept.len(), &settings.model);
+            stored["follow_up"] = json!(follow_up);
             stored["sha"] = json!(target.sha);
             Record {
                 title: state.title.clone(),

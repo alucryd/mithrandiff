@@ -453,6 +453,7 @@ def test_read_only_pages_answer_like_python(serve, history, pages):  # noqa: F81
             assert body.pop("runs") == []  # Python does not keep how a review went.
             for review in body["reviews"]:
                 assert review.pop("steps") == review.pop("dropped") == []
+                assert all(c.pop("details") == {} for c in review["comments"])
         for row in body if isinstance(body, list) else [body]:
             if row.get("last_indexed"):
                 row["last_indexed"] = row["last_indexed"][:26].ljust(26, "0")
@@ -758,7 +759,7 @@ def test_keeps_the_findings_it_does_not_post(serve, clean, pages):  # noqa: F811
         sim.webhook(62)
         sim.call().reply(json.dumps({"comments": drafts}))
         grades = [
-            {"index": 0, "evidence": "proven"},
+            {"index": 0, "evidence": "proven", "reason": "It\x00 does."},
             {"index": 1, "evidence": "unsupported", "reason": "It is\x00 fine."},
             {"index": 3, "evidence": "proven"},
         ]
@@ -777,6 +778,39 @@ def test_keeps_the_findings_it_does_not_post(serve, clean, pages):  # noqa: F811
             ("Ungraded", "self_check"): "The self-check gave no verdict on it",
             ("Known", "open"): "Still open from an earlier review",
         }
+        known = {"confidence": 0.95, "found_by": "review", "second_look": False}
+        assert review["comments"][0]["details"] == known | {"self_check": "proven: It does."}
+
+        def found(query=""):
+            rows = admin.get(f"/api/repos/demo/repo/review-findings{query}").json()
+            return [f for f in rows if f["pr_number"] == 62]  # Other tests leave some too.
+
+        (posted,) = [f for f in found() if f["posted"]]
+        assert (
+            posted.items()
+            >= {
+                **known,
+                "self_check": "proven: It does.",
+                "title": "Kept",
+                "severity": "warning",
+                "follow_up": False,
+                "pr_number": 62,
+                "outcome": None,
+            }.items()
+        )
+        assert all(f["outcome"] is None for f in found() if not f["posted"])  # Missing would fail.
+        others = {f["title"]: (f["by"], f["found_by"]) for f in found() if not f["posted"]}
+        assert others["Wrong"] == ("self_check", "review") and len(found()) == 8
+        checks = {f["title"]: f["self_check"] for f in found() if not f["posted"]}
+        assert checks["Wrong"] == "unsupported: It is fine." and checks["Unsure"] == ""
+        for signal in ("accepted", "rejected"):  # A rejection counts more.
+            app._exec(
+                "INSERT INTO feedback_events (owner, repo, pr_number, comment_path, comment_title,"
+                " signal) VALUES ('demo', 'repo', 62, 'src/cart.rs', 'Kept', %s)",
+                (signal,),
+            )
+            assert [f["outcome"] for f in found("?limit=1") if f["posted"]] == [signal]
+        assert admin.get("/api/repos/demo/repo/review-findings?limit=0").status_code == 422
 
 
 def limits(schema, shared):
@@ -1329,8 +1363,9 @@ def test_mcp_answers_like_python(mithrandiff, serve, history, clean, pages, monk
             return result.isError, text, result.structuredContent
 
         listed = (await session.list_tools()).tools
-        # Python does not have this one.
-        listed = [tool for tool in listed if tool.name != "list_vulnerabilities"]
+        # Python does not have these.
+        ours = ("list_vulnerabilities", "list_findings")
+        listed = [tool for tool in listed if tool.name not in ours]
         for tool in listed:
             if tool.name == "review_learning":  # Rejected and off are the same here.
                 tool.description = ""

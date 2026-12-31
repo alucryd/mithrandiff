@@ -338,7 +338,8 @@ impl<'a> Review<'a> {
             let body: String = c.body.chars().take(2000).collect();
             json!({"path":text(&c.path),"line":c.line,"severity":severity,
                 "category":text(&c.category),"title":text(&c.title),"body":text(&body),
-                "confidence":c.confidence,"by":by,"reason":text(reason)})
+                "confidence":c.confidence,"found_by":c.found_by,"second_look":c.second_look,
+                "self_check":text(&c.self_check),"by":by,"reason":text(reason)})
         };
         let dropped = report.outcome.dropped.iter();
         let dropped = dropped.map(|d| show(&d.comment, d.by, &d.reason));

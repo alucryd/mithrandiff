@@ -277,6 +277,11 @@ impl Store {
                 "analyses",
                 include_str!("../migrations/0008_analyses.sql"),
             ),
+            (
+                9,
+                "finding details",
+                include_str!("../migrations/0009_finding_details.sql"),
+            ),
         ];
         let migrations = migrations.map(|(version, name, sql)| {
             let sql = sql.into_sql_str();
@@ -1369,11 +1374,13 @@ impl Store {
             .await
             .map_err(failed)?;
         for c in &review.comments {
+            let details = json!({"confidence":c.confidence,"found_by":c.found_by,
+                "second_look":c.second_look,"self_check":text(&c.self_check)});
             // GitHub's batch endpoint returns no comment IDs. Zero means unknown.
             tx.query(
                 "INSERT INTO review_comments (owner, repo, review_id, pr_number, pr_url, path, \
-                 line, severity, category, title, body, github_comment_id, created_at) \
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$12)",
+                 line, severity, category, title, body, github_comment_id, created_at, details) \
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$12,$13)",
             )
             .bind(&owner)
             .bind(repo)
@@ -1387,6 +1394,7 @@ impl Store {
             .bind(text(&c.title))
             .bind(text(&c.body))
             .bind(now)
+            .bind(&details)
             .execute()
             .await
             .map_err(failed)?;

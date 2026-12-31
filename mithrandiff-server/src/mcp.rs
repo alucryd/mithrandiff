@@ -26,7 +26,7 @@ use std::{
 use tokio::sync::{Mutex, mpsc};
 use tower::ServiceExt;
 
-/// Python's list, and `list_vulnerabilities`. `test_dashboard.py` compares them.
+/// Python's list, `list_vulnerabilities` and `list_findings`. `test_dashboard.py` compares them.
 static TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("tools.json")).expect("valid embedded tools")
 });
@@ -125,6 +125,9 @@ fn pending() -> Status {
 fn ten() -> u32 {
     10
 }
+fn twenty() -> u32 {
+    20
+}
 fn fifty() -> u32 {
     50
 }
@@ -153,6 +156,12 @@ enum Tool {
         failures_only: bool,
         #[serde(default = "ten")]
         limit: u32,
+    },
+    ListFindings {
+        owner: String,
+        repo: String,
+        #[serde(default = "twenty")]
+        reviews: u32,
     },
     ListVulnerabilities {
         owner: Option<String>,
@@ -388,6 +397,17 @@ impl Caller<'_> {
                     url.query_pairs_mut()
                         .append_pair("pr_number", &number.to_string());
                 }
+                self.get(url).await
+            }
+            Tool::ListFindings {
+                owner,
+                repo,
+                reviews,
+            } => {
+                within("reviews", reviews, 1..=200)?;
+                let mut url = path("/api/repos", &owner, &repo, &["review-findings"])?;
+                url.query_pairs_mut()
+                    .append_pair("limit", &reviews.to_string());
                 self.get(url).await
             }
             Tool::ListVulnerabilities {

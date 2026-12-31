@@ -265,6 +265,13 @@ export interface ReviewCommentModel {
   body: string
   github_comment_id: number
   created_at: number
+  /** Empty for reviews from before this was kept. */
+  details: {
+    confidence?: number
+    found_by?: string
+    second_look?: boolean
+    self_check?: string
+  }
 }
 
 /** One step of a review. Only admins get the error and the notes. */
@@ -337,6 +344,9 @@ export interface DroppedFindingModel {
   title: string
   body: string
   confidence: number
+  found_by?: string
+  second_look?: boolean
+  self_check?: string
   by: string
   reason: string
 }

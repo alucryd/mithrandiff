@@ -275,6 +275,7 @@ fn split(path: &str) -> Option<(&str, &str, &str)> {
             | "analysis"
             | "analysis-estimate"
             | "review-logs"
+            | "review-findings"
             | "blast-radius"
             // Not served here.
             | "context"
@@ -373,6 +374,84 @@ async fn review_logs(
     Ok(logs)
 }
 
+/// What the latest reviews found, posted or not, and what became of it.
+async fn findings(
+    store: &Store,
+    key: &str,
+    repo: &str,
+    page: &Page,
+) -> std::result::Result<Vec<Value>, Failure> {
+    let limit = page.limit.unwrap_or(20);
+    if !(1..=200).contains(&limit) {
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        return Err(Failure(status, "detail", "Invalid limit".into()));
+    }
+    let reviews = store
+        .pool
+        .query_as::<(i32, i32, f64, String, Option<Value>)>(sql!(
+            "SELECT id, pr_number, created_at, outcome_json, (SELECT dropped FROM review_runs w \
+             WHERE w.owner=e.owner AND w.repo=e.repo AND w.pr_number=e.pr_number \
+             AND w.review_id=e.id ORDER BY w.id LIMIT 1) \
+             FROM review_events e WHERE owner=$1 AND repo=$2 ORDER BY id DESC LIMIT $3"
+        ))
+        .bind(key)
+        .bind(repo)
+        .bind(limit);
+    let reviews = read(reviews.fetch_all()).await?;
+    let oldest = reviews.last().map_or(0, |review| review.0);
+    let posted = store
+        .pool
+        .query_as::<(i32, Value)>(sql!(
+            "SELECT review_id, ",
+            object,
+            "('path', path, 'line', line, 'severity', CASE severity WHEN '4' THEN 'blocker' \
+             WHEN '3' THEN 'warning' WHEN '2' THEN 'suggestion' ELSE 'nitpick' END, \
+             'category', category, 'title', title, 'details', ",
+            ["details", "json(details)"],
+            // A later review can raise a rejected finding again, so prefer that.
+            ", 'outcome', (SELECT max(signal) FROM feedback_events f WHERE f.owner=c.owner \
+             AND f.repo=c.repo AND f.pr_number=c.pr_number AND f.comment_path=c.path \
+             AND f.comment_title=c.title AND f.signal IN ('accepted','rejected'))) \
+             FROM review_comments c WHERE owner=$1 AND repo=$2 AND review_id>=$3 ORDER BY id"
+        ))
+        .bind(key)
+        .bind(repo)
+        .bind(oldest);
+    let mut by_review: HashMap<i32, Vec<Value>> = HashMap::new();
+    for (review, mut finding) in read(posted.fetch_all()).await? {
+        // Empty for reviews from before this was kept.
+        let details = finding["details"].take();
+        for name in ["confidence", "found_by", "second_look", "self_check"] {
+            finding[name] = details[name].clone();
+        }
+        finding["posted"] = json!(true);
+        by_review.entry(review).or_default().push(finding);
+    }
+    let mut found = vec![];
+    for (id, number, at, outcome, dropped) in reviews {
+        let follow_up = parsed(&outcome)["follow_up"].clone();
+        let mut all = by_review.remove(&id).unwrap_or_default();
+        if let Some(Value::Array(dropped)) = dropped {
+            all.extend(dropped.into_iter().map(|mut finding| {
+                finding["posted"] = json!(false);
+                finding["outcome"] = Value::Null;
+                finding
+            }));
+        }
+        for mut finding in all {
+            if let Some(finding) = finding.as_object_mut() {
+                finding.retain(|name, _| !matches!(&**name, "details" | "body"));
+                finding.insert("review_id".into(), json!(id));
+                finding.insert("pr_number".into(), json!(number));
+                finding.insert("created_at".into(), json!(at));
+                finding.insert("follow_up".into(), follow_up.clone());
+            }
+            found.push(finding);
+        }
+    }
+    Ok(found)
+}
+
 async fn repo(
     State(app): State<App>,
     Extension(user): Extension<User>,
@@ -436,6 +515,7 @@ async fn repo(
             rows.iter().map(|row| review(row).into()).collect()
         }
         "review-logs" => review_logs(store, &key, repo, &page).await?,
+        "review-findings" => findings(store, &key, repo, &page).await?,
         "packages" => packages(store, &key, repo).await?,
         "vulnerabilities" => {
             let query = store.pool.query_scalar(sql!(
@@ -654,7 +734,9 @@ async fn pull_request(
         object,
         "('id', id, 'review_id', review_id, 'path', path, 'line', line, \
          'severity', severity, 'category', category, 'title', title, 'body', body, \
-         'github_comment_id', github_comment_id, 'created_at', created_at) FROM review_comments \
+         'github_comment_id', github_comment_id, 'created_at', created_at, 'details', ",
+        ["details", "json(details)"],
+        ") FROM review_comments \
          WHERE owner=$1 AND repo=$2 AND pr_number=$3 ORDER BY created_at, id"
     ))
     .await?;

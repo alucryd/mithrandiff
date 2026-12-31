@@ -275,6 +275,17 @@ pub enum Pass {
     Dependency,
 }
 
+impl Pass {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Review => "review",
+            Self::Security => "security",
+            Self::Quality => "quality",
+            Self::Dependency => "dependency",
+        }
+    }
+}
+
 pub struct Plan {
     originals: std::sync::Arc<before::Originals>,
     config: Config,

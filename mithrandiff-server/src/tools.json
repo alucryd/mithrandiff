@@ -145,6 +145,56 @@
     }
   },
   {
+    "name": "list_findings",
+    "description": "List what the latest reviews of a repository found, posted or not, the newest review first. Use it to see which findings turn out wrong. `found_by` is the pass that found it, `self_check` the grade and reason of the self-check, and `follow_up` whether the review came after a push. `outcome` is `rejected`, or `accepted` if the pull request was merged without a rejection, and null until then. Findings with `posted` false have a null `outcome`, and what stopped them in `by` and `reason`. Any other null means it was not recorded.",
+    "inputSchema": {
+      "properties": {
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "repo": {
+          "title": "Repo",
+          "type": "string"
+        },
+        "reviews": {
+          "default": 20,
+          "description": "How many reviews to look at.",
+          "maximum": 200,
+          "minimum": 1,
+          "title": "Reviews",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "owner",
+        "repo"
+      ],
+      "title": "list_findingsArguments",
+      "type": "object"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Result",
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "list_findingsOutput",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
     "name": "list_vulnerabilities",
     "description": "List known vulnerabilities in the packages of registered repositories, the most severe first, with the version in use and the versions that fix each. They come from regular scans, so an empty list can also mean that a repository was not scanned yet.",
     "inputSchema": {

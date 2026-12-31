@@ -65,6 +65,8 @@ def test_local_dashboard(mithrandiff, tmp_path, serve, pages):  # noqa: F811
         assert review["steps"] and review["comments"][0]["path"] == "src/cart.rs"
         (log,) = client.get("/api/repos/demo/repo/review-logs?failures_only=false").json()
         assert log["steps"] == review["steps"]
+        found = client.get("/api/repos/demo/repo/review-findings").json()
+        assert found[0]["posted"] and found[0]["confidence"] and found[0]["found_by"] == "review"
 
 
 def test_an_older_database_is_updated(mithrandiff, tmp_path):
@@ -76,6 +78,7 @@ def test_an_older_database_is_updated(mithrandiff, tmp_path):
         db.execute("ALTER TABLE rules DROP COLUMN technologies")
         db.execute("ALTER TABLE repos DROP COLUMN technologies")
         db.execute("ALTER TABLE repos DROP COLUMN exclude_patterns")
+        db.execute("ALTER TABLE review_comments DROP COLUMN details")
         db.execute("DROP TABLE analyses")
         db.execute("DROP TABLE analysis_findings")
         db.execute("PRAGMA user_version=1")
@@ -84,7 +87,8 @@ def test_an_older_database_is_updated(mithrandiff, tmp_path):
     with sqlite3.connect(root / "_app.db") as db:
         assert db.execute("SELECT content, technologies FROM rules").fetchall() == [("Kept", "")]
         assert db.execute("SELECT exclude_patterns, technologies FROM repos").fetchall() == []
-        assert db.execute("PRAGMA user_version").fetchone() == (3,)
+        assert db.execute("SELECT details FROM review_comments").fetchall() == []
+        assert db.execute("PRAGMA user_version").fetchone() == (4,)
 
 
 def test_python_sqlite_import(mithrandiff, tmp_path, serve, pages):  # noqa: F811
