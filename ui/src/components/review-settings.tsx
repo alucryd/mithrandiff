@@ -347,26 +347,38 @@ export function ReviewSettings() {
       )
   }, [])
 
-  const set = (field: Field, value: SettingValue | undefined) => {
-    const { section, key } = field
-    setOverrides((all) => {
-      const values = { ...all[section] }
-      if (
-        value === undefined ||
-        same(value, loaded?.configured[section]?.[key])
-      )
-        delete values[key]
-      else values[key] = value
-      return { ...all, [section]: values }
-    })
+  const change = (
+    all: Loaded["overrides"],
+    { section, key }: Field,
+    value: SettingValue | undefined
+  ) => {
+    const values = { ...all[section] }
+    if (value === undefined || same(value, loaded?.configured[section]?.[key]))
+      delete values[key]
+    else values[key] = value
+    return { ...all, [section]: values }
   }
+  const set = (field: Field, value: SettingValue | undefined) =>
+    setOverrides((all) => change(all, field, value))
 
   const save = async () => {
     setSaving(true)
     setSaved(false)
     setErrors({})
+    // The arrows of a number field change it without focus in Firefox, so there
+    // may have been no blur.
+    let all = overrides
+    for (const field of GROUPS.flatMap(({ fields }) => fields)) {
+      const { section, key } = field
+      const draft = drafts[`${section}.${key}`]
+      const type = loaded?.limits[section]?.fields[key]?.type
+      if (draft !== undefined && type)
+        all = change(all, field, fromText(type, draft))
+    }
+    setOverrides(all)
+    setDrafts({})
     try {
-      await api.saveGlobalSettings(overrides)
+      await api.saveGlobalSettings(all)
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
     } catch (err) {
