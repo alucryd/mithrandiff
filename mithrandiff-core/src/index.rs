@@ -15,8 +15,9 @@ use std::{
 const BATCH: usize = 3;
 /// Files of this many characters get a request of their own.
 const LARGE: usize = 5000;
-/// Files below this many characters are not worth a request.
-const TRIVIAL: usize = 600;
+/// Files below this many characters have nothing to describe. Python has 600,
+/// which leaves out most migrations, for example.
+const TRIVIAL: usize = 100;
 const FOLDERS: usize = 15;
 
 /// Decides which files belong in the index.
@@ -242,6 +243,8 @@ pub fn summaries(reply: &str, files: &[Source]) -> Vec<Summary> {
                 ..summary(data)
             })
         })
+        // Stored, it would count as done until the file changes.
+        .filter(|about| !about.summary.trim().is_empty())
         .collect()
 }
 

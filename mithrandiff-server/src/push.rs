@@ -262,7 +262,12 @@ impl Run {
         let github = &self.shared.github;
         // First, so that the next push repairs whatever fails below.
         let (repair, missed) = store.begin_index(repo).await?;
-        let changed: BTreeSet<_> = update.changed.iter().cloned().chain(missed).collect();
+        let changed: BTreeSet<_> = update
+            .changed
+            .iter()
+            .cloned()
+            .chain(missed.iter().cloned())
+            .collect();
         let token = Arc::new(github.token(update.installation).await?);
         let branch = match &update.branch {
             Some(branch) => branch.clone(),
@@ -341,8 +346,15 @@ impl Run {
         }
 
         let mut files = vec![];
-        let same = |path: &str, content: &str| {
-            !update.again && known.get(path).is_some_and(|k| k.hash == hash(content))
+        // Older versions stored files without a summary. Adding them can be many
+        // requests, so an admin has to start it.
+        let redo = |path: &String| self.job.is_some() || missed.contains(path);
+        let same = |file: &Source| {
+            !update.again
+                && known.get(&file.path).is_some_and(|k| {
+                    k.hash == hash(&file.content)
+                        && (!k.summary.trim().is_empty() || file.is_trivial() || !redo(&file.path))
+                })
         };
         for (path, content) in contents {
             if !scope.contains(&path) {
@@ -353,8 +365,12 @@ impl Run {
                 None => {
                     gone.insert(path);
                 }
-                Some(content) if same(&path, &content) => {}
-                Some(content) => files.push(Source { path, content }),
+                Some(content) => {
+                    let file = Source { path, content };
+                    if !same(&file) {
+                        files.push(file);
+                    }
+                }
             }
         }
         gone.retain(|path| known.contains_key(path));

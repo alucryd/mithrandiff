@@ -26,8 +26,8 @@ EXCLUDE = ["generated/*", "*_pb2.py", "src/[[]x].py"]
 FILES = [
     ("src/app.py", "def run():\n    pass\n"),
     ("src/large.py", "x = 1\n" * 900),
-    ("src/a.php", "é" * 599),
-    ("src/b.php", "é" * 600),
+    ("src/a.php", "é" * 99),
+    ("src/b.php", "é" * 100),
     ("Dockerfile", "FROM scratch"),
     ("empty.rs", ""),
     ("windows.cs", "a\r\nb\r\n\r\n"),
@@ -347,6 +347,7 @@ def inventory(path, content):
 
 
 def test_indexing_matches_python(binary, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(indexer, "_TRIVIAL_FILE_BYTES", 100)
     sample = {
         "paths": PATHS,
         "exclude": EXCLUDE,
