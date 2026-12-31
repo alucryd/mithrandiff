@@ -1204,7 +1204,7 @@ function ReviewEntry({
               )}
               {c.details.confidence !== undefined && (
                 <div className="mt-0.5 pl-[0.875rem] text-[11px] text-muted-foreground">
-                  {Math.round(c.details.confidence * 100)}% sure
+                  {Math.round(c.details.confidence * 100)}% sure · {c.details.found_by}
                   {c.details.second_look && " · added by the second look"}
                   {c.details.self_check && ` · Self-check, ${c.details.self_check}`}
                 </div>

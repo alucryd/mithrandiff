@@ -781,7 +781,7 @@ def test_keeps_the_findings_it_does_not_post(serve, clean, pages):  # noqa: F811
         assert review["comments"][0]["details"] == known | {"self_check": "proven: It does."}
 
         def found(query=""):
-            rows = admin.get(f"/api/repos/demo/repo/findings{query}").json()
+            rows = admin.get(f"/api/repos/demo/repo/review-findings{query}").json()
             return [f for f in rows if f["pr_number"] == 62]  # Other tests leave some too.
 
         (posted,) = [f for f in found() if f["posted"]]
@@ -799,6 +799,8 @@ def test_keeps_the_findings_it_does_not_post(serve, clean, pages):  # noqa: F811
         )
         others = {f["title"]: (f["by"], f["found_by"]) for f in found() if not f["posted"]}
         assert others["Wrong"] == ("self_check", "review") and len(found()) == 8
+        checks = {f["title"]: f["self_check"] for f in found() if not f["posted"]}
+        assert checks["Wrong"] == "unsupported: It is fine." and checks["Unsure"] == ""
         for signal in ("accepted", "rejected"):  # A rejection counts more.
             app._exec(
                 "INSERT INTO feedback_events (owner, repo, pr_number, comment_path, comment_title,"
@@ -806,7 +808,7 @@ def test_keeps_the_findings_it_does_not_post(serve, clean, pages):  # noqa: F811
                 (signal,),
             )
             assert [f["outcome"] for f in found("?limit=1") if f["posted"]] == [signal]
-        assert admin.get("/api/repos/demo/repo/findings?limit=0").status_code == 422
+        assert admin.get("/api/repos/demo/repo/review-findings?limit=0").status_code == 422
 
 
 def limits(schema, shared):

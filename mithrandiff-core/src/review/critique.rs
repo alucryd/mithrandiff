@@ -320,7 +320,10 @@ impl Critic {
             if let Some(i) = index
                 && let Some(comment) = drafts.get(i)
             {
-                kept[i] |= keep(verdict, comment);
+                let keeps = keep(verdict, comment);
+                // The reason of the verdict that decides, if there are several.
+                let decides = verdict["evidence"] == "proven" || !proven[i] && (keeps || !kept[i]);
+                kept[i] |= keeps;
                 rare[i] |= verdict["rare"] == true && comment.can_be_rare();
                 proven[i] |= verdict["evidence"] == "proven";
                 plausible[i] |= verdict["evidence"] == "plausible";
@@ -332,7 +335,9 @@ impl Critic {
                 let grade = verdict["evidence"].as_str().unwrap_or(other);
                 let reason = verdict["reason"].as_str().unwrap_or_default().trim();
                 let reason = format!("{grade}: {reason}");
-                reasons[i] = shorten(reason.trim_end_matches(": "), 500);
+                if decides {
+                    reasons[i] = shorten(reason.trim_end_matches(": "), 500);
+                }
             }
         }
         for (comment, reason) in drafts.iter_mut().zip(&reasons) {
@@ -529,6 +534,21 @@ mod tests {
         assert_eq!(titles, ["a", "c"]);
         assert_eq!(outcome.comments[0].self_check, "kept: the check failed");
         assert_eq!(outcome.dropped[0].reason, "Self-check, unsupported: R");
+    }
+
+    #[test]
+    fn the_verdict_that_decides_gives_the_reason() {
+        let critic = Critic::new(&Config::default());
+        for grades in [["proven", "unsupported"], ["unsupported", "proven"]] {
+            let verdicts = grades.map(|grade| json!({"index":0,"evidence":grade,"reason":"R"}));
+            let mut outcome = Outcome {
+                comments: vec![comment("a", "bug", Severity::Warning, false)],
+                ..Outcome::default()
+            };
+            let reply = json!({"verdicts":verdicts}).to_string();
+            critic.apply(&reply, &mut outcome).unwrap();
+            assert_eq!(outcome.comments[0].self_check, "proven: R");
+        }
     }
 
     #[test]

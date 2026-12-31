@@ -346,6 +346,7 @@ export interface DroppedFindingModel {
   confidence: number
   found_by?: string
   second_look?: boolean
+  self_check?: string
   by: string
   reason: string
 }

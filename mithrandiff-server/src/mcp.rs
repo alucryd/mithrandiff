@@ -405,7 +405,7 @@ impl Caller<'_> {
                 reviews,
             } => {
                 within("reviews", reviews, 1..=200)?;
-                let mut url = path("/api/repos", &owner, &repo, &["findings"])?;
+                let mut url = path("/api/repos", &owner, &repo, &["review-findings"])?;
                 url.query_pairs_mut()
                     .append_pair("limit", &reviews.to_string());
                 self.get(url).await

@@ -65,7 +65,7 @@ def test_local_dashboard(mithrandiff, tmp_path, serve, pages):  # noqa: F811
         assert review["steps"] and review["comments"][0]["path"] == "src/cart.rs"
         (log,) = client.get("/api/repos/demo/repo/review-logs?failures_only=false").json()
         assert log["steps"] == review["steps"]
-        found = client.get("/api/repos/demo/repo/findings").json()
+        found = client.get("/api/repos/demo/repo/review-findings").json()
         assert found[0]["posted"] and found[0]["confidence"] and found[0]["found_by"] == "review"
 
 

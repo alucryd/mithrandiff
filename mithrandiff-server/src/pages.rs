@@ -275,7 +275,7 @@ fn split(path: &str) -> Option<(&str, &str, &str)> {
             | "analysis"
             | "analysis-estimate"
             | "review-logs"
-            | "findings"
+            | "review-findings"
             | "blast-radius"
             // Not served here.
             | "context"
@@ -514,7 +514,7 @@ async fn repo(
             rows.iter().map(|row| review(row).into()).collect()
         }
         "review-logs" => review_logs(store, &key, repo, &page).await?,
-        "findings" => findings(store, &key, repo, &page).await?,
+        "review-findings" => findings(store, &key, repo, &page).await?,
         "packages" => packages(store, &key, repo).await?,
         "vulnerabilities" => {
             let query = store.pool.query_scalar(sql!(
