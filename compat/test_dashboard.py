@@ -628,6 +628,10 @@ def test_shows_what_is_running(serve, clean, pages):  # noqa: F811
         again = sim.call()
         step = running(admin, ("review", 1, ["review"]), ("review", 2, ["waiting"]))[0]["steps"][-1]
         assert (step["files_read"], step["searches"], step["empty"]) == (2, 1, 2)
+        assert step["notes"][-2:] == [
+            "file not found at PR head: `nowhere`.",
+            "no content matches for `absent` (scanned 1 files)",
+        ]
         again.reply(CLEAN)
         sim.result()
         second = sim.call()

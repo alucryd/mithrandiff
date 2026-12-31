@@ -516,6 +516,9 @@ default and takes several model requests** for each part of a diff, one after th
   tells apart functions of the same name, by what each file imports. Uses that stay unclear,
   such as `cart.add()` without the type of `cart`, are listed apart, and so are those in other
   languages. This reads the reviewed commit, not the index.
+- It only sees this repository, not the code of its libraries. Searches skip lockfiles, images
+  and folders such as `vendor/`. A search that finds nothing says why, so that the model can
+  correct it.
 - `review.agentic_max_hops` is how often the model may ask, 10 by default. After that it
   has to submit what it has.
 - `review.security_agentic: false` turns this off for the security pass only, and
@@ -619,7 +622,8 @@ three seconds. When a review ends, the graph and the table below reload too.
 
 When a review ends, its steps are stored with it. Open a pull request on the Activity page to
 see how long each step took, with the model, thinking level, requests and tokens. For admins,
-it also says what failed and what had to be repeated, for example because a reply was cut off.
+it also says what failed, what had to be repeated, for example because a reply was cut off, and
+which reads and searches found nothing.
 
 - Reviews that stopped for a newer commit, or failed before posting, are in the timeline too.
   A pull request without any finished review is not listed.

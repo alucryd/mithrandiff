@@ -141,8 +141,12 @@ impl Usage {
                 "grep_repo" | "read_symbol" | "find_callers" => step.searches += 1,
                 _ => return,
             }
-            // Only messages start like this, never code.
-            step.empty += usize::from(answer.starts_with('['));
+            // A message on its own. Before or after code, there is a blank line.
+            let reason = answer.strip_prefix('[').and_then(|s| s.strip_suffix(']'));
+            if let Some(reason) = reason.filter(|s| !s.contains("\n\n")) {
+                step.empty += 1;
+                step.notes.push(reason.chars().take(300).collect());
+            }
         });
     }
 
@@ -267,6 +271,9 @@ mod tests {
         first.attempt();
         first.add(10, 5);
         first.fail("private");
+        first.looked("read_symbol", "[no `add` found]");
+        let other = "[no `add` found in `B`; others:]\n\n`a.rs`\n\n[3 files were not read]";
+        first.looked("read_symbol", other);
         drop(first);
         let shown = &board.list(false)[0];
         assert_eq!(shown["owner"], "group/team");
@@ -278,6 +285,10 @@ mod tests {
         assert_eq!((&step["tokens"], step.get("error")), (&json!(15), None));
         drop(same);
         let step = &board.list(true)[0]["steps"][0];
+        assert_eq!(
+            (&step["searches"], &step["notes"]),
+            (&json!(2), &json!(["no `add` found"]))
+        );
         assert_eq!(
             (&step["active"], &step["error"]),
             (&json!(false), &json!("private"))

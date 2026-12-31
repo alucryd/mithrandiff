@@ -281,7 +281,7 @@ export interface StepModel {
   files_read: number
   // Missing in older reviews.
   searches?: number
-  /** Reads and searches that brought nothing. */
+  /** Reads and searches that brought nothing. The notes say which. */
   empty?: number
   failed: boolean
   error?: string | null

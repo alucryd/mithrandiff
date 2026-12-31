@@ -135,6 +135,29 @@ def test_search_reads_every_file(review, github, shop):  # noqa: F811
         run.finish()
 
 
+def test_a_search_says_why_it_found_nothing(review, github, shop):  # noqa: F811
+    git(shop, "mv", "wide.txt", "deep.lock")
+    git(shop, "commit", "-m", "Lock")
+    with review(base="main", config=settings(github)) as run:
+        looks = [
+            grep("end", path_glob="*.lock"),
+            grep("end", path_glob="*.nothing"),
+            grep("fn total", path_only=True),
+            grep("fn total", path_glob="total.*"),
+        ]
+        use(github.call(), *looks)
+        call = github.call()
+        skipped, nowhere, names, anywhere = answers(call)
+        assert skipped == (
+            "[no content matches for `end`: searches skip `deep.lock`, use `read_file` instead]"
+        )
+        assert nowhere == "[no content matches for `end`: no file matches `path_glob`]"
+        assert "leave it out to search their content" in names
+        assert "src/total.rs:1: fn total() {" in anywhere
+        use(call, ("submit_review", CLEAN))
+        run.finish()
+
+
 def test_reads_functions_by_name(review, github, shop):  # noqa: F811
     def named(name, **more):
         return "read_symbol", {"name": name, **more}
@@ -218,6 +241,10 @@ def test_same_conversation_as_python(review, github, shop):  # noqa: F811
             assert mine["tool_call_id"] == expected["tool_call_id"]
             found, theirs_found = matches(mine), matches(expected)
             assert found[: len(theirs_found)] == theirs_found
+            continue
+        if mine["role"] == "tool" and "no path matches" in mine["content"]:
+            # Ours also says what `path_only` does.
+            assert mine["content"].startswith(expected["content"].removesuffix("]"))
             continue
         assert mine == expected
     assert ours["tools"] == theirs["tools"] and ours["tool_choice"] == "auto"

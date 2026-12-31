@@ -35,7 +35,7 @@ _suffix = passes._tools_system_suffix
 
 
 def tools_suffix(turns):
-    """Python's text, which does not say that a turn can hold several calls."""
+    """Python's text, but it says that a turn can hold several calls and what is out of reach."""
     helpers = {
         "You have two helpers": "You have four helpers",
         "checks: `read_file(path, start_line?, end_line?)` and `grep_repo(": "checks: "
@@ -43,6 +43,11 @@ def tools_suffix(turns):
     }
     ours = "rather than browsing, and ask for all of it in one turn, which can hold several calls;"
     text = _suffix(turns).replace("rather than browsing;", ours)
+    # With the words before it, so that loading this a second time adds nothing.
+    helpers["in a large file. Skip the"] = (
+        "in a large file. They only see this repository, not the code of its libraries, so do not "
+        "look for that. Skip the"
+    )
     for theirs, ours in helpers.items():
         text = text.replace(theirs, ours)
     return text
@@ -59,6 +64,8 @@ def lookups():
         "those again",
         "Narrow with `path_glob` when a search comes back empty.": "Narrow with `path_glob` "
         "when there are more.",
+        "`src/auth/*`. Defaults": "`src/auth/*`. Without a folder, as in `Cargo.*`, it matches in "
+        "every folder. Defaults",
     }.items():
         text = text.replace(theirs, ours)
     by_name = {

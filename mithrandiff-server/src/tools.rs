@@ -284,6 +284,9 @@ impl<'a> Tools<'a> {
                 if search.names {
                     return search.paths(tree);
                 }
+                if let Some(answer) = search.nowhere(tree) {
+                    return answer;
+                }
                 let (found, left_out) = self.gather(tree, &search).await;
                 let answer = tokio::task::spawn_blocking(move || {
                     let files = found.iter();
