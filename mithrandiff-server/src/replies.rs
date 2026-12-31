@@ -44,10 +44,13 @@ pub(crate) async fn run(
         }
     }
     waiting.truncate(MOST);
-    let parts = waiting.len();
-    let judged = stream::iter(waiting.into_iter().enumerate())
-        .map(|(index, (thread, replies))| async move {
-            let usage = &usage.part("replies", index + 1, parts);
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    let step = usage.open("replies");
+    let usage = &step;
+    let judged = stream::iter(waiting)
+        .map(|(thread, replies)| async move {
             let texts: Vec<_> = replies.iter().map(|(_, text)| text.as_str()).collect();
             let messages = explained(
                 &thread.body,
@@ -68,6 +71,7 @@ pub(crate) async fn run(
         })
         .buffered(settings.config.review.max_concurrent_chunks.max(1));
     let judged: Vec<_> = judged.collect().await;
+    drop(step);
     let judged: Vec<_> = judged.into_iter().flatten().collect();
     if judged.is_empty() {
         return Ok(());

@@ -728,6 +728,31 @@ def test_shows_a_first_review_that_failed(serve, clean, pages):  # noqa: F811
         assert found["reviews"] == [] and found["runs"][0]["error"] == "truncated diff hunk"
 
 
+def test_checks_of_single_findings_are_one_step(serve, clean, pages):  # noqa: F811
+    url, app = clean
+    app.register_repo("demo", "repo")
+    (comment,) = json.loads(REPLY)["comments"]
+    drafts = [
+        {**comment, "title": t, "body": t, "category": t, "line": 7 + n}
+        for n, t in enumerate(("Alpha overflow", "Beta leaks"))
+    ]
+    review = {"agentic_tools": True, "self_critique": True, "walkthrough": False}
+    grades = [{"summary": s, "comments": []} for s in ("PROVEN: It does.", "Hard to say.")]
+    with (
+        serve(publish=True, database=url, pages=pages, review=review, files={"a": "x"}) as sim,
+        rust_client(sim)() as admin,
+    ):
+        sign_in(admin)
+        sim.webhook(1064)
+        sim.call().reply(json.dumps({"comments": drafts}))
+        for call, grade in [(sim.call(), grade) for grade in grades]:
+            call.reply(json.dumps(grade))
+        sim.result()
+        (shown,) = admin.get("/api/activity/demo/repo/1064").json()["reviews"]
+        (step,) = [s for s in shown["steps"] if s["name"] == "self_critique"]
+        assert (step["parts"], step["requests"], step["error"]) == (1, 2, "no grade")
+
+
 def test_keeps_the_findings_it_does_not_post(serve, clean, pages):  # noqa: F811
     url, app = clean
     app.register_repo("demo", "repo")

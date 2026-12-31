@@ -623,6 +623,8 @@ far. "Found nothing" counts the reads and searches that came back empty. It refr
 three seconds. When a review ends, the graph and the table below reload too.
 
 - Several steps can be active, as the security pass runs alongside the review.
+- The self-check, and the checks of earlier findings and of replies, are one step each, even with
+  a request for each finding. The step counts as failed if one of them failed.
 - A review that waits for `max_concurrent_reviews` or `model_slots` is listed as waiting.
 - A restart clears the list. Reviews from the command line are not on it.
 - `GET /api/activity/running` returns the same list. Why a step failed is only in there for

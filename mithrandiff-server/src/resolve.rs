@@ -62,10 +62,10 @@ pub(crate) async fn run(
         .max_context_tokens
         .saturating_sub(count(instructions));
     let requests = requests(&readable, room, count);
-    let parts = requests.len();
-    let answers = stream::iter(requests.into_iter().enumerate())
-        .map(|(index, mut request)| async move {
-            let usage = &usage.part("earlier", index + 1, parts);
+    let step = (!requests.is_empty()).then(|| usage.open("earlier"));
+    let usage = step.as_ref().unwrap_or(usage);
+    let answers = stream::iter(requests)
+        .map(|mut request| async move {
             instruct(&mut request.messages, instructions);
             let messages = request.messages.clone();
             let reply = settings.model.complete(messages, usage, Some(0.0), true);
@@ -77,6 +77,7 @@ pub(crate) async fn run(
         })
         .buffered(settings.config.review.max_concurrent_chunks.max(1));
     let answers: Vec<_> = answers.collect().await;
+    drop(step);
     let failed = answers.iter().filter(|(_, fixed)| fixed.is_none()).count();
     let fixed: BTreeSet<_> = answers
         .into_iter()
