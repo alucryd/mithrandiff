@@ -312,16 +312,10 @@ async fn allowed(shared: &Shared, target: &Target<'_>, verb: &Verb, actor: &Acto
     match shared.access.listed(verb, actor) {
         Some(answer) => Ok(answer),
         None => {
-            let github = target.github;
-            let write = github.can_write(&target.pr.repo, &actor.login, target.token);
-            let write = write.await;
-            if write == Ok(false)
-                && *verb == Verb::ReviewRest
-                && may_finish(shared, target, actor).await?
-            {
-                return Ok(true);
-            }
-            write
+            target
+                .github
+                .can_write(&target.pr.repo, &actor.login, target.token)
+                .await
         }
     }
 }
@@ -329,7 +323,8 @@ async fn allowed(shared: &Shared, target: &Target<'_>, verb: &Verb, actor: &Acto
 /// Whether this is the author of a pull request whose last review failed halfway. Without
 /// write access, they could otherwise only push again. A pause still holds.
 async fn may_finish(shared: &Shared, target: &Target<'_>, actor: &Actor) -> Result<bool> {
-    let Some(store) = &shared.store else {
+    let listed = shared.access.listed(&Verb::ReviewRest, actor);
+    let Some(store) = shared.store.as_ref().filter(|_| listed.is_none()) else {
         return Ok(false);
     };
     let state = target.github.state(target.pr, target.token).await?;
@@ -374,7 +369,9 @@ async fn execute(
         token: &token,
         sha: "",
     };
-    if !allowed(shared, &target, verb, actor).await? {
+    let may = allowed(shared, &target, verb, actor).await?;
+    let finishes = !may && *verb == Verb::ReviewRest && may_finish(shared, &target, actor).await?;
+    if !may && !finishes {
         if matches!(verb, Verb::Review | Verb::ReviewRest) {
             skips::record(&origin, skips::DENIED);
         }
@@ -385,7 +382,12 @@ async fn execute(
     let reply = match verb {
         Verb::Review => {
             return tx
-                .send(Command::Review(pr.clone(), installation, false, origin))
+                .send(Command::Review(
+                    pr.clone(),
+                    installation,
+                    (true, false),
+                    origin,
+                ))
                 .await
                 .map_err(|_| "server is stopping");
         }
@@ -397,7 +399,12 @@ async fn execute(
             let progress = store.progress(pr).await?;
             if progress.as_ref().is_some_and(|p| !p.remaining.is_empty()) {
                 return tx
-                    .send(Command::Review(pr.clone(), installation, true, origin))
+                    .send(Command::Review(
+                        pr.clone(),
+                        installation,
+                        (may, true),
+                        origin,
+                    ))
                     .await
                     .map_err(|_| "server is stopping");
             }
