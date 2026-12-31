@@ -854,7 +854,14 @@ def test_learns_from_a_merge_like_python(serve, database):  # noqa: F811
         add_thread(sim, "same line", line=7)
         add_thread(sim, "moved", line=30)
         add_thread(sim, "person", login="dev", body="Mine")
+        opened = sim.threads[0]["comments"]["nodes"][0]
+        opened["databaseId"] = 300
+        # With a personal token, its owner's own threads look like Mithrandiff's.
+        add_thread(sim, "by hand", body="Mine")
+        sim.threads[-1]["comments"]["nodes"][0]["databaseId"] = 301
         sim.review_comments = [
+            said("Fixed", in_reply_to_id=300),
+            said("I agree", "ann", in_reply_to_id=301),
             *[said("noise", "other[bot]", "Bot") for _ in range(99)],
             said("Use the helper\x00 here", line=8, position=3),
             said("  Needs a test\n", "ann"),
@@ -882,6 +889,7 @@ def test_learns_from_a_merge_like_python(serve, database):  # noqa: F811
         )
         assert human == [
             ("", 4, "x" * 2000),
+            ("ann", 4, "I agree"),
             ("ann", 4, "Needs a test"),
             ("dev", 8, "Use the helper here"),
         ]
@@ -932,77 +940,54 @@ def test_failed_or_read_only_merges_record_nothing(serve, database):  # noqa: F8
         assert sim.gets == [] and sim.graphql == [] and index.list_feedback() == []
 
 
-def test_counts_feedback_like_python_after_a_review(serve, database, pages):  # noqa: F811
-    url, app, index = database
+def test_rejections_lead_to_no_rule(serve, database):  # noqa: F811
+    """A rule against a category would hide the right findings in it too."""
+    url, _, index = database
     forget(index)
-    signals = [
-        ("bug", "src/a.rs", 4, 0),  # one directory
-        ("bug", "a.rs", 0, 16),  # and accepted often enough
-        ("style", "lib/a.rs", 5, 4),  # everywhere
-        ("clarity", "a.rs", 4, 0),  # no directory
-        ("security", "src/a.rs", 1, 7),  # 87.5%
-        ("performance", "src/a.rs", 2, 7),  # below 80%
-        ("other", "src/a.rs", 0, 4),  # too few
-        ("unknown", "src/a.rs", 9, 0),
-        ("", "src/a.rs", 9, 0),
-    ]
-
-    def event(category, path, signal="rejected"):
-        return {
-            "pr_number": 1,
-            "pr_url": "",
-            "comment_path": path,
-            "comment_line": 1,
-            "comment_category": category,
-            "comment_severity": "",
-            "comment_title": "",
-            "signal": signal,
-            "actor": "dev",
-        }
-
-    index.record_bulk_feedback(
-        [
-            event(category, path, signal)
-            for category, path, rejected, accepted in signals
-            for signal in ["rejected"] * rejected + ["accepted"] * accepted
-        ]
-    )
+    rejected = {
+        "pr_number": 1,
+        "pr_url": "",
+        "comment_path": "src/a.rs",
+        "comment_line": 1,
+        "comment_category": "bug",
+        "comment_severity": "",
+        "comment_title": "",
+        "signal": "rejected",
+        "actor": "dev",
+    }
+    index.record_bulk_feedback([rejected] * 20)
     with serve(publish=True, database=url, review={"walkthrough": False}) as sim:
         sim.webhook(53)
         sim.call().reply()
         assert sim.result()["result"]["history_saved"] is True
-    rules = learned(index)
-    assert [r[2:4] for r in rules] == [("bug", "src/**"), ("style", "")]
-    assert synthesize_rules(index) == 4
-    assert rules == python_learned(index)
+        add_thread(sim, "finding")
+        sim.webhook(53, "closed")
+        wait_for(lambda: len(index.list_feedback()) == 21)
+    assert learned(index) == []
+    forget(index)
 
-    # More rejections do not change a rule that somebody approved or wrote.
-    app._exec("UPDATE rules SET state='active', content='Edited' WHERE category='style'")
-    add_rule(app, "By hand", category="style")
-    index.record_bulk_feedback([event("style", "lib/a.rs")])
-    # What leads to no rule does not push findings out of those that count.
-    index.record_bulk_feedback([event("style", "lib/a.rs", "human_review")] * 2000)
-    index.record_bulk_feedback([event("unknown", "lib/a.rs")] * 2000)
-    # Accepted since, so no longer worth a rule.
-    index.record_bulk_feedback([event("bug", "src/a.rs", "accepted")] * 4)
-    with serve(publish=True, database=url, review={"walkthrough": False}) as sim:
-        sim.webhook(54)
-        sim.call().reply()
-        assert sim.result()["result"]["history_saved"] is True
-    rows = [(r[0][:7], r[4], r[5]) for r in learned(index)]
-    assert rows == [("By hand", 0, "active"), ("Edited", 6, "active")]
 
-    # One that was deleted does not come back, although its feedback is still there.
-    options = {"database": url, "pages": pages, "review": {"walkthrough": False}}
-    with serve(publish=True, **options) as sim, rust_client(sim)() as admin:
+def test_deleted_suggestions_do_not_come_back(serve, database, pages):  # noqa: F811
+    url, app, index = database
+    forget(index)
+    answer = json.dumps({"rules": [{"rule": "Test everything."}]})
+    options = {"database": url, "pages": pages, "publish": True}
+    with serve(**options) as sim, rust_client(sim)() as admin:
         sign_in(admin)
+        sim.review_comments = [said("Needs a test"), said("This too")]
+        sim.webhook(55, "closed")
+        sim.call().reply(answer)
+        wait_for(lambda: len(learned(index)) == 1)
+        add_rule(app, "By hand")
         for rule in admin.get("/api/rules").json():
             assert admin.delete(f"/api/rules/{rule['id']}").status_code == 200
             path = f"/api/learned-rules/{rule['owner']}/{rule['repo']}/{rule['id']}"
             assert admin.get(path).status_code == 404
-        sim.webhook(55)
-        sim.call().reply()
-        assert sim.result()["result"]["history_saved"] is True
+        sim.webhook(56, "closed")
+        call = sim.call()
+        assert "[rejected] Test everything." in call.body["messages"][0]["content"]
+        call.reply(answer)
+        time.sleep(0.3)
         assert admin.get("/api/rules").json() == []
         assert admin.get("/api/learned-rules").json() == []
     # What a person wrote is gone.

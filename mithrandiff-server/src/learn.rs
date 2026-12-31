@@ -46,9 +46,8 @@ async fn execute(
         sha: "",
     };
     // A merge is only learned from once, so do not record half of it.
-    let findings: Vec<Event> = target
-        .all_threads()
-        .await?
+    let threads = target.all_threads().await?;
+    let findings: Vec<Event> = threads
         .iter()
         .filter_map(|thread| {
             let (category, severity, title) = metadata(thread);
@@ -67,9 +66,20 @@ async fn execute(
     for comment in target.review_comments().await? {
         let body = comment.body.trim();
         let user = comment.user.unwrap_or_default();
+        // An answer to a finding would only teach Mithrandiff what it already found.
+        // Forgejo has one thread for each line.
+        let mut found = threads.iter().filter(|t| severity(&t.body).is_some());
+        let answer = found.any(|t| match comment.in_reply_to_id {
+            Some(root) => root == t.comment,
+            None => {
+                shared.github.is_forgejo()
+                    && (&*t.path, Some(t.line)) == (&*comment.path, comment.line)
+            }
+        });
         // Mithrandiff's own comments, other bots and commands say nothing about how
         // this team reviews. With a personal token Mithrandiff is a normal user.
-        if body.is_empty()
+        if answer
+            || body.is_empty()
             || user.kind == "Bot"
             || shared.is_self(&user.login)
             || is_reply(body)

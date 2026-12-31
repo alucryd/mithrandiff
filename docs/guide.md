@@ -374,7 +374,8 @@ skips outdated threads, bots and `blocked_users`, and answers each reply once. I
 
 With the [shared database](#set-up-the-database), replies appear in
 the Python dashboard and each rejection is stored with the finding's category,
-severity and title, so that Mithrandiff can [learn from it](#learn-from-feedback).
+severity and title, so that the finding does not count as [accepted](#learn-from-feedback)
+after the merge.
 
 Questions and replies need `--publish` and the `ask` permission. They use the
 review model one at a time, so allow for one request on top of the
@@ -386,16 +387,15 @@ with a personal token.
 ## Learn from feedback
 
 With `--publish` and the [shared database](#set-up-the-database),
-Mithrandiff suggests rules in the same way as Python. Each waits in the dashboard until
+Mithrandiff suggests rules based on what people wrote in their reviews. Each waits in the dashboard until
 an admin approves it. Subscribe to **Pull requests** so merges reach the server.
 
 - When a pull request is merged, findings nobody rejected count as accepted.
-  Comments people left on the diff are stored too.
-- Counting rejections leads to rules after each merge and each published review. For
-  example, five in one category suggest raising the bar for it. Unlike Python, this takes
-  more rejected than accepted findings there, and a suggestion that waits goes away once that
-  is no longer so. The latest 2000 findings of the repository count. Accepted findings lead to
-  no rule.
+  Comments people left on the diff are stored too, except answers to Mithrandiff's findings,
+  which would only teach it what it already found.
+- Unlike Python, counting rejections leads to no rules. A rule against a whole category
+  or folder would hide right findings too. Suggestions from older versions stay until
+  an admin decides on them or deletes them.
 - Once an admin approved or rejected a suggestion, new feedback does not change its text.
 - An admin can delete a rule in its panel on the Rules page, or all those listed with the
   status **Off**. A deleted suggestion does not come back: the database keeps it, hidden, with
