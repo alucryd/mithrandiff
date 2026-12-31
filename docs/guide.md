@@ -330,7 +330,7 @@ review comments**. Mention the bot by
 | Command | Effect |
 | --- | --- |
 | `@mithrandiff review` | Review the current commit. Also retries a failed review. |
-| `@mithrandiff review-rest` | Review files that were skipped or failed. Needs the shared database. Aliases: `rest`, `continue`. |
+| `@mithrandiff review-rest` | Review files that were skipped or failed. The author may use it after a failed review. Needs the shared database. Aliases: `rest`, `continue`. |
 | `@mithrandiff pause` | Stop automatic reviews by adding the `mithrandiff-paused` label. |
 | `@mithrandiff resume` | Remove the label. The next push is reviewed. |
 | `@mithrandiff help` | List the commands. |
@@ -341,7 +341,9 @@ A manual review joins the same queue and bypasses the author, branch, pause and
 Without `--publish` only the two review commands are accepted, because the
 others write to GitHub.
 
-Repository write access is required by default. The deployment YAML accepts the
+Repository write access is required by default. The author of a pull request may also use
+`review-rest` without it, if part of the last review failed, nothing was pushed since, and reviews are not
+paused. The deployment YAML accepts the
 same `commands` section as Python: `allowed_users`, `blocked_users`,
 `allow_repo_write_access` and overrides per command. A failed permission lookup
 denies the command. Denials and failures are logged to stderr, not posted.
