@@ -38,7 +38,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 
 const CLEAN: &str = "No issues found.";
-/// Tokens of the context that a diff may always take.
+/// Tokens of the context that a diff, or the code next to it, may always take.
 const UNSHARED: usize = 8000;
 
 #[derive(Deserialize)]
@@ -513,7 +513,9 @@ impl Plan {
             let places = touched.entry(file.path.as_str()).or_default();
             places.extend(recent::touched(file));
         }
-        let budget = self.config.review.context_token_budget;
+        // Next to a diff of half the context, this leaves a quarter for lookups.
+        let most = (self.config.llm.max_context_tokens / 4).max(UNSHARED);
+        let budget = self.config.review.context_token_budget.min(most);
         self.context = nearby.text(sources, &touched, budget);
     }
 
