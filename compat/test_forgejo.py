@@ -137,21 +137,21 @@ def test_supersede_and_merge(serve, tmp_path):  # noqa: F811
         inline = next(
             body["comments"][0] for path, body, _ in sim.writes if path.endswith("/reviews")
         )
-        records[PR + "/reviews"] = [{"id": 17, "comments_count": 1}]
+        records[PR + "/reviews"] = [{"id": 17, "comments_count": 3}]
+        place = {"path": inline["path"], "position": inline["new_position"]}
         records[PR + "/reviews/17/comments"] = [
-            {
-                "id": 8,
-                "user": {"login": "bot"},
-                "body": inline["body"],
-                "path": inline["path"],
-                "position": inline["new_position"],
-            }
+            {"id": 8, "user": {"login": "bot"}, "body": inline["body"], **place},
+            {"id": 9, "user": {"login": "dev"}, "body": "An answer", **place},
+            {"id": 10, "user": {"login": "dev"}, "body": "My own", **place, "position": 999},
         ]
         deliver(sim, "closed")
         with sqlite3.connect(tmp_path / "indexes" / "_app.db") as db:
             for _ in range(100):
-                if db.execute("SELECT owner,signal FROM feedback_events").fetchall() == [
-                    ("_forgejo/demo", "accepted")
+                if db.execute(
+                    "SELECT owner,signal,comment_line FROM feedback_events ORDER BY id"
+                ).fetchall() == [
+                    ("_forgejo/demo", "accepted", inline["new_position"]),
+                    ("_forgejo/demo", "human_review", 999),
                 ]:
                     break
                 time.sleep(0.02)

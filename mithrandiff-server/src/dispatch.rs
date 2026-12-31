@@ -699,19 +699,15 @@ async fn perform(
     if let (Some(store), Some(record)) = (&shared.store, record) {
         let saved = store.record(&pr, &record).await;
         output["history_saved"] = json!(saved.is_ok());
-        let (what, result) = match saved {
+        match saved {
             Ok(id) => {
                 let _ = work.review.set(id);
                 let _ = work.dropped.set(record.dropped.clone());
-                (
-                    "learned rules not updated",
-                    store.suggest_patterns(&pr).await,
-                )
             }
-            Err(reason) => ("review history not saved", Err(reason)),
-        };
-        if let Err(reason) = result {
-            eprintln!("Mithrandiff {what} for {}#{}: {reason}", pr.repo, pr.number);
+            Err(reason) => eprintln!(
+                "Mithrandiff review history not saved for {}#{}: {reason}",
+                pr.repo, pr.number
+            ),
         }
         // As in Python, only the server announces reviews.
         if output["status"] != "stale" && shared.local.is_none() {

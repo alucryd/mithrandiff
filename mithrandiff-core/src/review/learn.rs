@@ -1,6 +1,6 @@
-//! Turn feedback on merged pull requests into rules for later reviews. The
-//! thresholds and wording match Python's `feedback.py`, but most of the
-//! findings must have been rejected too.
+//! Turn what people wrote on merged pull requests into rules for later reviews.
+//! Unlike Python, rejected findings are not counted: a rule against a whole
+//! category would hide the right ones too.
 use super::{
     Message,
     findings::review_object,
@@ -8,37 +8,9 @@ use super::{
 };
 use minijinja::{context, value::Serde};
 use serde::Serialize;
-use std::collections::BTreeMap;
 
-const MIN_REJECTS_PER_DIR: usize = 3;
-const MIN_REJECTS: usize = 5;
 const MAX_COMMENTS: usize = 50;
 const MAX_RULES: usize = 5;
-
-/// A finding that somebody rejected, or that nobody did until the merge.
-pub struct Judged {
-    pub category: String,
-    pub path: String,
-    pub rejected: bool,
-}
-
-#[derive(Default)]
-struct Count {
-    rejected: usize,
-    total: usize,
-}
-
-impl Count {
-    fn add(&mut self, rejected: bool) {
-        self.rejected += usize::from(rejected);
-        self.total += 1;
-    }
-
-    /// A busy category collects rejections even if most of its findings are right.
-    fn unwanted(&self, least: usize) -> bool {
-        self.rejected >= least && self.rejected * 2 > self.total
-    }
-}
 
 pub struct Suggestion {
     pub text: String,
@@ -46,59 +18,6 @@ pub struct Suggestion {
     pub category: String,
     pub pattern: String,
     pub samples: usize,
-}
-
-/// Rules that follow from counting rejected findings. Unlike Python, accepted
-/// ones lead to none: "continue flagging this" tells the model nothing new.
-pub fn patterns(events: &[Judged]) -> Vec<Suggestion> {
-    let mut counts: BTreeMap<&str, (Count, BTreeMap<&str, Count>)> = BTreeMap::new();
-    for event in events
-        .iter()
-        .filter(|e| !matches!(e.category.as_str(), "" | "unknown"))
-    {
-        let (all, by_dir) = counts.entry(&event.category).or_default();
-        all.add(event.rejected);
-        if let Some((dir, _)) = event.path.split_once('/') {
-            by_dir.entry(dir).or_default().add(event.rejected);
-        }
-    }
-    let mut rules = vec![];
-    for (category, (all, by_dir)) in counts {
-        let mut suggest = |text, pattern, samples| {
-            rules.push(Suggestion {
-                text,
-                source: "reject_pattern",
-                category: category.into(),
-                pattern,
-                samples,
-            });
-        };
-        // A category-wide rule replaces narrower ones.
-        if all.unwanted(MIN_REJECTS) {
-            let rejected = all.rejected;
-            suggest(
-                format!(
-                    "This team frequently rejects '{category}' suggestions ({rejected} rejections). Raise the bar significantly for this category — only flag clear, high-confidence issues."
-                ),
-                String::new(),
-                rejected,
-            );
-            continue;
-        }
-        for (dir, count) in by_dir {
-            if !dir.is_empty() && count.unwanted(MIN_REJECTS_PER_DIR) {
-                let n = count.rejected;
-                suggest(
-                    format!(
-                        "Avoid '{category}' comments on files in {dir}/ — this team has rejected {n} such suggestions."
-                    ),
-                    format!("{dir}/**"),
-                    n,
-                );
-            }
-        }
-    }
-    rules
 }
 
 #[derive(Serialize)]
@@ -170,30 +89,6 @@ pub fn suggestions(reply: &str) -> Option<Vec<(String, usize)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn needs_most_findings_to_be_rejected() {
-        let found = |counts: &[(&str, usize, usize)]| {
-            let events: Vec<_> = counts
-                .iter()
-                .flat_map(|&(path, rejected, accepted)| {
-                    (0..rejected + accepted).map(move |i| Judged {
-                        category: "bug".into(),
-                        path: path.into(),
-                        rejected: i < rejected,
-                    })
-                })
-                .collect();
-            let rules = patterns(&events).into_iter();
-            rules.map(|r| (r.pattern, r.samples)).collect::<Vec<_>>()
-        };
-        assert_eq!(found(&[("src/a.rs", 8, 14)]), []);
-        assert_eq!(found(&[("src/a.rs", 5, 5)]), []);
-        assert_eq!(found(&[("src/a.rs", 5, 4)]), [(String::new(), 5)]);
-        // Unwanted in one folder only.
-        let mixed = [("src/a.rs", 5, 1), ("ui/a.ts", 3, 20)];
-        assert_eq!(found(&mixed), [("src/**".into(), 5)]);
-    }
 
     #[test]
     fn drops_the_oldest_comments_to_fit() {

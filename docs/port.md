@@ -157,9 +157,10 @@ one at a time.
 - Done. [Rules and custom instructions](guide.md#guide-reviews) from the YAML
   and the dashboard reach the same prompts as in Python. Later, rules and learnings
   became [one list](guide.md#guide-reviews) and one section of the prompt.
-- Done. [Learning](guide.md#learn-from-feedback) produces the same rules as
-  Python. Intentional differences: accepted findings lead to no rule, comments by bots and commands to the bot do not
-  count as human reviews, a rejected finding stays rejected if a push moves its
+- Done. [Learning](guide.md#learn-from-feedback) draws the same rules from human
+  reviews as Python. Intentional differences: counting accepted or rejected
+  findings leads to no rule, answers to findings, comments by bots and commands
+  to the bot do not count as human reviews, a rejected finding stays rejected if a push moves its
   line, old comments are cut to the context, and a merge whose threads cannot be
   read is not half recorded. It uses the review model, not `indexing_model`, and
   the undocumented `MIRA_FEEDBACK_*` and `MIRA_HUMAN_SYNTH_*` variables are ignored.

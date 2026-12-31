@@ -14,7 +14,7 @@ use mithrandiff_core::{
     confidence::Severity,
     review::{
         Comment,
-        learn::{Decided, HumanComment, Judged, Suggestion, patterns},
+        learn::{Decided, HumanComment, Suggestion},
     },
     scheduler::{Platform, PullRequest},
 };
@@ -1035,8 +1035,7 @@ impl Store {
         tx.commit().await.map_err(failed)
     }
 
-    /// Record a merge once, then update the counted rules. Returns whether it
-    /// was new.
+    /// Record a merge once. Returns whether it was new.
     pub async fn merged(
         &self,
         pr: &PullRequest,
@@ -1095,17 +1094,8 @@ impl Store {
             .await
             .map_err(failed)?;
         }
-        count_patterns(&mut tx, &owner, repo).await?;
         tx.commit().await.map_err(failed)?;
         Ok(true)
-    }
-
-    /// Update the rules that follow from counting feedback.
-    pub async fn suggest_patterns(&self, pr: &PullRequest) -> Result<()> {
-        let (owner, repo, _) = coordinates(pr)?;
-        let mut tx = self.rules(pr).await?;
-        count_patterns(&mut tx, &owner, repo).await?;
-        tx.commit().await.map_err(failed)
     }
 
     /// Recent human comments, newest first, and the rules admins decided on. Deleted
@@ -1429,59 +1419,6 @@ impl Store {
         tx.commit().await.map_err(failed)?;
         Ok(id)
     }
-}
-
-async fn count_patterns(tx: &mut Transaction, owner: &str, repo: &str) -> Result<()> {
-    let events: Vec<(String, String, bool)> = tx
-        .query_as(
-            "SELECT comment_category, comment_path, signal='rejected' FROM \
-         (SELECT * FROM feedback_events WHERE owner=$1 AND repo=$2 \
-         AND signal IN ('rejected','accepted') AND comment_category NOT IN ('','unknown') \
-         ORDER BY created_at DESC, id DESC LIMIT 2000) recent",
-        )
-        .bind(owner)
-        .bind(repo)
-        .fetch_all()
-        .await
-        .map_err(failed)?;
-    let events: Vec<_> = events
-        .into_iter()
-        .map(|(category, path, rejected)| Judged {
-            category,
-            path,
-            rejected,
-        })
-        .collect();
-    let rules = patterns(&events);
-    for rule in &rules {
-        upsert(tx, owner, repo, rule).await?;
-    }
-    // Findings count as accepted only once merged, so a suggestion can turn out wrong.
-    // One that the latest findings no longer support is not worth a decision either.
-    let waiting: Vec<(i32, String, String)> = tx
-        .query_as(
-            "SELECT id, category, path_pattern FROM rules WHERE owner=$1 AND repo=$2 \
-             AND state='suggested' AND source='reject_pattern'",
-        )
-        .bind(owner)
-        .bind(repo)
-        .fetch_all()
-        .await
-        .map_err(failed)?;
-    for (id, category, pattern) in waiting {
-        if !rules
-            .iter()
-            .any(|r| r.category == category && r.pattern == pattern)
-        {
-            // An admin may have just approved it.
-            tx.query("DELETE FROM rules WHERE id=$1 AND state='suggested'")
-                .bind(id)
-                .execute()
-                .await
-                .map_err(failed)?;
-        }
-    }
-    Ok(())
 }
 
 /// New rules wait for an admin, and existing ones keep their state. Once somebody
