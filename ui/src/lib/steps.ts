@@ -1,28 +1,31 @@
 import type { StepModel, WorkModel } from "./api/types"
 
+/** Short, as the line of running work can name several. */
 const NAMES: Record<string, string> = {
-  waiting: "Waiting for a free slot",
-  reading: "Reading the pull request",
-  earlier: "Checking earlier findings",
-  replies: "Reading replies to findings",
-  review: "Reviewing",
-  security: "Security pass",
-  quality: "Quality pass",
-  dependency: "Dependency pass",
-  ci: "Waiting for CI",
+  waiting: "Queue",
+  reading: "Preparation",
+  earlier: "Recheck",
+  replies: "Replies",
+  review: "Review",
+  security: "Security",
+  quality: "Quality",
+  dependency: "Dependencies",
+  ci: "CI",
   self_critique: "Self-check",
-  walkthrough: "Writing the walkthrough",
-  summary: "Writing the summary",
-  pr_summary: "Writing the release notes",
-  posting: "Posting",
-  index: "Indexing",
-  analysis: "Analyzing the code",
-  answer: "Answering a comment",
-  learning: "Learning from the merged pull request",
+  walkthrough: "Walkthrough",
+  summary: "Summary",
+  pr_summary: "Release notes",
+  posting: "Delivery",
+  index: "Index",
+  analysis: "Analysis",
+  answer: "Answer",
+  learning: "Learning",
 }
 
+const kind = (step: StepModel) => NAMES[step.name] ?? step.name
+
 export const stepName = (step: StepModel) =>
-  (NAMES[step.name] ?? step.name) + (step.parts > 1 ? `, part ${step.part} of ${step.parts}` : "")
+  kind(step) + (step.parts > 1 ? `, part ${step.part} of ${step.parts}` : "")
 
 export function duration(ms: number): string {
   const seconds = Math.round(ms / 1000)
@@ -64,7 +67,8 @@ export function reviewEnded(before: WorkModel[], now: WorkModel[]): boolean {
 /** What this is doing right now, in one line. */
 export function workState(work: WorkModel): string {
   const active = work.steps.filter((step) => step.active)
-  const doing = active.map(stepName).join(" + ") || "Between two steps"
+  // Without the parts, as the self-check has one for each finding.
+  const doing = [...new Set(active.map(kind))].join(" + ") || "Next step"
   const files = work.total > 0 && active.length ? `, ${work.done} of ${count(work.total, "file")}` : ""
   return [doing + files, effortCounts(work.steps), duration(work.duration_ms)]
     .filter(Boolean)
