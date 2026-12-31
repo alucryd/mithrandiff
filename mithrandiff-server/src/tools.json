@@ -146,7 +146,7 @@
   },
   {
     "name": "list_findings",
-    "description": "List what the latest reviews of a repository found, posted or not, the newest review first. Use it to see which findings turn out wrong. `found_by` is the pass that found it, `self_check` the grade and reason of the self-check, and `follow_up` whether the review came after a push. `outcome` is `rejected`, or `accepted` if the pull request was merged without a rejection, and null until then. Findings with `posted` false have what stopped them in `by` and `reason`. Null means it was not recorded.",
+    "description": "List what the latest reviews of a repository found, posted or not, the newest review first. Use it to see which findings turn out wrong. `found_by` is the pass that found it, `self_check` the grade and reason of the self-check, and `follow_up` whether the review came after a push. `outcome` is `rejected`, or `accepted` if the pull request was merged without a rejection, and null until then. Findings with `posted` false have a null `outcome`, and what stopped them in `by` and `reason`. Any other null means it was not recorded.",
     "inputSchema": {
       "properties": {
         "owner": {

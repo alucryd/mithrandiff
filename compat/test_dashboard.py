@@ -797,6 +797,7 @@ def test_keeps_the_findings_it_does_not_post(serve, clean, pages):  # noqa: F811
                 "outcome": None,
             }.items()
         )
+        assert all(f["outcome"] is None for f in found() if not f["posted"])  # Missing would fail.
         others = {f["title"]: (f["by"], f["found_by"]) for f in found() if not f["posted"]}
         assert others["Wrong"] == ("self_check", "review") and len(found()) == 8
         checks = {f["title"]: f["self_check"] for f in found() if not f["posted"]}

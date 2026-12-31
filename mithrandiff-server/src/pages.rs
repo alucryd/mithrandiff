@@ -434,6 +434,7 @@ async fn findings(
         if let Some(Value::Array(dropped)) = dropped {
             all.extend(dropped.into_iter().map(|mut finding| {
                 finding["posted"] = json!(false);
+                finding["outcome"] = Value::Null;
                 finding
             }));
         }
