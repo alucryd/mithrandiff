@@ -123,6 +123,12 @@ pub struct Comment {
     /// The second look added it.
     #[serde(skip)]
     pub second_look: bool,
+    /// The pass that found it, or `scan` without a model.
+    #[serde(skip)]
+    pub found_by: &'static str,
+    /// The grade and reason of the self-check, if it gave any.
+    #[serde(skip)]
+    pub self_check: String,
 }
 
 /// A finding that is not posted.
@@ -181,6 +187,8 @@ pub(super) fn secret(path: &str, line: u64, label: &str) -> Comment {
         evidence: String::new(),
         certain: true,
         second_look: false,
+        found_by: "scan",
+        self_check: String::new(),
     }
 }
 
@@ -242,7 +250,7 @@ impl Draft {
     }
 
     /// As the model wrote it, for a place the diff does not have.
-    fn misplaced(self, reason: &str) -> Box<Dropped> {
+    fn misplaced(self, reason: &str, pass: Pass) -> Box<Dropped> {
         let comment = Comment {
             path: self.path,
             line: self.line.try_into().unwrap_or_default(),
@@ -257,23 +265,25 @@ impl Draft {
             evidence: String::new(),
             certain: false,
             second_look: self.second_look,
+            found_by: pass.name(),
+            self_check: String::new(),
         };
         Box::new(Dropped::new(comment, "diff", reason))
     }
 
     fn locate(self, files: &[File], pass: Pass) -> Result<Comment, Box<Dropped>> {
         let Some(file) = files.iter().find(|f| f.path == self.path) else {
-            return Err(self.misplaced("The file is not in this part of the diff"));
+            return Err(self.misplaced("The file is not in this part of the diff", pass));
         };
         if self
             .suggestion
             .as_ref()
             .is_some_and(|s| !s.is_empty() && self.body.trim().is_empty())
         {
-            return Err(self.misplaced("It suggests a change without saying why"));
+            return Err(self.misplaced("It suggests a change without saying why", pass));
         }
         if self.line < 1 {
-            return Err(self.misplaced(OUTSIDE));
+            return Err(self.misplaced(OUTSIDE, pass));
         }
         let mut line = self.line as u64;
         let mut end_line = self
@@ -293,7 +303,7 @@ impl Draft {
                 .min_by_key(|n| n.abs_diff(line))
                 .filter(|&n| n != 0 && n.abs_diff(line) <= 5);
             let Some(nearest) = nearest else {
-                return Err(self.misplaced(OUTSIDE));
+                return Err(self.misplaced(OUTSIDE, pass));
             };
             line = nearest;
             end_line = None;
@@ -319,6 +329,8 @@ impl Draft {
             evidence: critique::evidence(file, &self.existing_code, line, end_line),
             certain: false,
             second_look: self.second_look,
+            found_by: pass.name(),
+            self_check: String::new(),
             path: self.path,
             line,
             end_line,

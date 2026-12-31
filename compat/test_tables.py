@@ -117,6 +117,7 @@ def test_new_and_old_databases_end_up_the_same(mithrandiff, tmp_path, create, py
         ("index_runs", "missing"),
         ("repos", "exclude_patterns"),
         ("repos", "technologies"),
+        ("review_comments", "details"),
     }
     kept = {row for row in ours if row[0] not in OURS and row[:2] not in added}
     assert kept == reference
@@ -199,6 +200,7 @@ def test_servers_can_start_together(mithrandiff, tmp_path, python):
             (6, True),
             (7, True),
             (8, True),
+            (9, True),
         ]
 
 

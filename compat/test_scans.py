@@ -257,8 +257,8 @@ def test_agents_can_list_vulnerabilities(serve, org):  # noqa: F811
 
     with serve(database=url, mcp="read-only") as sim:
 
-        def ask(**arguments):
-            call = {"name": "list_vulnerabilities", "arguments": arguments}
+        def ask(name="list_vulnerabilities", **arguments):
+            call = {"name": name, "arguments": arguments}
             body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}
             headers = {"Authorization": f"Bearer {key}"}
             answer = httpx.post(f"http://{sim.host}/mcp", json=body, headers=headers).json()
@@ -280,6 +280,8 @@ def test_agents_can_list_vulnerabilities(serve, org):  # noqa: F811
         assert ask(severity="low") == ["CVE-0"]
         assert "both" in ask(owner="demo") and "one of" in ask(severity="odd")
         assert "from 1 to 1000" in ask(limit=0)
+        assert ask("list_findings", owner="demo", repo="repo") == []
+        assert "from 1 to 200" in ask("list_findings", owner="demo", repo="repo", reviews=201)
 
 
 def test_package_search_answers_like_python(org, both):

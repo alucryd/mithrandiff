@@ -470,5 +470,7 @@ pub(super) fn finding(package: &Package, advisories: &[Value]) -> Option<Comment
         evidence: String::new(),
         certain: true,
         second_look: false,
+        found_by: "scan",
+        self_check: String::new(),
     })
 }

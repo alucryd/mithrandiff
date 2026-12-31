@@ -1202,6 +1202,13 @@ function ReviewEntry({
                   {c.body}
                 </div>
               )}
+              {c.details.confidence !== undefined && (
+                <div className="mt-0.5 pl-[0.875rem] text-[11px] text-muted-foreground">
+                  {Math.round(c.details.confidence * 100)}% sure
+                  {c.details.second_look && " · added by the second look"}
+                  {c.details.self_check && ` · Self-check, ${c.details.self_check}`}
+                </div>
+              )}
               {/* Human replies threaded under this exact comment. */}
               {(() => {
                 const reps = c.github_comment_id

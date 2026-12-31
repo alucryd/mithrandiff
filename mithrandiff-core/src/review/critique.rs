@@ -276,7 +276,7 @@ impl Critic {
         let verdicts = verdicts.into_iter().enumerate().map(|(index, verdict)| {
             let mut verdict = verdict.unwrap_or_else(|reason| {
                 failed = std::mem::replace(&mut failed, Ok(())).and(Err(reason));
-                json!({"evidence":"proven"})
+                json!({"keep":true,"reason":"the check failed"})
             });
             verdict["index"] = json!(index);
             verdict
@@ -324,15 +324,24 @@ impl Critic {
                 rare[i] |= verdict["rare"] == true && comment.can_be_rare();
                 proven[i] |= verdict["evidence"] == "proven";
                 plausible[i] |= verdict["evidence"] == "plausible";
-                let grade = verdict["evidence"].as_str().unwrap_or("dropped");
+                let other = if verdict["keep"] == true {
+                    "kept"
+                } else {
+                    "dropped"
+                };
+                let grade = verdict["evidence"].as_str().unwrap_or(other);
                 let reason = verdict["reason"].as_str().unwrap_or_default().trim();
                 let reason = format!("{grade}: {reason}");
                 reasons[i] = shorten(reason.trim_end_matches(": "), 500);
             }
         }
+        for (comment, reason) in drafts.iter_mut().zip(&reasons) {
+            comment.self_check.clone_from(reason);
+        }
         // Afterwards, as a model may give several verdicts on one.
         for (i, comment) in drafts.iter_mut().enumerate().filter(|(i, _)| rare[*i]) {
             comment.severity = Severity::Suggestion;
+            comment.self_check.insert_str(0, "rare, ");
             kept[i] = proven[i];
         }
         if self.show_unverified {
@@ -408,6 +417,8 @@ mod tests {
             evidence: String::new(),
             certain,
             second_look: false,
+            found_by: "review",
+            self_check: String::new(),
         }
     }
 
@@ -516,6 +527,7 @@ mod tests {
         assert_eq!(failed, Err("first".into()));
         let titles: Vec<_> = outcome.comments.iter().map(|c| &*c.title).collect();
         assert_eq!(titles, ["a", "c"]);
+        assert_eq!(outcome.comments[0].self_check, "kept: the check failed");
         assert_eq!(outcome.dropped[0].reason, "Self-check, unsupported: R");
     }
 

@@ -713,7 +713,7 @@ target/release/mithrandiff serve --config /path/to/mithrandiff.yaml
 ## Connect coding agents over MCP
 
 `--mcp read-only` or `MITHRANDIFF_MCP=read-only` serves the same tools as Python at `/mcp`,
-and `list_vulnerabilities`.
+`list_vulnerabilities` and `list_findings`.
 It uses the same database as the dashboard and works without the dashboard pages.
 
 - Send `Authorization: Bearer <key>` with a key from either dashboard's **MCP API
@@ -727,6 +727,11 @@ It uses the same database as the dashboard and works without the dashboard pages
   are only in the dashboard. Rejecting a learning and disabling it are the same.
 - `list_vulnerabilities` lists what [the scans](#scan-indexed-packages-for-vulnerabilities)
   found, for all repositories or one, and by severity.
+- `list_findings` lists what the latest reviews of a repository found, posted or not: the
+  confidence, the pass that found it, the grade of the self-check, and what became of it. Use it
+  to see whether a setting such as `filter.confidence_threshold` stops the right findings. A
+  finding counts as rejected once somebody [rejects it](#reply-to-findings), and as accepted if the pull
+  request is merged without that, so an ignored one counts as accepted too.
 - `list_review_logs` shows no hops for reviews made by Rust, because it does not
   record them. `steps` has the time, tokens and model of each part of a review.
 
@@ -904,6 +909,8 @@ rules are included, so findings that enforce them are not graded as style.
   Blockers and security findings keep their severity. With `filter.min_severity: warning`, rare problems are not posted.
 - Dropped findings are not posted or counted in the merge score.
   `review.show_unverified_findings` lists the plausible ones in the walkthrough.
+- Under each posted finding, the dashboard shows its confidence and the grade and reason of
+  the self-check, for reviews since this is recorded.
 - The dashboard lists every finding that was not posted under its review, with what stopped it:
   the self-check and its reason, a low confidence or severity, a duplicate, the maximum of
   comments, a place outside the diff, or an open thread that already says it.

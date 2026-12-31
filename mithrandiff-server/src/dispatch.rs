@@ -905,7 +905,8 @@ async fn analyze(
             None
         });
     }
-    if cfg.since.is_some() {
+    let follow_up = cfg.since.is_some();
+    if follow_up {
         // Only warnings and blockers from now on, or a pull request is never done.
         cfg.round = 2;
         reading.note("Marked what is new since the last complete review".into());
@@ -1109,6 +1110,8 @@ async fn analyze(
             let complete = !rest
                 && outcome.failed_chunks + outcome.failed_security == 0
                 && matches!(delivery, Delivery::Delivered | Delivery::Skipped);
+            let mut stored = receipt.outcome(&report, review.kept.len(), &settings.model);
+            stored["follow_up"] = json!(follow_up);
             Record {
                 title: state.title.clone(),
                 url: state.html_url.clone(),
@@ -1124,7 +1127,7 @@ async fn analyze(
                 tokens: report.usage.tokens(),
                 duration: started.elapsed(),
                 dropped: review.dropped(&report),
-                outcome: receipt.outcome(&report, review.kept.len(), &settings.model),
+                outcome: stored,
                 reviewed_sha: complete.then(|| target.sha.to_owned()),
             }
         });
