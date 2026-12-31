@@ -173,7 +173,7 @@ one at a time.
 - Done. [Thinking mode](guide.md#thinking-mode) matches Python, including each
   provider's own fields and the larger budget after a cut-off reply.
   Intentional difference: a reply cut off at the full budget is retried once with
-  less thinking, even if the endpoint does not report how much it thought.
+  less thinking but never without, even if the endpoint does not report how much it thought.
 - Done. [The self-check](guide.md#check-findings-before-posting) uses Python's
   prompt and keep rule. Local JSON mode replaces the tool call.
 - Done. [Hosted and fallback models](guide.md#hosted-and-fallback-models) follow

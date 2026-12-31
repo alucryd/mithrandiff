@@ -379,6 +379,21 @@ def test_cut_off_submission_is_repeated_with_less_thinking(review, github, shop)
         assert "Cart total" in run.finish()[0]
 
 
+def test_second_cut_off_ends_the_review(serve):  # noqa: F811
+    """A model that thinks until the limit is not asked to submit after that."""
+    rules = {"agentic_tools": True, "walkthrough": False}
+    with serve(review=rules, files={"a.rs": "x\n"}) as sim:
+        sim.expected_error = "retrying with less thinking"
+        sim.webhook(1)
+        use(sim.call(), read("a.rs"))
+        for _ in range(2):
+            sim.call().reply("Still thinking", finish="length")
+        result = sim.result()["result"]
+        assert result["status"] == "incomplete"
+        assert "cut off by the output limit" in json.dumps(result)
+        assert sim.calls.empty()
+
+
 def test_broken_submission_is_repeated(review, github, shop):  # noqa: F811
     with review(base="main", config=settings(github)) as run:
         use(github.call(), ("submit_review", '{"comments": ['), read("src/total.rs"))

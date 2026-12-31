@@ -955,10 +955,12 @@ Four steps can have their own mode, also in the dashboard:
 - If the endpoint answers 400 and mentions reasoning, Mithrandiff logs it and continues
   without thinking for that model and mode until it restarts.
 - Thinking uses up `llm.max_tokens`. A reply cut off by
-  a budget below 16,384 tokens is retried once at 16,384. From 16,384 up, it is
-  retried once without thinking, or with `low` if Mithrandiff does not know how to
-  turn thinking off for the provider. If reviews still fail with "cut off by the
-  output limit", raise `llm.max_tokens`. If an endpoint does not stream, thinking must
+  a budget below 16,384 tokens is retried once at 16,384. From 16,384 up, or if
+  thinking took nearly all of the budget, it is retried once with `low`. Thinking is
+  never turned off for the retry. If that is cut off too, the step fails, because a
+  model that repeats itself until the limit would most likely do so again. If reviews
+  often fail with "cut off by the output limit", raise `llm.max_tokens`, or try
+  another model or thinking mode. If an endpoint does not stream, thinking must
   also fit in [the timeout](#slow-local-models).
 
 ### Hosted and fallback models
