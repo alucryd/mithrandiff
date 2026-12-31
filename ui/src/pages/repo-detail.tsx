@@ -374,7 +374,9 @@ function RepoDetailPageContent({
                 </Badge>
               </div>
               <CardDescription>
-                Indexed files with generated summaries and symbols
+                Indexed files with generated summaries and symbols. Files with
+                less than 100 characters get no description. If others have
+                none, update the index.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -391,7 +393,7 @@ function RepoDetailPageContent({
                         {f.path}
                       </p>
                       <p className="text-sm text-muted-foreground">
-                        {f.summary}
+                        {f.summary || "No description"}
                       </p>
                     </div>
                     <div className="ml-4 whitespace-nowrap text-sm text-muted-foreground tabular-nums">

@@ -447,7 +447,7 @@ needs read access to **Contents**. Admins start the first index
 
 - Mithrandiff reads the changed files at the branch's latest commit, asks the model for
   summaries and describes their folders again. Files without changes, or with less
-  than 600 characters, need no model request.
+  than 100 characters, need no model request.
 - More than 50 changed files, or a forced push, compare the whole repository, from
   one download.
 - Files that could not be read or summarized keep their old entries, and the next push
@@ -579,7 +579,9 @@ does not offer it.
   name, once a running index has finished. This needs the App's **Repository** event. If
   Mithrandiff was stopped at that moment, redeliver the event from the App's settings on GitHub.
   Nothing moves if both names already have data for the same pull request or file.
-- A repository's page can update its index, or summarize every file again. Until a new
+- A repository's page can update its index, or summarize every file again. An update also
+  summarizes unchanged files that have no summary yet, for example because an older version
+  left out files with less than 600 characters. Pushes do not. Until a new
   summary is stored, the old one stays.
 - Cancelling keeps the finished files. If it was the first index, the repository counts
   as skipped until someone indexes it from its page.

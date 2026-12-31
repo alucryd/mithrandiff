@@ -95,6 +95,36 @@ def test_update_and_full_index(connect):
         assert index.get_summary("b/same.py").summary == "Rust on b/same.py"
 
 
+def test_update_describes_files_without_a_summary(connect):
+    launch, app, index = connect
+    paths = ["a/app.py", "a/tiny.py", "b/same.py"]
+    with launch() as sim, admin(sim) as client:
+        sim.files = {"a/app.py": code("a/app.py"), "a/tiny.py": "pass\n"}
+        sim.files["b/same.py"] = code("b/same.py")
+        client.post(INDEX)
+        finish(sim, 1)  # Only the folder of the tiny file.
+        app._exec("UPDATE files SET summary='' WHERE path = 'a/app.py'")
+        # It can be many requests, so a push does not start them.
+        push(sim, forced=True)
+        assert finish(sim, 0)[1]["updated"] == 0
+
+        def nothing(call):
+            assert "a/tiny.py" not in call.body["messages"][0]["content"]
+            call.reply(json.dumps({"files": [{"path": "a/app.py", "summary": " "}]}))
+
+        client.post(INDEX)
+        nothing(sim.call())
+        # An empty answer is a failure, and the next push tries again.
+        assert list(sim.result()["index"]["missing_files"]) == ["a/app.py"]
+        push(sim, {"modified": ["b/same.py"]})
+        assert finish(sim, 2)[0] == [["a/app.py"], ["a"]]
+        assert [index.get_summary(p).summary for p in paths] == [
+            "Rust on a/app.py",
+            "",
+            "Python on b/same.py",
+        ]
+
+
 def test_cancel_first_index_and_continue(connect):
     launch, app, index = connect
     index.remove_paths(list(index.all_paths()))
