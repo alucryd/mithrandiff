@@ -21,8 +21,10 @@ const NAMES: Record<string, string> = {
   learning: "Learning from the merged pull request",
 }
 
+const kind = (step: StepModel) => NAMES[step.name] ?? step.name
+
 export const stepName = (step: StepModel) =>
-  (NAMES[step.name] ?? step.name) + (step.parts > 1 ? `, part ${step.part} of ${step.parts}` : "")
+  kind(step) + (step.parts > 1 ? `, part ${step.part} of ${step.parts}` : "")
 
 export function duration(ms: number): string {
   const seconds = Math.round(ms / 1000)
@@ -64,7 +66,8 @@ export function reviewEnded(before: WorkModel[], now: WorkModel[]): boolean {
 /** What this is doing right now, in one line. */
 export function workState(work: WorkModel): string {
   const active = work.steps.filter((step) => step.active)
-  const doing = active.map(stepName).join(" + ") || "Between two steps"
+  // Without the parts, as the self-check has one for each finding.
+  const doing = [...new Set(active.map(kind))].join(" + ") || "Between two steps"
   const files = work.total > 0 && active.length ? `, ${work.done} of ${count(work.total, "file")}` : ""
   return [doing + files, effortCounts(work.steps), duration(work.duration_ms)]
     .filter(Boolean)

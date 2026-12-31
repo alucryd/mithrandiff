@@ -617,14 +617,12 @@ admins, looks for problems in the code that is already there.
 ### See what is running
 
 The Activity page starts with everything that waits or runs: reviews, index runs, answers to
-comments and lessons from merges. Each has a line with its current step, for example
-"Reviewing, part 1 of 2", and the model requests, tokens, files read, searches and time so
+comments and lessons from merges. Each has a line with its current steps, for example
+"Reviewing + Security pass", and the model requests, tokens, files read, searches and time so
 far. "Found nothing" counts the reads and searches that came back empty. It refreshes every
 three seconds. When a review ends, the graph and the table below reload too.
 
 - Several steps can be active, as the security pass runs alongside the review.
-- The self-check, and the checks of earlier findings and of replies, are one step each, even with
-  a request for each finding. The step counts as failed if one of them failed.
 - A review that waits for `max_concurrent_reviews` or `model_slots` is listed as waiting.
 - A restart clears the list. Reviews from the command line are not on it.
 - `GET /api/activity/running` returns the same list. Why a step failed is only in there for

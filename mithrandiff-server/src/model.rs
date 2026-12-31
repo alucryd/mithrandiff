@@ -815,15 +815,15 @@ impl Model {
             // A failed check says nothing about its findings, so they stay.
             let checked = if tools.is_some() && !model.lacks("tools") {
                 let each = critic.conversations(&outcome.comments, &checks);
-                if each.is_empty() {
+                let parts = each.len();
+                if parts == 0 {
                     return None;
                 }
-                // One step for all, as one for each finding floods the dashboard.
-                let usage = usage.open("self_critique");
-                let grades = each.into_iter().map(|messages| {
+                let grades = each.into_iter().enumerate().map(|(index, messages)| {
                     let (model, room, usage) = (&model, &room, &usage);
                     async move {
                         let _place = room.acquire().await;
+                        let usage = &usage.part("self_critique", index + 1, parts);
                         let raw = model.examine(messages, tools, false, usage).await;
                         let grade = raw.and_then(|raw| verdict(&raw).ok_or("no grade".into()));
                         if let Err(reason) = &grade {
