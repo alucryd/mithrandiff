@@ -1,5 +1,5 @@
 use mithrandiff_core::confidence::Severity;
-use mithrandiff_core::review::{Config, Pass, Plan};
+use mithrandiff_core::review::{Config, Entry, Nearby, Pass, Plan};
 use std::cell::Cell;
 use std::future::{pending, poll_fn};
 use std::task::{Context, Poll, Waker};
@@ -464,6 +464,47 @@ fn only_new_package_versions_are_looked_up() {
     let requirements = |old, new| added("requirements.txt", &[old], &[new], &["b==1.0"]);
     assert_eq!(requirements("a==1.0", "a==1.1"), ["PyPI a 1.1"]);
     assert!(requirements("a==1.0", "a==1.0  # pinned").is_empty());
+}
+
+#[test]
+fn a_diff_leaves_room_for_context_and_lookups() {
+    let diff = ["a.rs", "b.rs", "c.rs"].map(patch).concat();
+    let requests = |limit, code_context| {
+        let mut config = single_pass();
+        config.review.code_context = code_context;
+        config.llm.max_context_tokens = limit;
+        // Tokens of each file.
+        let plan = Plan::prepare(&diff, config, |_| 9000).unwrap();
+        plan.requests().len()
+    };
+    assert_eq!((requests(40_000, true), requests(40_000, false)), (2, 1));
+    assert_eq!(requests(60_000, true), 1);
+}
+
+#[test]
+fn related_code_leaves_room_for_lookups() {
+    let body = "    call();\n".repeat(200);
+    let code: String = (0..100)
+        .map(|n| format!("fn f{n}() {{\n{body}}}\n"))
+        .collect();
+    let nearby = Nearby {
+        changed: vec!["a.rs".into()],
+        files: [("a.rs".into(), Entry::default())].into(),
+        ..Nearby::default()
+    };
+    let mut config = single_pass();
+    config.review.code_context = true;
+    config.review.context_token_budget = 100_000;
+    config.llm.max_context_tokens = 20_000;
+    let mut plan = Plan::prepare(&patch("a.rs"), config, |s| s.len() / 4).unwrap();
+    plan.set_context(&nearby, &[("a.rs".into(), code)]);
+    let request = plan.requests().next().unwrap().unwrap();
+    let size: usize = request
+        .iter()
+        .map(|m| m.content.matches("call();").count())
+        .sum();
+    // Within a quarter of the context, at 14 characters a line.
+    assert!((500..=1430).contains(&size), "{size}");
 }
 
 #[test]

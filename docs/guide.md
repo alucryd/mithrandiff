@@ -495,8 +495,8 @@ request also has:
 - Other repositories that depend on this one, under the same privacy rule as the
   walkthrough.
 
-This takes up to `review.context_token_budget` tokens, 8,000 by default, but only
-what the diff and the rules leave of `llm.max_context_tokens`. Requests to a small
+This takes up to `review.context_token_budget` tokens, 8,000 by default, but at most a quarter of
+`llm.max_context_tokens`, and only what the diff and the rules leave of `llm.max_context_tokens`. Requests to a small
 local model therefore stay within the limit, though they **get longer and slower**. Set
 `review.code_context` to `false` to turn it off. The security pass and the
 walkthrough do not get this context. If the index cannot be read, the review runs
@@ -1030,8 +1030,10 @@ default chunk cap is five. `max_retries` counts total attempts per request.
 A model must support JSON object responses and return a `comments` array. Failed
 chunks yield an incomplete review.
 
-Files that fit `llm.max_context_tokens` together share a request, or chunk. Unlike in Python,
-which left out the end, a file that is larger on its own gets several requests. Each says
+Files that fit half of `llm.max_context_tokens` together share a request, or chunk. The rest is
+for related code, up to a quarter, and what the model looks up. The security and quality passes
+get no related code, so there a diff may take three quarters. With `review.code_context: false`, or a context
+of less than 16,000 tokens, a diff may take more. Unlike in Python, which left out the end, a file that is larger on its own gets several requests. Each says
 which part it is, and lines keep their numbers. If one of them fails, the file counts as not
 reviewed and `review-rest` retries it.
 

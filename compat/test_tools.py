@@ -588,14 +588,18 @@ def test_failed_quality_pass_does_not_fail_the_review(serve):  # noqa: F811
 
 
 def test_conversation_fits_the_context(review, github, shop):  # noqa: F811
-    with review(base="main", config=settings(github)) as run:
+    # A large diff would be split, to leave room for the files.
+    (shop / "small.rs").write_text("fn small() {}\n")
+    git(shop, "add", "small.rs")
+    git(shop, "commit", "-m", "Add a small file")
+    with review(base="HEAD~1", config=settings(github)) as run:
         call = github.call()
         first = call.body["messages"]
         run.process.kill()
         tools = len(json.dumps(call.body["tools"], ensure_ascii=False, separators=(",", ":")))
     limit = (sum(len(m["content"]) for m in first) + tools) // 4 + 1000
     config = settings(github, llm={"max_context_tokens": limit})
-    with review(base="main", config=config) as run:
+    with review(base="HEAD~1", config=config) as run:
         use(github.call(), read("long.txt"), read("long.txt"))
         call = github.call()
         long, spent = answers(call)
@@ -606,7 +610,7 @@ def test_conversation_fits_the_context(review, github, shop):  # noqa: F811
         run.finish()
     # Without room for any answer, the tools are left out.
     config = settings(github, llm={"max_context_tokens": limit - 1500})
-    with review(base="main", config=config) as run:
+    with review(base="HEAD~1", config=config) as run:
         call = github.call()
         assert "tools" not in call.body
         call.reply(CLEAN)

@@ -38,6 +38,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 
 const CLEAN: &str = "No issues found.";
+/// Tokens of the context that a diff may always take.
+const UNSHARED: usize = 8000;
 
 #[derive(Deserialize)]
 pub(crate) struct Vocabulary {
@@ -399,7 +401,13 @@ impl Plan {
         for file in &mut files {
             file.merge_nearby(config.review.context_lines);
         }
-        let chunks = select::chunks(files, limit, count_tokens);
+        // The rest is for related code and what the model looks up. A small context has
+        // too little to share.
+        let share = match config.review.code_context {
+            true => (limit / 2).max(limit.min(UNSHARED)),
+            false => limit,
+        };
+        let chunks = select::chunks(files, share, count_tokens);
         Ok(Self {
             config,
             chunks,
@@ -505,7 +513,9 @@ impl Plan {
             let places = touched.entry(file.path.as_str()).or_default();
             places.extend(recent::touched(file));
         }
-        let budget = self.config.review.context_token_budget;
+        // Next to a diff of half the context, this leaves a quarter for lookups.
+        let most = self.config.llm.max_context_tokens / 4;
+        let budget = self.config.review.context_token_budget.min(most);
         self.context = nearby.text(sources, &touched, budget);
     }
 
