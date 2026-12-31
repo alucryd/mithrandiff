@@ -84,6 +84,9 @@ struct Draft {
     #[serde(default)]
     existing_code: String,
     agent_prompt: Option<String>,
+    /// Set by us, on what the second look adds.
+    #[serde(default)]
+    second_look: bool,
 }
 /// Category of what the quality pass finds.
 const SIMPLIFICATION: &str = "simplification";
@@ -117,6 +120,9 @@ pub struct Comment {
     /// Found without a model, so the self-check must not drop it.
     #[serde(skip)]
     pub(super) certain: bool,
+    /// The second look added it.
+    #[serde(skip)]
+    pub second_look: bool,
 }
 
 /// A finding that is not posted.
@@ -174,6 +180,7 @@ pub(super) fn secret(path: &str, line: u64, label: &str) -> Comment {
         agent_prompt: None,
         evidence: String::new(),
         certain: true,
+        second_look: false,
     }
 }
 
@@ -249,6 +256,7 @@ impl Draft {
             agent_prompt: None,
             evidence: String::new(),
             certain: false,
+            second_look: self.second_look,
         };
         Box::new(Dropped::new(comment, "diff", reason))
     }
@@ -310,6 +318,7 @@ impl Draft {
         Ok(Comment {
             evidence: critique::evidence(file, &self.existing_code, line, end_line),
             certain: false,
+            second_look: self.second_look,
             path: self.path,
             line,
             end_line,

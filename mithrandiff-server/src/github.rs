@@ -556,7 +556,7 @@ impl Target<'_> {
 
     /// The name and result of each check on this commit but ours, and whether one
     /// still runs. One that waits for a person does not count as running.
-    async fn checks(&self) -> Result<(Checks, bool)> {
+    pub async fn checks(&self) -> Result<(Checks, bool)> {
         if self.github.is_forgejo() {
             let mut others = self.forgejo_statuses().await?;
             others.retain(|s| s.context != CHECK);

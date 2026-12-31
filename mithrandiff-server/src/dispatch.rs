@@ -967,7 +967,16 @@ async fn analyze(
     }
     // After that, so that threads it just closed count as resolved.
     if !plan.selected().is_empty() {
-        match target.all_threads().await {
+        let (threads, checks) =
+            futures_util::future::join(target.all_threads(), target.checks()).await;
+        match checks {
+            Ok((checks, _)) => plan.set_checks(checks.into_iter().map(|(name, _)| name).collect()),
+            Err(reason) => eprintln!(
+                "Mithrandiff reviews {}#{} without knowing its CI: {reason}",
+                pr.repo, pr.number
+            ),
+        }
+        match threads {
             Ok(threads) => plan.set_earlier(earlier(shared, target, threads).await),
             Err(reason) => eprintln!(
                 "Mithrandiff earlier findings not loaded for {}#{}: {reason}",

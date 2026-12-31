@@ -27,6 +27,12 @@ struct Step {
     model: String,
     effort: String,
     counts: Counts,
+    /// Of the prompt tokens, if the server says so.
+    cached: u64,
+    /// Of the completion tokens, if the server says so.
+    thinking: u64,
+    /// Findings that the second look added, and how many of them were kept.
+    second_look: (usize, usize),
     files_read: usize,
     searches: usize,
     /// Reads and searches that brought nothing.
@@ -83,6 +89,9 @@ impl Usage {
             model: String::new(),
             effort: String::new(),
             counts: Counts::default(),
+            cached: 0,
+            thinking: 0,
+            second_look: (0, 0),
             files_read: 0,
             searches: 0,
             empty: 0,
@@ -123,6 +132,23 @@ impl Usage {
             counts.prompt_tokens += prompt;
             counts.completion_tokens += completion;
         });
+    }
+
+    /// How many of the tokens were cached, and how many the model thought.
+    pub fn detail(&self, cached: u64, thinking: u64) {
+        self.update(|step| {
+            step.cached += cached;
+            step.thinking += thinking;
+        });
+    }
+
+    /// Known once the review is done. The number is for all parts of the review pass, on
+    /// the last one.
+    pub fn second_look(&self, found: usize, kept: usize) {
+        let mut log = self.log.lock().unwrap();
+        if let Some(step) = log.steps.iter_mut().rfind(|step| step.name == "review") {
+            step.second_look = (found, kept);
+        }
     }
 
     /// The model that answers, and how hard it thinks.
@@ -178,6 +204,8 @@ impl Usage {
                 "duration_ms":millis(step.took.unwrap_or_else(|| step.begun.elapsed())),
                 "model":step.model,"effort":step.effort,"requests":step.counts.attempts,
                 "tokens":step.counts.prompt_tokens + step.counts.completion_tokens,
+                "cached_tokens":step.cached,"thinking_tokens":step.thinking,
+                "second_look_found":step.second_look.0,"second_look_kept":step.second_look.1,
                 "files_read":step.files_read,"searches":step.searches,
                 "empty":step.empty,"failed":step.error.is_some()});
             if admin {

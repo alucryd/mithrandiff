@@ -1,7 +1,14 @@
 //! What a review learns from the code index about files the diff only names.
-use super::{language, symbols::symbols};
+use super::{
+    DATA, language,
+    recent::Lines,
+    symbols::{Symbol, symbols},
+};
 use crate::links::Edge;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 /// Files to read for one review.
 const SOURCES: usize = 20;
@@ -62,15 +69,22 @@ impl Nearby {
     /// Files worth reading, the most important first.
     pub fn sources(&self) -> Vec<String> {
         let mut dependents: Vec<_> = self.dependents.iter().collect();
-        dependents.sort_by_key(|d| std::cmp::Reverse(d.symbols.len()));
+        dependents.sort_by_key(|d| Reverse(d.symbols.len()));
         let dependents = dependents.into_iter().map(|d| &d.path);
-        let paths = self.changed.iter().chain(dependents);
-        paths.take(SOURCES).cloned().collect()
+        let mut paths: Vec<_> = self.changed.iter().chain(dependents).cloned().collect();
+        paths.sort_by_key(|path| DATA.tools.is_test(&path.to_lowercase()));
+        paths.truncate(SOURCES);
+        paths
     }
 
     /// Text for the prompt. `sources` has the contents of [`Self::sources`] that
-    /// could be read, in the same order.
-    pub fn text(&self, sources: &[(String, String)], tokens: usize) -> String {
+    /// could be read, in the same order. `touched` is where the diff changes each file.
+    pub(super) fn text(
+        &self,
+        sources: &[(String, String)],
+        touched: &BTreeMap<&str, Vec<Lines>>,
+        tokens: usize,
+    ) -> String {
         if self.is_empty() {
             return String::new();
         }
@@ -86,7 +100,7 @@ impl Nearby {
             parts.push(cut(&text, share(1)).to_owned());
         }
 
-        let (text, shown) = self.code(sources, share(6));
+        let (text, shown) = self.code(sources, touched, share(6));
         if !text.is_empty() {
             parts.push(format!("### Source Code\n\n{text}"));
         }
@@ -189,46 +203,108 @@ impl Nearby {
     }
 
     /// Whole functions and types that fit, and the files they are from. A
-    /// dependent only shows what uses the change.
+    /// dependent only shows what uses the change. What the diff touches goes first,
+    /// then what uses it, the rest of the changed files, and tests.
     fn code<'a>(
         &self,
         sources: &'a [(String, String)],
+        touched: &BTreeMap<&str, Vec<Lines>>,
         mut room: usize,
     ) -> (String, BTreeSet<&'a str>) {
-        let mut text = String::new();
-        let mut shown = BTreeSet::new();
-        for (path, source) in sources {
+        struct Block<'a> {
+            file: usize,
+            path: &'a str,
+            start: usize,
+            end: usize,
+            text: String,
+            size: usize,
+        }
+        let mut found = vec![];
+        for (file, (path, source)) in sources.iter().enumerate() {
             let language = language(path);
             let lines: Vec<_> = source.lines().collect();
             let dependent = self.dependents.iter().find(|d| d.path == *path);
-            // The last line shown, to not repeat the methods of a type.
-            let mut last = 0;
-            for symbol in symbols(source, language) {
-                let wanted = dependent.is_none_or(|d| d.symbols.iter().any(|s| symbol.is(s)));
-                if !wanted || symbol.end <= last {
+            let touched = touched.get(&**path).map_or(&[][..], Vec::as_slice);
+            let lowercase = path.to_lowercase();
+            let is_test = DATA.tools.is_test(&lowercase);
+            let symbols = symbols(source, language);
+            for symbol in &symbols {
+                if dependent.is_some_and(|d| !d.symbols.iter().any(|s| symbol.is(s))) {
                     continue;
                 }
-                let block = format!(
-                    "#### `{path}` — `{}` (lines {}-{})\n```{language}\n{}\n```\n",
+                let (start, end) = (symbol.start, symbol.end);
+                let inner = symbols.iter().filter(|other| {
+                    start <= other.start
+                        && other.end <= end
+                        && other.end - other.start < end - start
+                });
+                let inner: Vec<_> = inner.collect();
+                // A change in a method, or a comment above it, does not need the whole type.
+                let own = |number: &usize| {
+                    let line = lines[number - 1].trim_start();
+                    let covers = |other: &&Symbol| (other.start..=other.end).contains(number);
+                    !inner.iter().any(covers)
+                        && !(line.is_empty() || line.starts_with(['/', '*', '#', '@']))
+                };
+                // Lines that are gone were between two others, which are not in the range.
+                let overlaps = |symbol: &Symbol, &(from, to): &Lines| {
+                    from <= symbol.end as u64 && symbol.start as u64 <= to
+                };
+                let changed = touched.iter().any(|place| {
+                    let (from, to) = *place;
+                    overlaps(symbol, place)
+                        && if inner.is_empty() || to < from {
+                            !inner.iter().any(|other| overlaps(other, place))
+                        } else {
+                            (start.max(from as usize)..=end.min(to as usize)).any(|n| own(&n))
+                        }
+                });
+                let rank = match (dependent, changed) {
+                    (Some(_), _) => 2,
+                    (None, true) => usize::from(!inner.is_empty()),
+                    (None, false) => 3,
+                };
+                let text = format!(
+                    "#### `{path}` — `{}` (lines {start}-{end})\n```{language}\n{}\n```\n",
                     symbol.name,
-                    symbol.start,
-                    symbol.end,
-                    lines[symbol.start - 1..symbol.end].join("\n")
+                    lines[start - 1..end].join("\n")
                 );
-                let size = block.chars().count();
-                if size > room {
-                    continue;
-                }
-                room -= size;
-                last = symbol.end;
-                if !text.is_empty() {
-                    text.push('\n');
-                }
-                text += &block;
-                shown.insert(&**path);
+                let size = text.chars().count();
+                let block = Block {
+                    file,
+                    path,
+                    start,
+                    end,
+                    text,
+                    size,
+                };
+                // Methods before their type, which then replaces them if it fits.
+                found.push(((is_test, rank, file, end, Reverse(start)), block));
             }
         }
-        (text, shown)
+        found.sort_by_key(|(order, _)| *order);
+        let mut chosen: Vec<Block> = vec![];
+        for (_, block) in found {
+            let holds = |outer: &Block, inner: &Block| {
+                outer.file == inner.file && outer.start <= inner.start && inner.end <= outer.end
+            };
+            if chosen.iter().any(|other| holds(other, &block)) {
+                continue;
+            }
+            let inside = |other: &Block| holds(&block, other);
+            let freed: usize = chosen.iter().filter(|b| inside(b)).map(|b| b.size).sum();
+            if block.size > room + freed {
+                continue;
+            }
+            room = room + freed - block.size;
+            chosen.retain(|other| !inside(other));
+            chosen.push(block);
+        }
+        // Where they are in the code, not how they were chosen.
+        chosen.sort_by_key(|block| (block.file, block.start));
+        let shown = chosen.iter().map(|block| block.path).collect();
+        let texts: Vec<_> = chosen.into_iter().map(|block| block.text).collect();
+        (texts.join("\n"), shown)
     }
 }
 
@@ -261,13 +337,86 @@ mod tests {
             ..Nearby::default()
         };
         let read = |source: &str| vec![("a.py".to_owned(), source.to_owned())];
-        let text = nearby.text(&read(&source), 300);
+        let text = nearby.text(&read(&source), &BTreeMap::new(), 300);
         assert_eq!(text.matches("return 1").count(), 1);
         assert!(text.contains("return a"));
         assert!(!text.contains("def long") && !text.contains("Changed Files"));
         // Without any code that fits, the summary has to do.
-        assert!(nearby.text(&read(&long), 300).contains("Changed Files"));
-        assert_eq!(Nearby::default().text(&[], 300), "");
+        assert!(
+            nearby
+                .text(&read(&long), &BTreeMap::new(), 300)
+                .contains("Changed Files")
+        );
+        assert_eq!(Nearby::default().text(&[], &BTreeMap::new(), 300), "");
+    }
+
+    /// The budget goes to what the diff touches, then to its users, and to tests last.
+    #[test]
+    fn changed_functions_come_before_the_rest() {
+        let function = |name: &str| format!("def {name}():\n    x = '{}'\n", "é".repeat(100));
+        let class = format!(
+            "class Cart:\n    def total(self):\n        return 1\n    def big(self):\n        x = '{}'\n",
+            "é".repeat(100)
+        );
+        let source = |names: &[&str]| names.iter().map(|n| function(n)).collect::<String>();
+        let sources = [
+            ("tests/test_a.py", source(&["test_a"])),
+            ("a.py", source(&["rest", "first"])),
+            ("b.py", class),
+            ("c.py", source(&["unrelated", "user"])),
+        ];
+        let sources = sources.map(|(path, text)| (path.to_owned(), text));
+        let nearby = Nearby {
+            changed: sources[..3].iter().map(|(path, _)| path.clone()).collect(),
+            files: BTreeMap::from([("a.py".into(), Entry::default())]),
+            dependents: vec![Dependent {
+                path: "c.py".into(),
+                symbols: vec!["user".into()],
+                depth: 1,
+            }],
+            ..Nearby::default()
+        };
+        assert_eq!(nearby.sources()[2..], ["c.py", "tests/test_a.py"]);
+        let touched = [("tests/test_a.py", 1), ("a.py", 4), ("b.py", 3)];
+        let touched = touched.map(|(path, line)| (path, vec![(line, line)]));
+        let touched = BTreeMap::from(touched);
+        let shown = |room: usize| {
+            let (text, _) = nearby.code(&sources, &touched, room);
+            let names = ["first", "total", "user", "rest", "big", "test_a"];
+            let shown = names
+                .into_iter()
+                .filter(|n| text.contains(&format!("def {n}(")));
+            assert!(!text.contains("unrelated") && text.matches("return 1").count() <= 1);
+            assert!(text.chars().count() <= room + 10);
+            shown.collect::<Vec<_>>()
+        };
+        assert_eq!(shown(300), ["first", "total"]);
+        assert_eq!(shown(500), ["first", "total", "user"]);
+        assert_eq!(shown(700), ["first", "total", "user", "rest"]);
+        assert_eq!(shown(850), ["first", "total", "user", "rest", "big"]);
+        assert_eq!(shown(2000).len(), 6);
+
+        // The type itself changed, at its declaration or between its methods.
+        let source =
+            "class Cart:\n    rate = 1\n    # All.\n    def total(self):\n        return 1\n";
+        let sources = [
+            ("a.py".to_owned(), function("rest")),
+            ("b.py".to_owned(), source.to_owned()),
+        ];
+        for (place, whole) in [
+            ((1, 1), true),
+            ((2, 2), true),
+            ((2, 5), true),
+            ((3, 5), false),
+            ((5, 5), false),
+            ((4, 3), true),
+            ((5, 4), false),
+        ] {
+            let touched = BTreeMap::from([("b.py", vec![place])]);
+            let (text, _) = nearby.code(&sources, &touched, 275);
+            assert_eq!(text.contains("rate = 1"), whole, "{place:?}");
+            assert!(text.matches("return 1").count() == 1 && text.contains("def rest") != whole);
+        }
     }
 
     #[test]

@@ -19,15 +19,35 @@ pub(super) const INTRO: &str = "You already reviewed this pull request. Below is
 
 /// Where a file changed. Lines that are gone count as the line after them.
 fn places(file: &File) -> Vec<Lines> {
+    changes(file, 0)
+}
+
+/// The same, but where lines are only gone, the last line is the one before the first.
+pub(super) fn touched(file: &File) -> Vec<Lines> {
+    changes(file, 1)
+}
+
+fn changes(file: &File, gap: u64) -> Vec<Lines> {
     let mut found: Vec<Lines> = vec![];
     for hunk in &file.hunks {
         let mut number = hunk.start;
         for line in hunk.text.lines().skip(1) {
+            // Merged hunks keep their headers.
+            if let Some(header) = line.strip_prefix("@@ ") {
+                let start = header.split_once('+').map(|(_, rest)| rest);
+                let start = start.and_then(|s| s.split([',', ' ']).next()?.parse().ok());
+                number = start.unwrap_or(number);
+                continue;
+            }
             let sign = line.as_bytes().first();
             if matches!(sign, Some(b'+' | b'-')) {
+                let to = match sign {
+                    Some(b'-') => number.saturating_sub(gap),
+                    _ => number,
+                };
                 match found.last_mut() {
-                    Some((_, last)) if number <= *last + 1 => *last = number,
-                    _ => found.push((number, number)),
+                    Some((_, last)) if number <= *last + 1 => *last = to.max(*last),
+                    _ => found.push((number, to)),
                 }
             }
             if !matches!(sign, Some(b'-' | b'\\')) {
@@ -108,6 +128,22 @@ mod tests {
         );
         assert!(said[1].as_ref().unwrap().starts_with("Nothing here"));
         assert_eq!(said[2], None);
+    }
+
+    /// The code context needs the exact lines, also after hunks were joined.
+    #[test]
+    fn joined_hunks_keep_their_line_numbers() {
+        let diff = "--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@ fn a+9\n x\n-b\n+c\n@@ -9,2 +9,3 @@ fn b\n x\n+d\n y\n";
+        let mut files = parse(diff).unwrap();
+        files[0].merge_nearby(10);
+        assert_eq!(files[0].hunks.len(), 1);
+        assert_eq!(places(&files[0]), [(2, 2), (10, 10)]);
+        assert_eq!(touched(&files[0]), [(2, 2), (10, 10)]);
+        let gone = parse("--- a/a.rs\n+++ b/a.rs\n@@ -3,3 +3,2 @@\n x\n-b\n y\n").unwrap();
+        assert_eq!(
+            (places(&gone[0]), touched(&gone[0])),
+            (vec![(4, 4)], vec![(4, 3)])
+        );
     }
 
     /// Its findings are all suggestions, which would be thrown away.

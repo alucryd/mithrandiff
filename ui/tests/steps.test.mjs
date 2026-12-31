@@ -11,12 +11,12 @@ const work = (steps, more = {}) => ({ steps, duration_ms: 361_000, done: 0, tota
 test("describes running work in one line", () => {
   const steps = [
     step("reading"),
-    step("review", { part: 1, parts: 2, active: true, requests: 14, tokens: 1200, files_read: 9, searches: 1, empty: 2 }),
+    step("review", { part: 1, parts: 2, active: true, requests: 14, tokens: 1200, files_read: 9, searches: 1, empty: 2, cached_tokens: 900, thinking_tokens: 100, second_look_found: 3, second_look_kept: 1 }),
     step("security", { active: true, requests: 1 }),
   ]
   assert.equal(
     workState(work(steps)),
-    `Reviewing, part 1 of 2 + Security pass · 15 requests, ${(1200).toLocaleString()} tokens, 9 files read, 1 search, 2 found nothing · 6 min 1 s`,
+    `Reviewing, part 1 of 2 + Security pass · 15 requests, ${(1200).toLocaleString()} tokens (900 cached, 100 thinking), 9 files read, 1 search, 2 found nothing, second look found 3, 1 kept · 6 min 1 s`,
   )
   const index = work([step("index", { active: true })], { done: 12, total: 40 })
   assert.equal(workState(index), "Indexing, 12 of 40 files · 6 min 1 s")

@@ -324,6 +324,7 @@ mod tests {
             agent_prompt: None,
             evidence: String::new(),
             certain,
+            second_look: false,
         }
     }
 

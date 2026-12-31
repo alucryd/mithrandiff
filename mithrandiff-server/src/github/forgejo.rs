@@ -96,7 +96,7 @@ impl Target<'_> {
     pub(super) async fn forgejo_statuses(&self) -> Result<Vec<Status>> {
         #[derive(Deserialize)]
         struct Combined {
-            statuses: Vec<Status>,
+            statuses: Option<Vec<Status>>,
         }
         let path = format!("commits/{}/status?limit=50", self.sha);
         let response = self
@@ -105,7 +105,8 @@ impl Target<'_> {
             .send()
             .await
             .map_err(|_| "Forgejo status lookup failed")?;
-        Ok(fetch::json::<Combined>(response).await?.statuses)
+        let found: Combined = fetch::json(response).await?;
+        Ok(found.statuses.unwrap_or_default())
     }
 
     pub(super) async fn status(&self, state: &str, description: &str) -> Result<u64> {
