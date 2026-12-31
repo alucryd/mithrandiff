@@ -18,7 +18,16 @@ pub(super) type Lines = (u64, u64);
 pub(super) const INTRO: &str = "You already reviewed this pull request. Below is its whole diff again, and each file that you know says what is new since then. Read the new lines closely, and use your tools for them and for what they can break elsewhere, also in lines and files that did not change. Do not investigate the known lines again. Only report a problem there if the new lines cause or reveal it, or if you are sure of a real defect. Files without such a note are new to you.";
 
 /// Where a file changed. Lines that are gone count as the line after them.
-pub(super) fn places(file: &File) -> Vec<Lines> {
+fn places(file: &File) -> Vec<Lines> {
+    changes(file, 0)
+}
+
+/// The same, but where lines are only gone, the last line is the one before the first.
+pub(super) fn touched(file: &File) -> Vec<Lines> {
+    changes(file, 1)
+}
+
+fn changes(file: &File, gap: u64) -> Vec<Lines> {
     let mut found: Vec<Lines> = vec![];
     for hunk in &file.hunks {
         let mut number = hunk.start;
@@ -32,9 +41,13 @@ pub(super) fn places(file: &File) -> Vec<Lines> {
             }
             let sign = line.as_bytes().first();
             if matches!(sign, Some(b'+' | b'-')) {
+                let to = match sign {
+                    Some(b'-') => number.saturating_sub(gap),
+                    _ => number,
+                };
                 match found.last_mut() {
-                    Some((_, last)) if number <= *last + 1 => *last = number,
-                    _ => found.push((number, number)),
+                    Some((_, last)) if number <= *last + 1 => *last = to.max(*last),
+                    _ => found.push((number, to)),
                 }
             }
             if !matches!(sign, Some(b'-' | b'\\')) {
@@ -125,6 +138,12 @@ mod tests {
         files[0].merge_nearby(10);
         assert_eq!(files[0].hunks.len(), 1);
         assert_eq!(places(&files[0]), [(2, 2), (10, 10)]);
+        assert_eq!(touched(&files[0]), [(2, 2), (10, 10)]);
+        let gone = parse("--- a/a.rs\n+++ b/a.rs\n@@ -3,3 +3,2 @@\n x\n-b\n y\n").unwrap();
+        assert_eq!(
+            (places(&gone[0]), touched(&gone[0])),
+            (vec![(4, 4)], vec![(4, 3)])
+        );
     }
 
     /// Its findings are all suggestions, which would be thrown away.
