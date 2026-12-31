@@ -17,11 +17,11 @@ test("describes running work in one line", () => {
   ]
   assert.equal(
     workState(work(steps)),
-    `Reviewing + Self-check · 15 requests, ${(1200).toLocaleString()} tokens (900 cached, 100 thinking), 9 files read, 1 search, 2 found nothing, second look found 3, 1 kept · 6 min 1 s`,
+    `Review + Self-check · 15 requests, ${(1200).toLocaleString()} tokens (900 cached, 100 thinking), 9 files read, 1 search, 2 found nothing, second look found 3, 1 kept · 6 min 1 s`,
   )
   assert.equal(stepName(steps[2]), "Self-check, part 1 of 3")
   const index = work([step("index", { active: true })], { done: 12, total: 40 })
-  assert.equal(workState(index), "Indexing, 12 of 40 files · 6 min 1 s")
+  assert.equal(workState(index), "Index, 12 of 40 files · 6 min 1 s")
   assert.equal(duration(59_400), "59 s")
   assert.equal(duration(3_720_000), "1 h 2 min")
 })

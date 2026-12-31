@@ -167,7 +167,7 @@ without a check. The local `conclusion` describes the intended result.
   new since the last complete review, so that it looks closely at those and at what they
   can break. This needs the shared database. After a rebase, or if somebody asks with
   `@mithrandiff review`, nothing is marked and everything gets the same attention. The step
-  "Reading the pull request" in the timeline says which of the two it was.
+  "Preparation" in the timeline says which of the two it was.
 - Such a review of a push only posts warnings and blockers with a confidence of at least 0.8, and does
   not look for simpler code. `@mithrandiff review` asks for everything again.
 - The model reads the pull request's description, and is told not to report a choice or
@@ -618,7 +618,7 @@ admins, looks for problems in the code that is already there.
 
 The Activity page starts with everything that waits or runs: reviews, index runs, answers to
 comments and lessons from merges. Each has a line with its current steps, for example
-"Reviewing + Security pass", and the model requests, tokens, files read, searches and time so
+"Review + Security", and the model requests, tokens, files read, searches and time so
 far. "Found nothing" counts the reads and searches that came back empty. It refreshes every
 three seconds. When a review ends, the graph and the table below reload too.
 
