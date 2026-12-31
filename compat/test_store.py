@@ -219,6 +219,16 @@ def test_authors_can_only_finish_a_failed_review(serve, database):  # noqa: F811
         sim.labels = ["mithrandiff-paused"]
         deny(92, "author")
         sim.labels = []
+        reviewed, sim.sha = sim.sha, "9" * 40
+        deny(92, "author")
+        sim.sha = reviewed
+        sim.permissions["author"] = (500, "")  # Nobody gets in without an answer.
+        before = len(sim.gets)
+        sim.comment(92, "@miracodeai review-rest", "author")
+        wait_for(lambda: any(p.endswith("/permission") for p, _ in sim.gets[before:]))
+        time.sleep(0.2)
+        assert sim.calls.empty()
+        del sim.permissions["author"]
         sim.comment(92, "@miracodeai review-rest", "Author")
         sim.call().reply(clean)
         assert sim.result()["result"]["reviewed_files"] == 1

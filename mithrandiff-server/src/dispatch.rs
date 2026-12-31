@@ -1109,6 +1109,8 @@ async fn analyze(
             let complete = !rest
                 && outcome.failed_chunks + outcome.failed_security == 0
                 && matches!(delivery, Delivery::Delivered | Delivery::Skipped);
+            let mut stored = receipt.outcome(&report, review.kept.len(), &settings.model);
+            stored["sha"] = json!(target.sha);
             Record {
                 title: state.title.clone(),
                 url: state.html_url.clone(),
@@ -1124,7 +1126,7 @@ async fn analyze(
                 tokens: report.usage.tokens(),
                 duration: started.elapsed(),
                 dropped: review.dropped(&report),
-                outcome: receipt.outcome(&report, review.kept.len(), &settings.model),
+                outcome: stored,
                 reviewed_sha: complete.then(|| target.sha.to_owned()),
             }
         });

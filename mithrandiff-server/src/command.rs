@@ -315,7 +315,7 @@ async fn allowed(shared: &Shared, target: &Target<'_>, verb: &Verb, actor: &Acto
             let github = target.github;
             let write = github.can_write(&target.pr.repo, &actor.login, target.token);
             let write = write.await;
-            if write != Ok(true)
+            if write == Ok(false)
                 && *verb == Verb::ReviewRest
                 && may_finish(shared, target, actor).await?
             {
@@ -332,10 +332,11 @@ async fn may_finish(shared: &Shared, target: &Target<'_>, actor: &Actor) -> Resu
     let Some(store) = &shared.store else {
         return Ok(false);
     };
-    if !store.review_failed(target.pr).await? {
+    let state = target.github.state(target.pr, target.token).await?;
+    // Only of this commit, as nobody asked for a review of a later one.
+    if !store.review_failed(target.pr, &state.head.sha).await? {
         return Ok(false);
     }
-    let state = target.github.state(target.pr, target.token).await?;
     let author = state
         .user
         .is_some_and(|author| author.login.eq_ignore_ascii_case(&actor.login));

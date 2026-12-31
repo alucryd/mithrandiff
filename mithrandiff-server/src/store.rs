@@ -305,8 +305,9 @@ impl Store {
         load(&mut tx, pr).await
     }
 
-    /// Whether part of the last review of the diff failed, so that `review-rest` can retry it.
-    pub async fn review_failed(&self, pr: &PullRequest) -> Result<bool> {
+    /// Whether the last review was of this commit and part of it failed, so that
+    /// `review-rest` can retry it.
+    pub async fn review_failed(&self, pr: &PullRequest, sha: &str) -> Result<bool> {
         let (owner, repo, number) = coordinates(pr)?;
         let last: Option<String> = self
             .pool
@@ -322,7 +323,8 @@ impl Store {
             .map_err(failed)?;
         let outcome: Value = serde_json::from_str(&last.unwrap_or_default()).unwrap_or_default();
         let failures = outcome["diagnostics"]["failures"].as_array();
-        Ok(failures.is_some_and(|all| all.iter().any(|f| f["stage"] == "review")))
+        let failed = failures.is_some_and(|all| all.iter().any(|f| f["stage"] == "review"));
+        Ok(failed && outcome["sha"] == sha)
     }
 
     /// Keep why a delivery was skipped. A repeated delivery changes nothing.

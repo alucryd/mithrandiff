@@ -342,7 +342,8 @@ Without `--publish` only the two review commands are accepted, because the
 others write to GitHub.
 
 Repository write access is required by default. The author of a pull request may also use
-`review-rest` without it, if part of the last review failed and reviews are not paused. The deployment YAML accepts the
+`review-rest` without it, if part of the last review failed, nothing was pushed since, and reviews are not
+paused. The deployment YAML accepts the
 same `commands` section as Python: `allowed_users`, `blocked_users`,
 `allow_repo_write_access` and overrides per command. A failed permission lookup
 denies the command. Denials and failures are logged to stderr, not posted.
