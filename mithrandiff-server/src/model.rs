@@ -972,6 +972,7 @@ impl Model {
         }
         let mut left = texts::TOTAL;
         let mut answered = false;
+        let mut spent = false;
         let mut limit = true;
         for _ in 0..tools.turns {
             let message = match self.turn(messages, turns, Call::Any, usage).await {
@@ -1032,6 +1033,10 @@ impl Model {
                         }
                     }
                 } else if left.min(room) == 0 {
+                    if !spent {
+                        usage.note("No room left for more files and searches".into());
+                    }
+                    spent = true;
                     texts::SPENT.into()
                 } else {
                     let args = serde_json::from_str(&raw).unwrap_or_default();
@@ -1051,6 +1056,9 @@ impl Model {
             if let Some(review) = submitted {
                 return Ok(review);
             }
+        }
+        if limit {
+            usage.note("Took all steps it may take".into());
         }
         turns.push(json!({"role":"user","content":texts::submit(limit)}));
         for call in [Call::Some, Call::Submit] {

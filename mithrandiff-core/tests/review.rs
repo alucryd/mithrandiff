@@ -467,6 +467,21 @@ fn only_new_package_versions_are_looked_up() {
 }
 
 #[test]
+fn a_diff_leaves_room_for_context_and_lookups() {
+    let diff = ["a.rs", "b.rs", "c.rs"].map(patch).concat();
+    let requests = |limit, code_context| {
+        let mut config = single_pass();
+        config.review.code_context = code_context;
+        config.llm.max_context_tokens = limit;
+        // Tokens of each file.
+        let plan = Plan::prepare(&diff, config, |_| 9000).unwrap();
+        plan.requests().len()
+    };
+    assert_eq!((requests(40_000, true), requests(40_000, false)), (2, 1));
+    assert_eq!(requests(60_000, true), 1);
+}
+
+#[test]
 fn large_files_are_split_and_count_once() {
     let mut config = single_pass();
     config.llm.max_context_tokens = 4000;

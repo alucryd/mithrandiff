@@ -599,7 +599,7 @@ def running(client, *states, seconds=5):
 def test_shows_what_is_running(serve, clean, pages):  # noqa: F811
     url, app = clean
     llm = {"max_retries": 2, "retry_min_wait": 0}
-    review = {"walkthrough": False, "agentic_tools": True}
+    review = {"walkthrough": False, "agentic_tools": True, "agentic_max_hops": 1}
     files = {"src/cart.rs": "cart\n"}
     with (
         serve(database=url, pages=pages, review=review, llm=llm, files=files) as sim,
@@ -628,9 +628,10 @@ def test_shows_what_is_running(serve, clean, pages):  # noqa: F811
         again = sim.call()
         step = running(admin, ("review", 1, ["review"]), ("review", 2, ["waiting"]))[0]["steps"][-1]
         assert (step["files_read"], step["searches"], step["empty"]) == (2, 1, 2)
-        assert step["notes"][-2:] == [
+        assert step["notes"][-3:] == [
             "file not found at PR head: `nowhere`.",
             "no content matches for `absent` (scanned 1 files)",
+            "Took all steps it may take",
         ]
         again.reply(CLEAN)
         sim.result()
