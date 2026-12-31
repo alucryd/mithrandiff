@@ -28,6 +28,7 @@ const WHOLE: usize = 60;
 const NEAR: usize = 15;
 pub const SPENT: &str =
     "[tool budget exhausted — no more tool calls accepted; submit your review now]";
+pub const EARLY: &str = "[error: not submitted, as you had not seen the answers to your other calls. Read them, then submit again in a call of its own]";
 pub const PROSE: &str = "Your previous response was prose, not a tool call. Call `submit_review` now with the findings you have. Do not answer in prose.";
 
 #[derive(Deserialize)]
