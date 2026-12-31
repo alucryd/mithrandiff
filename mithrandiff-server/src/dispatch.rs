@@ -938,17 +938,9 @@ async fn analyze(
         }
     }
     drop(reading);
-    // A failure here leaves threads open and must not stop the review.
-    let resolution = if settings.auto_resolve && !github.is_forgejo() {
-        Some(
-            resolve::run(shared, settings, target, usage)
-                .await
-                .unwrap_or_else(|reason| json!({"error":reason})),
-        )
-    } else {
-        None
-    };
     let tools = Tools::new(Source::Github(target), &settings.config, &plan);
+    // Before the check for fixed threads, which does not read replies and could
+    // close a wrong finding as fixed.
     if settings.auto_resolve
         && shared.publish
         && !plan.selected().is_empty()
@@ -967,6 +959,16 @@ async fn analyze(
             pr.repo, pr.number
         );
     }
+    // A failure here leaves threads open and must not stop the review.
+    let resolution = if settings.auto_resolve && !github.is_forgejo() {
+        Some(
+            resolve::run(shared, settings, target, usage)
+                .await
+                .unwrap_or_else(|reason| json!({"error":reason})),
+        )
+    } else {
+        None
+    };
     // After that, so that threads it just closed count as resolved.
     if !plan.selected().is_empty() {
         let (threads, checks) =

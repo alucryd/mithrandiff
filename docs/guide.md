@@ -301,8 +301,9 @@ reviews.
 
 ## Resolve fixed threads
 
-Before each review, Mithrandiff asks the model whether its own unresolved findings are
-fixed in the current files, then resolves the confirmed ones. Resolved blockers no
+Before each review, and after [reading the replies](#reply-to-findings), Mithrandiff asks the
+model whether its own unresolved findings are fixed in the current files, then resolves the
+confirmed ones. Resolved blockers no
 longer lower the merge confidence. Set `review.auto_resolve_conversations: false`
 to disable it.
 
