@@ -495,7 +495,7 @@ fn related_code_leaves_room_for_lookups() {
     let mut config = single_pass();
     config.review.code_context = true;
     config.review.context_token_budget = 100_000;
-    config.llm.max_context_tokens = 40_000;
+    config.llm.max_context_tokens = 20_000;
     let mut plan = Plan::prepare(&patch("a.rs"), config, |s| s.len() / 4).unwrap();
     plan.set_context(&nearby, &[("a.rs".into(), code)]);
     let request = plan.requests().next().unwrap().unwrap();
@@ -504,7 +504,7 @@ fn related_code_leaves_room_for_lookups() {
         .map(|m| m.content.matches("call();").count())
         .sum();
     // Within a quarter of the context, at 14 characters a line.
-    assert!((1000..=2860).contains(&size), "{size}");
+    assert!((500..=1430).contains(&size), "{size}");
 }
 
 #[test]
