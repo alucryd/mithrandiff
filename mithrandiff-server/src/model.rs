@@ -138,7 +138,7 @@ struct Refusal {
     reason: String,
     /// The endpoint refused the request itself, so another model will not help.
     definitive: bool,
-    /// Reached the output limit, also in the retry if there was one to make.
+    /// Reached the output limit again in the retry.
     cut_off: bool,
 }
 
@@ -1336,7 +1336,6 @@ impl Model {
                         let choice = &data["choices"][0];
                         let reason = choice["finish_reason"].as_str();
                         if reason == Some("length") && !cut_off {
-                            cut_off = true;
                             // Thinking counts against the output budget. If it used
                             // nearly all of it, more room does not help.
                             let mostly = thought > 0
@@ -1345,19 +1344,26 @@ impl Model {
                             let raise = body[field].as_u64() < Some(larger.into());
                             // Local servers rarely report how much was thinking.
                             let less = effort.is_some() && (!raise || mostly);
+                            let how = match effort {
+                                Some(effort) if less && effort != "low" => "less thinking",
+                                _ if raise => "more room",
+                                // Whether a model gets stuck is partly chance.
+                                _ => "the same settings",
+                            };
                             if less {
                                 eprintln!(
-                                    "Mithrandiff model reply was cut off, retrying with less thinking"
+                                    "Mithrandiff model reply was cut off, retrying with {how}"
                                 );
                                 // Not off, as the answer would be worse.
                                 effort = Some("low");
                                 body = self.thinking(&base, "low");
+                                usage.using(self.name(), effort);
                             }
                             if raise {
                                 body[field] = json!(larger);
                             }
                             if less || raise {
-                                let how = if less { "less thinking" } else { "more room" };
+                                cut_off = true;
                                 usage.note(format!(
                                     "The output limit cut the reply off, asked again with {how}"
                                 ));
@@ -1374,7 +1380,7 @@ impl Model {
                             return Err(Refusal {
                                 reason: reason.into(),
                                 definitive: filtered,
-                                cut_off: !filtered,
+                                cut_off: cut_off && !filtered,
                             });
                         }
                         return Ok(choice["message"].clone());

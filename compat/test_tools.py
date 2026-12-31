@@ -394,6 +394,19 @@ def test_second_cut_off_ends_the_review(serve):  # noqa: F811
         assert sim.calls.empty()
 
 
+def test_cut_off_without_a_retry_still_asks_for_the_review(serve):  # noqa: F811
+    """Without thinking and with enough room there is nothing to change."""
+    rules = {"agentic_tools": True, "walkthrough": False}
+    llm = {"review_reasoning_effort": "off"}
+    with serve(review=rules, llm=llm, files={"a.rs": "x\n"}) as sim:
+        sim.webhook(1)
+        use(sim.call(), read("a.rs"))
+        sim.call().reply("Very long", finish="length")
+        use(sim.call(), ("submit_review", CLEAN))
+        assert sim.result()["result"]["status"] == "completed"
+        assert sim.calls.empty()
+
+
 def test_broken_submission_is_repeated(review, github, shop):  # noqa: F811
     with review(base="main", config=settings(github)) as run:
         use(github.call(), ("submit_review", '{"comments": ['), read("src/total.rs"))
