@@ -288,8 +288,9 @@ async fn analyze(shared: &Shared, request: &Request, job: &Job) -> Result<usize>
         Result::Ok((batch.len(), review.await?.outcome))
     };
     let (mut done, mut number, mut failures) = (0, 0, 0);
-    // In order, so that failures in a row are not just the fastest answers.
-    let mut reviews = pin!(stream::iter(batches(&files)).map(review).buffered(most));
+    // Not in order, so that what is done gets saved, however the analysis ends.
+    let reviews = stream::iter(batches(&files)).map(review);
+    let mut reviews = pin!(reviews.buffer_unordered(most));
     while let Some((files, outcome)) = reviews.try_next().await? {
         done += files;
         if outcome.failed_chunks > 0 {

@@ -363,22 +363,30 @@ def test_batches_run_at_once(server, limit):
         assert [len(c) for c in calls.values()] == [2, 1, 0]
         time.sleep(0.3)
         assert sim.calls.empty()
-        # The second batch ends first, but is shown after the first.
+        # The second batch ends first and is kept, also if the first never does.
         answer(calls["b"].pop(), finding("b.rs", "Leaks"))
         call = sim.call()
         assert asked(call) == "b"
         answer(call)
-        call = sim.call()
-        assert asked(call) == "c"
-        assert admin.get(API).json()["done"] == 0
-        answer(calls["a"].pop(), finding("a.rs", "Panics"))
-        answer(calls["a"].pop())
-        answer(sim.call())
-        answer(call)
+        assert asked(sim.call()) == "c"
+        for _ in range(200):
+            if admin.get(API).json()["done"]:
+                break
+            time.sleep(0.02)
+        assert admin.delete(API).json() == {"status": "cancelling"}
+        last = ended(admin, "cancelled")
+        assert last["done"] == 1
+        assert [f["title"] for f in last["findings"]] == ["Leaks"]
+
+        # Nothing is lost or mixed up when all of them end.
+        assert admin.post(API, json={}).status_code == 200
+        for _ in range(6):
+            call = sim.call()
+            answer(call, finding(f"{asked(call)}.rs", "Panics"))
         last = ended(admin)
         assert last["done"] == 3
-        found = sorted((f["number"], f["title"]) for f in last["findings"])
-        assert found == [(0, "Panics"), (1, "Leaks")]
+        assert sorted(f["path"] for f in last["findings"]) == ["a.rs", "b.rs", "c.rs"]
+        assert sorted(f["number"] for f in last["findings"]) == [0, 1, 2]
 
 
 def test_only_admins_analyze(serve, database, pages):  # noqa: F811
