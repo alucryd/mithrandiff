@@ -128,6 +128,8 @@ pub(crate) struct Model {
     pub slots: Arc<Slots>,
     /// Whether its requests go before those of others.
     urgent: bool,
+    /// How much all of its reviews ask at once. Without it, each has its own limit.
+    room: Option<Arc<Semaphore>>,
 }
 
 /// Names and labels, or nothing if the endpoint did not say.
@@ -395,6 +397,7 @@ impl Model {
             catalog: Arc::default(),
             slots: Arc::default(),
             urgent: false,
+            room: None,
         })
     }
 
@@ -466,6 +469,12 @@ impl Model {
     /// For answers, as somebody waits for them and they are short.
     pub fn urgent(mut self) -> Self {
         self.urgent = true;
+        self
+    }
+
+    /// For reviews that belong together: they ask no more at once than one alone.
+    pub fn together(mut self, requests: usize) -> Self {
+        self.room = Some(Arc::new(Semaphore::new(requests)));
         self
     }
 
@@ -703,7 +712,8 @@ impl Model {
         let guarded = tools.filter(|tools| tools.security);
         let reasons: Vec<OnceLock<String>> = passes.iter().map(|_| OnceLock::new()).collect();
         // For everything this review asks.
-        let room = Semaphore::new(plan.concurrency());
+        let own = || Arc::new(Semaphore::new(plan.concurrency()));
+        let room = self.room.clone().unwrap_or_else(own);
         // One for each pass that has started.
         let started = Semaphore::new(0);
         let count = passes.len() as u32;

@@ -40,8 +40,13 @@ def server(request, mithrandiff, serve, database, pages, tmp_path):  # noqa: F81
     if request.param == "sqlite":
         env = {"MIRA_INDEX_DIR": str(tmp_path / "indexes"), "ADMIN_PASSWORD": PASSWORD}
         assert "listening on" in upgrade(mithrandiff, tmp_path, "", **env)
-    review = {"self_critique": False}
-    yield lambda **more: serve(publish=True, pages=pages, review=review, **options, **more), execute
+
+    # One request at a time, unless a test asks for more.
+    def start(review=None, **more):
+        review = {"self_critique": False, "max_concurrent_chunks": 1, **(review or {})}
+        return serve(publish=True, pages=pages, review=review, **options, **more)
+
+    yield start, execute
     clear()
 
 
@@ -335,6 +340,45 @@ def test_analysis_keeps_what_it_found(server):
             "VALUES ('demo', 'repo', 9999999999999, '', 'running', 'admin')"
         )
         ended(admin, "interrupted")
+
+
+@pytest.mark.parametrize("limit", ["model_slots", "max_concurrent_chunks"])
+def test_batches_run_at_once(server, limit):
+    start, execute = server
+    with start(review={limit: 3, "quality_pass": True}) as sim, rust_client(sim)() as admin:
+        sign_in(admin)
+        execute(REPOSITORY.format("true"))
+        sim.files = {f"{name}.rs": "one\n" + "x = 1\n" * 13_000 for name in "abc"}
+        assert admin.post(API, json={}).status_code == 200
+
+        def asked(call):
+            text = str(call.body["messages"])
+            return next(name for name in "abc" if f"{name}.rs" in text)
+
+        # Both passes of the first batch, and one of the next. Not more.
+        calls = {"a": [], "b": [], "c": []}
+        for _ in range(3):
+            call = sim.call()
+            calls[asked(call)].append(call)
+        assert [len(c) for c in calls.values()] == [2, 1, 0]
+        time.sleep(0.3)
+        assert sim.calls.empty()
+        # The second batch ends first, but is shown after the first.
+        answer(calls["b"].pop(), finding("b.rs", "Leaks"))
+        call = sim.call()
+        assert asked(call) == "b"
+        answer(call)
+        call = sim.call()
+        assert asked(call) == "c"
+        assert admin.get(API).json()["done"] == 0
+        answer(calls["a"].pop(), finding("a.rs", "Panics"))
+        answer(calls["a"].pop())
+        answer(sim.call())
+        answer(call)
+        last = ended(admin)
+        assert last["done"] == 3
+        found = sorted((f["number"], f["title"]) for f in last["findings"])
+        assert found == [(0, "Panics"), (1, "Leaks")]
 
 
 def test_only_admins_analyze(serve, database, pages):  # noqa: F811
