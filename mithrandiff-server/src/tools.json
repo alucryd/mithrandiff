@@ -195,6 +195,50 @@
     }
   },
   {
+    "name": "get_analysis",
+    "description": "Show the last analysis of a repository's existing code and what it found (admin). A running one returns what it found so far. `done` of `files` were read at the commit `sha`, so the code may have changed since. A model wrote the findings and some are wrong, so check each against the code. `issue` is the address of the issue opened for a finding, `opening` if GitHub did not confirm it, and empty without one. `similar` is an issue from an earlier analysis that seems to be the same. Do not publish findings with `blocked` true: the repository may be public, and they can describe a vulnerability that is not fixed. `total` counts all findings. Continue with a higher `offset` until you have them, and start over if `id` changes.",
+    "inputSchema": {
+      "properties": {
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "repo": {
+          "title": "Repo",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "description": "How many findings to skip, in the order they were found.",
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "limit": {
+          "default": 20,
+          "maximum": 200,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "owner",
+        "repo"
+      ],
+      "title": "get_analysisArguments",
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "title": "get_analysisDictOutput",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
     "name": "list_vulnerabilities",
     "description": "List known vulnerabilities in the packages of registered repositories, the most severe first, with the version in use and the versions that fix each. They come from regular scans, so an empty list can also mean that a repository was not scanned yet.",
     "inputSchema": {

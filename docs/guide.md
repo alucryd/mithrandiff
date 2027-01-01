@@ -718,7 +718,7 @@ target/release/mithrandiff serve --config /path/to/mithrandiff.yaml
 ## Connect coding agents over MCP
 
 `--mcp read-only` or `MITHRANDIFF_MCP=read-only` serves the same tools as Python at `/mcp`,
-`list_vulnerabilities` and `list_findings`.
+`list_vulnerabilities`, `list_findings` and `get_analysis`.
 It uses the same database as the dashboard and works without the dashboard pages.
 
 - Send `Authorization: Bearer <key>` with a key from either dashboard's **MCP API
@@ -737,6 +737,9 @@ It uses the same database as the dashboard and works without the dashboard pages
   to see whether a setting such as `filter.confidence_threshold` stops the right findings. A
   finding counts as rejected once somebody [rejects it](#reply-to-findings), and as accepted if the pull
   request is merged without that, so an ignored one counts as accepted too.
+- `get_analysis` shows the last [analysis](#analyze-existing-code) of a repository and its
+  findings, also while it runs, so that an agent can check them against the code. It needs an
+  admin's key and includes the security findings that stay in the dashboard.
 - `list_review_logs` shows no hops for reviews made by Rust, because it does not
   record them. `steps` has the time, tokens and model of each part of a review.
 
