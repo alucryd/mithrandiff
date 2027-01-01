@@ -15,6 +15,7 @@ use crate::{
     tools::{Source, Tools},
 };
 use axum::{Json, http::StatusCode, response::IntoResponse};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use mithrandiff_core::{
     index::Scope,
     review::{self, Comment, Config, Plan},
@@ -26,6 +27,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     num::NonZeroU64,
+    pin::pin,
     sync::{Arc, atomic::Ordering::Relaxed},
 };
 use tokio::sync::watch;
@@ -265,8 +267,11 @@ async fn analyze(shared: &Shared, request: &Request, job: &Job) -> Result<usize>
         .filter_map(|path| Some((path.as_str(), contents.get(path)?.as_str())))
         .collect();
     let mut missed = total - files.len();
-    let (mut done, mut tokens, mut number, mut failures) = (0, 0, 0, 0);
-    for batch in batches(&files) {
+    let most = config.review.max_concurrent_chunks.max(1);
+    // Together they count as one review, also when they share the slots with others.
+    let model = settings.model.clone().together(most);
+    let usage = Usage::default();
+    let review = async |batch: Vec<(&str, &str)>| {
         let diff = added(batch.iter().copied());
         let mut plan = Plan::prepare(&diff, config.clone(), |s| s.chars().count() / 4)?;
         let own = matching(
@@ -279,13 +284,15 @@ async fn analyze(shared: &Shared, request: &Request, job: &Job) -> Result<usize>
         plan.set_rules([TASK.into()].into_iter().chain(own).collect());
         add_folder_rules(&mut plan, &source).await;
         let tools = Tools::new(Source::Files(&contents), &config, &plan);
-        let usage = Usage::default();
-        let review = settings
-            .model
-            .review(plan, tools.as_ref(), None, false, false, usage.clone())
-            .await?;
-        let outcome = &review.outcome;
-        done += batch.len();
+        let review = model.review(plan, tools.as_ref(), None, false, false, usage.clone());
+        Result::Ok((batch.len(), review.await?.outcome))
+    };
+    let (mut done, mut number, mut failures) = (0, 0, 0);
+    // Not in order, so that what is done gets saved, however the analysis ends.
+    let reviews = stream::iter(batches(&files)).map(review);
+    let mut reviews = pin!(reviews.buffer_unordered(most));
+    while let Some((files, outcome)) = reviews.try_next().await? {
+        done += files;
         if outcome.failed_chunks > 0 {
             missed += outcome.failed_paths.len();
             done -= outcome.failed_paths.len();
@@ -293,9 +300,8 @@ async fn analyze(shared: &Shared, request: &Request, job: &Job) -> Result<usize>
         } else {
             failures = 0;
         }
-        tokens += usage.tokens();
         store
-            .save_findings(request, number, &outcome.comments, done, tokens)
+            .save_findings(request, number, &outcome.comments, done, usage.tokens())
             .await?;
         number += outcome.comments.len();
         work.done.store(done, Relaxed);

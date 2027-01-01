@@ -604,7 +604,8 @@ admins, looks for problems in the code that is already there.
    a local model busy for hours.
 2. Select **Start analysis**. It reads the latest commit of the default branch in batches, with
    the passes, rules, technologies and self-check of reviews. Findings show up after each batch
-   and stay if you cancel or the server stops. An analysis does not continue after that.
+   and stay if you cancel or the server stops. An analysis does not continue after that, and
+   loses the batches it was working on.
 3. Choose the findings to **open issues** for. Nothing is written to GitHub before.
 4. **Mark as fixed** or **Dismiss** the others. They move to **Show closed**, where you can
    reopen them. A new analysis starts with an empty list and can find them again.
@@ -619,7 +620,8 @@ admins, looks for problems in the code that is already there.
   file with the title, or with the category and the lines nearby, so check before you open
   another one.
 - The GitHub App or token needs permission to write **Issues**. One analysis runs at a time,
-  over all repositories, and it shares the [requests at once](#controlling-load) with reviews.
+  over all repositories. Several batches run next to each other, and together they share the
+  [requests at once](#controlling-load) with reviews like one review.
 
 ### See what is running
 
@@ -1027,9 +1029,9 @@ A local model server such as gufo or llama.cpp handles a fixed number of request
 queues the rest. Set **Requests at once** in the dashboard, or `review.model_slots` in the YAML,
 to that number, up to 20:
 
-- A review or an index run on its own can use every slot. A free slot goes to whatever has
-  the fewest, so several of them share the slots evenly. Running requests are never
-  interrupted.
+- A review, an analysis or an index run on its own can use every slot. A free slot goes to
+  whatever has the fewest, so several of them share the slots evenly. Running requests are
+  never interrupted.
 - As many reviews run as there are slots. Others wait, and show a queued check. One index
   run goes on next to them, so that a long one does not hold up reviews.
 - Answers to comments get the next free slot.
