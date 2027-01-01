@@ -70,7 +70,7 @@ export function RepoAnalysis({ owner, repo }: { owner: string; repo: string }) {
       )}
       {last && last.status !== "running" && <Summary last={last} />}
       {last && (
-        <Findings key={last.id} owner={owner} repo={repo} last={last} onOpened={reload} />
+        <Findings key={last.id} owner={owner} repo={repo} last={last} onChanged={reload} />
       )}
     </div>
   )
@@ -203,14 +203,15 @@ function Findings({
   owner,
   repo,
   last,
-  onOpened,
+  onChanged,
 }: {
   owner: string
   repo: string
   last: Analysis
-  onOpened: () => void
+  onChanged: () => void
 }) {
   const [chosen, setChosen] = useState<number[]>([])
+  const [showClosed, setShowClosed] = useState(false)
   if (!last.findings.length)
     return last.status === "completed" ? (
       <p className="text-sm text-muted-foreground">Nothing found.</p>
@@ -218,35 +219,102 @@ function Findings({
 
   const toggle = (number: number, on: boolean) =>
     setChosen((now) => (on ? [...now, number] : now.filter((n) => n !== number)))
+  const closed = last.findings.filter((f) => f.closed)
+  const shown = showClosed ? closed : last.findings.filter((f) => !f.closed)
+  // An agent may have closed some meanwhile.
+  const picked = shown.filter((f) => chosen.includes(f.number))
+  // Security findings can be closed, but not become issues.
+  const openable = picked.filter((f) => !f.blocked && !f.issue).map((f) => f.number)
   const open = async () => {
     try {
-      const { opened, error } = await api.openIssues(owner, repo, last.id, chosen)
+      const { opened, error } = await api.openIssues(owner, repo, last.id, openable)
       if (opened) toast.success(`Opened ${opened} ${opened === 1 ? "issue" : "issues"}`)
       if (error) toast.error("Some issues were not opened", { description: error })
     } catch (e) {
       toast.error("Couldn't open the issues", { description: reason(e) })
     }
     setChosen([])
-    onOpened()
+    onChanged()
+  }
+  const close = async (state: "fixed" | "dismissed" | "open") => {
+    try {
+      const { error } = await api.closeFindings(
+        owner,
+        repo,
+        last.id,
+        picked.map((f) => f.number),
+        state
+      )
+      if (error) toast.error("Some findings were not changed", { description: error })
+    } catch (e) {
+      toast.error("Couldn't change the findings", { description: reason(e) })
+    }
+    setChosen([])
+    onChanged()
   }
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <h3 className="text-sm font-medium">Findings ({last.findings.length})</h3>
-        <ConfirmButton
-          size="sm"
-          disabled={!chosen.length || chosen.length > MOST}
-          onConfirm={open}
-          dialogTitle={`Open ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"}?`}
-          dialogDescription={`They are created in ${owner}/${repo}, and everyone who can read it sees them.`}
-          confirmLabel="Open"
-        >
-          {chosen.length > MOST ? `Choose up to ${MOST}` : `Open issues (${chosen.length})`}
-        </ConfirmButton>
+        <h3 className="text-sm font-medium">
+          {showClosed ? "Closed findings" : "Findings"} ({shown.length})
+        </h3>
+        {showClosed ? (
+          <Button size="sm" disabled={!picked.length} onClick={() => close("open")}>
+            Reopen ({picked.length})
+          </Button>
+        ) : (
+          <>
+            <ConfirmButton
+              size="sm"
+              disabled={!openable.length || openable.length > MOST}
+              onConfirm={open}
+              dialogTitle={`Open ${openable.length} ${openable.length === 1 ? "issue" : "issues"}?`}
+              dialogDescription={`They are created in ${owner}/${repo}, and everyone who can read it sees them.`}
+              confirmLabel="Open"
+            >
+              {openable.length > MOST
+                ? `Choose up to ${MOST}`
+                : `Open issues (${openable.length})`}
+            </ConfirmButton>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!picked.length}
+              onClick={() => close("fixed")}
+            >
+              Mark as fixed ({picked.length})
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!picked.length}
+              onClick={() => close("dismissed")}
+            >
+              Dismiss ({picked.length})
+            </Button>
+          </>
+        )}
+        {(showClosed || closed.length > 0) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setShowClosed(!showClosed)
+              setChosen([])
+            }}
+          >
+            {showClosed ? "Show open" : `Show closed (${closed.length})`}
+          </Button>
+        )}
       </div>
-      <ul className="divide-y rounded-md border">
-        {last.findings.map((finding) => (
+      {!shown.length && (
+        <p className="text-sm text-muted-foreground">
+          {showClosed ? "No closed findings." : "No open findings."}
+        </p>
+      )}
+      <ul className={shown.length ? "divide-y rounded-md border" : "hidden"}>
+        {shown.map((finding) => (
           <Finding
             key={finding.number}
             finding={finding}
@@ -275,7 +343,7 @@ function Finding({
         aria-label={`Choose ${finding.title}`}
         checked={checked}
         onCheckedChange={(on) => onChange(on === true)}
-        disabled={!!finding.issue || finding.blocked}
+        disabled={finding.issue.startsWith("http")}
       />
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
@@ -284,6 +352,9 @@ function Finding({
             {finding.severity}
           </Badge>
           <Badge variant="outline">{finding.category}</Badge>
+          {finding.closed && (
+            <Badge variant="outline">{finding.closed === "fixed" ? "Fixed" : "Dismissed"}</Badge>
+          )}
           {finding.issue.startsWith("http") && <IssueLink url={finding.issue} text="Opened" />}
           {finding.similar && <IssueLink url={finding.similar} text="Looks like" />}
         </div>
@@ -291,7 +362,10 @@ function Finding({
           {finding.path}:{finding.line}
         </p>
         <p className="whitespace-pre-wrap break-words text-sm">{finding.body}</p>
-        {finding.blocked && !finding.issue && (
+        {finding.reason && (
+          <p className="break-words text-xs text-muted-foreground">Reason: {finding.reason}</p>
+        )}
+        {finding.blocked && !finding.issue && !finding.closed && (
           <p className="text-xs text-muted-foreground">
             Stays here, as an issue in a public repository would reveal it before it is fixed.
           </p>

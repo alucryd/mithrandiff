@@ -62,6 +62,10 @@ export interface AnalysisFinding {
   body: string
   // Its address, "opening" if GitHub did not confirm it, or empty.
   issue: string
+  // Empty while it is open.
+  closed: "" | "fixed" | "dismissed"
+  // Why it was closed, if somebody said.
+  reason: string
   // An issue from an earlier analysis that seems to be the same.
   similar: string | null
   // A security finding of a repository that is not known to be private.

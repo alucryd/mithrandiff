@@ -26,7 +26,7 @@ use std::{
 use tokio::sync::{Mutex, mpsc};
 use tower::ServiceExt;
 
-/// Python's list, `list_vulnerabilities`, `list_findings` and `get_analysis`.
+/// Python's list, `list_vulnerabilities`, `list_findings` and those for an analysis.
 /// `test_dashboard.py` compares them.
 static TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("tools.json")).expect("valid embedded tools")
@@ -209,6 +209,21 @@ enum Tool {
         category: String,
         #[serde(default)]
         technologies: Vec<String>,
+    },
+    OpenIssues {
+        owner: String,
+        repo: String,
+        analysis: u64,
+        findings: Vec<u32>,
+    },
+    CloseFindings {
+        owner: String,
+        repo: String,
+        analysis: u64,
+        findings: Vec<u32>,
+        state: String,
+        #[serde(default)]
+        reason: String,
     },
     UpdateSettings {
         section: Section,
@@ -554,6 +569,29 @@ impl Caller<'_> {
                 let body =
                     json!({"rule_text":text,"category":category,"technologies":technologies});
                 let url = path(LEARNED, &owner, &repo, &[])?;
+                self.ask(Method::POST, url, Some(body)).await
+            }
+            Tool::OpenIssues {
+                owner,
+                repo,
+                analysis,
+                findings,
+            } => {
+                let url = path("/api/repos", &owner, &repo, &["analysis", "issues"])?;
+                let body = json!({"analysis":analysis,"findings":findings});
+                self.ask(Method::POST, url, Some(body)).await
+            }
+            Tool::CloseFindings {
+                owner,
+                repo,
+                analysis,
+                findings,
+                state,
+                reason,
+            } => {
+                let url = path("/api/repos", &owner, &repo, &["analysis", "close"])?;
+                let body = json!({"analysis":analysis,"findings":findings,"state":state,
+                    "reason":reason});
                 self.ask(Method::POST, url, Some(body)).await
             }
             Tool::UpdateSettings { section, changes } => {

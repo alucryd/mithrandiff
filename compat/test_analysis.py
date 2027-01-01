@@ -161,13 +161,13 @@ def test_analysis_and_issues(server):
         assert similar == {"src/a.rs": "https://github.com/demo/repo/issues/1", "docs/d.rs": None}
 
 
-def agent(sim, client):
-    """Call `get_analysis` with a key of whoever is signed in."""
-    new = {"name": "a", "current_password": PASSWORD, "access": "read-only"}
+def agent(sim, client, access="read-only"):
+    """Call a tool with a key of whoever is signed in."""
+    new = {"name": "a", "current_password": PASSWORD, "access": access}
     key = client.post("/api/auth/mcp-keys", json=new).json()["key"]
 
-    def ask(**arguments):
-        call = {"name": "get_analysis", "arguments": {"owner": "demo", "repo": "repo"} | arguments}
+    def ask(tool="get_analysis", **arguments):
+        call = {"name": tool, "arguments": {"owner": "demo", "repo": "repo"} | arguments}
         body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}
         headers = {"Authorization": f"Bearer {key}"}
         answer = httpx.post(f"http://{sim.host}/mcp", json=body, headers=headers).json()
@@ -209,6 +209,57 @@ def test_agents_can_read_an_analysis(server):
         assert titles(limit=2) == ["Panics", "Injection"]
         assert titles(limit=2, offset=2) == ["Leaks"] and titles(offset=9) == []
         assert "from 1 to 200" in ask(limit=0)
+
+
+def test_findings_are_closed(server):
+    start, execute = server
+    with start(mcp="read-write") as sim, rust_client(sim)() as admin:
+        sign_in(admin)
+        execute(REPOSITORY.format("false"))
+        sim.files = {"a.rs": "one\ntwo\nthree\n"}
+        assert admin.post(API, json={}).status_code == 200
+        answer(
+            sim.call(),
+            finding("a.rs", "Panics"),
+            finding("a.rs", "Leaks", 2, quote="two"),
+            finding("a.rs", "Injection", 3, category="security", quote="three"),
+        )
+        last = ended(admin)
+        number = {f["title"]: f["number"] for f in last["findings"]}
+
+        def change(path, *titles, **more):
+            chosen = {"analysis": last["id"], "findings": [number.get(t, 99) for t in titles]}
+            return admin.post(f"{API}/{path}", json=chosen | more)
+
+        def states():
+            found = admin.get(API).json()["findings"]
+            return {f["title"]: (f["closed"], f["reason"]) for f in found}
+
+        # Also one that must not become an issue.
+        both = change("close", "Leaks", "Injection", state="dismissed", reason=" Checked in `b` ")
+        assert both.json() == {"changed": 2, "error": None}
+        dismissed = ("dismissed", "Checked in `b`")
+        assert states() == {"Panics": ("", ""), "Leaks": dismissed, "Injection": dismissed}
+        refused = change("issues", "Leaks").json()
+        assert refused["opened"] == 0 and "Closed" in refused["error"] and sim.writes == []
+        assert change("close", "Leaks", state="open", reason="x").json()["changed"] == 1
+        assert states()["Leaks"] == ("", "")
+        assert change("close", "Leaks", state="odd").status_code == 422
+        assert change("close", state="fixed").status_code == 400
+        other = "/api/repos/demo/gone/analysis/close"
+        body = {"analysis": last["id"], "findings": [0], "state": "fixed"}
+        assert admin.post(other, json=body).status_code == 404
+
+        # An agent does the same, and what has an issue stays as it is.
+        ask = agent(sim, admin, "read-write")
+        chosen = {"analysis": last["id"], "findings": [number["Panics"]]}
+        assert ask("open_issues", **chosen) == {"opened": 1, "error": None}
+        assert len(sim.writes) == 1
+        chosen["findings"] += [number["Leaks"], 99]
+        closed = ask("close_findings", **chosen, state="fixed", reason="#7")
+        assert closed["changed"] == 1 and "have an issue" in closed["error"]
+        assert states()["Panics"] == ("", "") and states()["Leaks"] == ("fixed", "#7")
+        assert "Unknown tool" in agent(sim, admin)("close_findings", **chosen, state="fixed")
 
 
 def test_analysis_keeps_what_it_found(server):
@@ -287,6 +338,7 @@ def test_only_admins_analyze(serve, database, pages):  # noqa: F811
                 ("POST", API),
                 ("DELETE", API),
                 ("POST", f"{API}/issues"),
+                ("POST", f"{API}/close"),
             ]:
                 body = {"analysis": 1, "findings": [1]} if method == "POST" else None
                 assert ann.request(method, path, json=body).status_code == 403, path

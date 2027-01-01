@@ -116,6 +116,11 @@ pub(crate) async fn create(
         let Body(body) = body?;
         return analysis::issues(&app, owner, repo, parse(body)?).await;
     }
+    if let Some((owner, repo)) = under(&path, "/analysis/close") {
+        admin(&user)?;
+        let Body(body) = body?;
+        return analysis::close(&app, owner, repo, parse(body)?).await;
+    }
     let Some((owner, repo)) = indexing::split(&path) else {
         return Err(missing().await);
     };

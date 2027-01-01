@@ -282,6 +282,11 @@ impl Store {
                 "finding details",
                 include_str!("../migrations/0009_finding_details.sql"),
             ),
+            (
+                10,
+                "closed findings",
+                include_str!("../migrations/0010_closed_findings.sql"),
+            ),
         ];
         let migrations = migrations.map(|(version, name, sql)| {
             let sql = sql.into_sql_str();
