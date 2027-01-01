@@ -1851,8 +1851,6 @@ def test_reads_replies_that_do_not_mention_it(serve):
         says("bot", ("other", "Automated", "Bot"))
         says("blocked", ("troll", "It is fine", user))
         sim.webhook(1)
-        for _ in names + ignored:
-            sim.call().reply(verdicts())
         answers = {
             "owner": "ACCEPTED: `two` checks it, @dev.",
             "guest": "ACCEPTED: `one` checks it.",
@@ -1866,7 +1864,11 @@ def test_reads_replies_that_do_not_mention_it(serve):
             assert "price + quantity" in text
             (name,) = [name for name in names if f"private {name}" in text]
             call.reply(json.dumps({"comments": [], "summary": answers.pop(name)}))
-        assert sim.resolved == []
+        # Only then is the code checked, or that could close a wrong finding as fixed.
+        for _ in names + ignored:
+            call = sim.call()
+            assert sim.resolved == ["owner"]
+            call.reply(verdicts())
         sim.call().reply('{"comments":[]}')
         assert sim.result()["result"]["status"] == "completed"
         assert sim.resolved == ["owner"]
