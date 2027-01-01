@@ -402,28 +402,43 @@ impl Store {
             .map_err(failed)
     }
 
-    /// Change the issue of a finding. False if it was not `from`.
+    /// Change the issue of a finding. False if it was not `from`, or is closed and has
+    /// none. An issue tracks the finding from then on, even if it was closed meanwhile.
     async fn mark(&self, repo: &str, id: (i64, i64), from: &str, to: &str) -> Result<bool> {
         let (owner, repo) = self.analyzed(repo)?;
         let query = self.pool.query(
-            "UPDATE analysis_findings SET issue=$6 \
-             WHERE owner=$1 AND repo=$2 AND analysis=$3 AND number=$4 AND issue=$5",
+            "UPDATE analysis_findings SET issue=$6, \
+             closed=CASE WHEN $6 LIKE 'http%' THEN '' ELSE closed END, \
+             reason=CASE WHEN $6 LIKE 'http%' THEN '' ELSE reason END \
+             WHERE owner=$1 AND repo=$2 AND analysis=$3 AND number=$4 AND issue=$5 \
+             AND (issue<>'' OR closed='')",
         );
         let query = query.bind(owner).bind(repo).bind(id.0).bind(id.1);
         let changed = query.bind(from).bind(to).execute().await;
         Ok(changed.map_err(failed)? > 0)
     }
 
-    /// Close or reopen a finding. False if it does not exist or has an issue.
-    async fn close(&self, repo: &str, id: (i64, i64), state: &str, reason: &str) -> Result<bool> {
+    /// Close or reopen findings. Returns how many, without those that do not exist or
+    /// have an issue.
+    async fn close(&self, repo: &str, on: &Closed, state: &str, reason: &str) -> Result<usize> {
         let (owner, repo) = self.analyzed(repo)?;
-        let query = self.pool.query(
-            "UPDATE analysis_findings SET closed=$5, reason=$6 WHERE owner=$1 AND repo=$2 \
-             AND analysis=$3 AND number=$4 AND issue NOT LIKE 'http%'",
-        );
-        let query = query.bind(owner).bind(repo).bind(id.0).bind(id.1);
-        let changed = query.bind(state).bind(text(reason)).execute().await;
-        Ok(changed.map_err(failed)? > 0)
+        let mut tx = self.pool.begin().await.map_err(failed)?;
+        let mut changed = 0;
+        for number in &on.findings {
+            let query = tx.query(
+                "UPDATE analysis_findings SET closed=$5, reason=$6 WHERE owner=$1 AND repo=$2 \
+                 AND analysis=$3 AND number=$4 AND issue NOT LIKE 'http%'",
+            );
+            let query = query
+                .bind(&owner)
+                .bind(repo)
+                .bind(on.analysis)
+                .bind(*number);
+            let done = query.bind(state).bind(text(reason)).execute().await;
+            changed += usize::from(done.map_err(failed)? > 0);
+        }
+        tx.commit().await.map_err(failed)?;
+        Ok(changed)
     }
 
     /// The installation that can read it, or None if it is not registered.
@@ -677,15 +692,9 @@ pub(crate) async fn close(app: &App, owner: &str, repo: &str, on: Closed) -> Rep
         State::Open => ("", ""),
     };
     let name = format!("{owner}/{repo}");
-    let (mut changed, mut error) = (0, None);
-    for number in on.findings {
-        let id = (on.analysis, number);
-        if store.close(&name, id, state, reason).await? {
-            changed += 1;
-        } else {
-            error = Some("Some findings do not exist or have an issue");
-        }
-    }
+    let changed = store.close(&name, &on, state, reason).await?;
+    let error = "Some findings do not exist or have an issue";
+    let error = (changed < on.findings.len()).then_some(error);
     Ok(Json(json!({"changed":changed,"error":error})).into_response())
 }
 

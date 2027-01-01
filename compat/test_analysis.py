@@ -261,6 +261,20 @@ def test_findings_are_closed(server):
         assert states()["Panics"] == ("", "") and states()["Leaks"] == ("fixed", "#7")
         assert "Unknown tool" in agent(sim, admin)("close_findings", **chosen, state="fixed")
 
+        # Closed while its issue is opened: the issue wins. Without one, it can be reopened.
+        sim.private = True
+        for title, status, state in (
+            ("Injection", 502, ("dismissed", "")),
+            ("Leaks", 201, ("", "")),
+        ):
+            change("close", title, state="open")
+            sim.issue_status = status
+            sim.while_opening = lambda title=title: change("close", title, state="dismissed")
+            change("issues", title)
+            assert states()[title] == state
+        assert change("close", "Injection", state="open").json()["changed"] == 1
+        assert states()["Injection"] == ("", "")
+
 
 def test_analysis_keeps_what_it_found(server):
     start, execute = server
