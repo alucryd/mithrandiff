@@ -201,6 +201,7 @@ def test_servers_can_start_together(mithrandiff, tmp_path, python):
             (7, True),
             (8, True),
             (9, True),
+            (10, True),
         ]
 
 

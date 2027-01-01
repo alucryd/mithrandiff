@@ -88,7 +88,7 @@ def test_an_older_database_is_updated(mithrandiff, tmp_path):
         assert db.execute("SELECT content, technologies FROM rules").fetchall() == [("Kept", "")]
         assert db.execute("SELECT exclude_patterns, technologies FROM repos").fetchall() == []
         assert db.execute("SELECT details FROM review_comments").fetchall() == []
-        assert db.execute("PRAGMA user_version").fetchone() == (4,)
+        assert db.execute("PRAGMA user_version").fetchone() == (5,)
 
 
 def test_python_sqlite_import(mithrandiff, tmp_path, serve, pages):  # noqa: F811

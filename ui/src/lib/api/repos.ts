@@ -140,4 +140,16 @@ export const reposApi = {
       `/api/repos/${owner}/${repo}/analysis/issues`,
       { analysis, findings }
     ),
+
+  closeFindings: (
+    owner: string,
+    repo: string,
+    analysis: number,
+    findings: number[],
+    state: "fixed" | "dismissed" | "open"
+  ) =>
+    postJson<{ changed: number; error: string | null }>(
+      `/api/repos/${owner}/${repo}/analysis/close`,
+      { analysis, findings, state }
+    ),
 }

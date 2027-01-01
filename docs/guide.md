@@ -606,6 +606,8 @@ admins, looks for problems in the code that is already there.
    the passes, rules, technologies and self-check of reviews. Findings show up after each batch
    and stay if you cancel or the server stops. An analysis does not continue after that.
 3. Choose the findings to **open issues** for. Nothing is written to GitHub before.
+4. **Mark as fixed** or **Dismiss** the others. They move to **Show closed**, where you can
+   reopen them. A new analysis starts with an empty list and can find them again.
 
 - It covers the files the index would, so excluded files are left out, and the model cannot
   open them either. Unlike in reviews, that includes an excluded `AGENTS.md`. Files above `index.max_file_size` are only counted.
@@ -718,13 +720,13 @@ target/release/mithrandiff serve --config /path/to/mithrandiff.yaml
 ## Connect coding agents over MCP
 
 `--mcp read-only` or `MITHRANDIFF_MCP=read-only` serves the same tools as Python at `/mcp`,
-`list_vulnerabilities`, `list_findings` and `get_analysis`.
+`list_vulnerabilities`, `list_findings` and those for an [analysis](#analyze-existing-code).
 It uses the same database as the dashboard and works without the dashboard pages.
 
 - Send `Authorization: Bearer <key>` with a key from either dashboard's **MCP API
   keys** page. The [main README](https://github.com/alucryd/mithrandiff/blob/98a1749d52a60b251a64c92b5cc783a117293a30/README.md#mcp-for-coding-agents) shows how to set
   up a client.
-- `read-write` adds the tools that change learnings, settings and models. They need an
+- `read-write` adds the tools that change learnings, settings, models and the findings of an analysis. They need an
   admin's read-write key, and write to the database even without `--publish`.
 - Behind HTTPS, have the proxy keep `Host` and set `X-Forwarded-Proto`. Only clients
   that send an `Origin` header need this.
@@ -739,7 +741,9 @@ It uses the same database as the dashboard and works without the dashboard pages
   request is merged without that, so an ignored one counts as accepted too.
 - `get_analysis` shows the last [analysis](#analyze-existing-code) of a repository and its
   findings, also while it runs, so that an agent can check them against the code. It needs an
-  admin's key and includes the security findings that stay in the dashboard.
+  admin's key and includes the security findings that stay in the dashboard. With `read-write`,
+  `close_findings` marks findings as fixed or dismissed, with a reason, and `open_issues` opens
+  issues for them, with the limits of the dashboard.
 - `list_review_logs` shows no hops for reviews made by Rust, because it does not
   record them. `steps` has the time, tokens and model of each part of a review.
 

@@ -242,6 +242,7 @@ class Services(BaseHTTPRequestHandler):
         sim.writes.append((self.path, body, self.headers.get("Authorization")))
         if self.path.endswith("/issues"):
             url = f"https://github.com/demo/repo/issues/{len(sim.writes)}"
+            sim.while_opening()
             return self.send(sim.issue_status, {"html_url": url})
         if self.path.startswith("/api/v1/repos/") and "/statuses/" in self.path:
             return self.send(201, {})
@@ -367,6 +368,7 @@ class Simulation:
         self.files = {}
         self.truncated = False
         self.has_issues, self.issue_status = True, 201
+        self.while_opening = lambda: None
         self.base = None
         self.since, self.since_status = "diverged", 200
         self.checks, self.checks_status = [], 200

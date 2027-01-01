@@ -11,7 +11,7 @@ use std::{
 };
 
 /// Of the tables. Raise it together with `migrate`.
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 
 fn directory() -> Option<PathBuf> {
     std::env::var_os("MITHRANDIFF_INDEX_DIR")
@@ -115,6 +115,14 @@ pub async fn migrate(pool: &SqlitePool) -> Result<()> {
         for sql in [
             include_str!("../migrations/0009_finding_details.sql"),
             "PRAGMA user_version=4",
+        ] {
+            sqlx::raw_sql(sql).execute(&mut *tx).await.map_err(failed)?;
+        }
+    }
+    if version < 5 {
+        for sql in [
+            include_str!("../migrations/0010_closed_findings.sql"),
+            "PRAGMA user_version=5",
         ] {
             sqlx::raw_sql(sql).execute(&mut *tx).await.map_err(failed)?;
         }

@@ -38,6 +38,8 @@ const FINDINGS: usize = 20;
 const FAILURES: usize = 3;
 /// Issues opened at once, as GitHub limits how fast one may write.
 const ISSUES: usize = 50;
+/// Findings closed at once.
+const CLOSING: usize = 500;
 const OPENING: &str = "opening";
 
 const TASK: &str = "This is not a pull request. The diff shows whole files of the default branch \
@@ -400,16 +402,43 @@ impl Store {
             .map_err(failed)
     }
 
-    /// Change the issue of a finding. False if it was not `from`.
+    /// Change the issue of a finding. False if it was not `from`, or is closed and has
+    /// none. An issue tracks the finding from then on, even if it was closed meanwhile.
     async fn mark(&self, repo: &str, id: (i64, i64), from: &str, to: &str) -> Result<bool> {
         let (owner, repo) = self.analyzed(repo)?;
         let query = self.pool.query(
-            "UPDATE analysis_findings SET issue=$6 \
-             WHERE owner=$1 AND repo=$2 AND analysis=$3 AND number=$4 AND issue=$5",
+            "UPDATE analysis_findings SET issue=$6, \
+             closed=CASE WHEN $6 LIKE 'http%' THEN '' ELSE closed END, \
+             reason=CASE WHEN $6 LIKE 'http%' THEN '' ELSE reason END \
+             WHERE owner=$1 AND repo=$2 AND analysis=$3 AND number=$4 AND issue=$5 \
+             AND (issue<>'' OR closed='')",
         );
         let query = query.bind(owner).bind(repo).bind(id.0).bind(id.1);
         let changed = query.bind(from).bind(to).execute().await;
         Ok(changed.map_err(failed)? > 0)
+    }
+
+    /// Close or reopen findings. Returns how many, without those that do not exist or
+    /// have an issue.
+    async fn close(&self, repo: &str, on: &Closed, state: &str, reason: &str) -> Result<usize> {
+        let (owner, repo) = self.analyzed(repo)?;
+        let mut tx = self.pool.begin().await.map_err(failed)?;
+        let mut changed = 0;
+        for number in &on.findings {
+            let query = tx.query(
+                "UPDATE analysis_findings SET closed=$5, reason=$6 WHERE owner=$1 AND repo=$2 \
+                 AND analysis=$3 AND number=$4 AND issue NOT LIKE 'http%'",
+            );
+            let query = query
+                .bind(&owner)
+                .bind(repo)
+                .bind(on.analysis)
+                .bind(*number);
+            let done = query.bind(state).bind(text(reason)).execute().await;
+            changed += usize::from(done.map_err(failed)? > 0);
+        }
+        tx.commit().await.map_err(failed)?;
+        Ok(changed)
     }
 
     /// The installation that can read it, or None if it is not registered.
@@ -580,8 +609,8 @@ pub(crate) async fn last(app: &App, owner: &str, repo: &str) -> Reply {
     let status = if lost { "interrupted" } else { &status };
     let query = store
         .pool
-        .query_as::<(i64, i64, String, String)>(
-            "SELECT analysis, number, finding, issue FROM analysis_findings \
+        .query_as::<(i64, i64, String, String, String, String)>(
+            "SELECT analysis, number, finding, issue, closed, reason FROM analysis_findings \
              WHERE owner=$1 AND repo=$2 AND (analysis=$3 OR issue<>'') ORDER BY analysis, number",
         )
         .bind(&key)
@@ -593,8 +622,11 @@ pub(crate) async fn last(app: &App, owner: &str, repo: &str) -> Reply {
     );
     let private = private.bind(store.platform.as_str()).bind(owner).bind(repo);
     let private = read(private.fetch_optional()).await?.flatten() == Some(true);
-    let rows = rows.into_iter().map(|(analysis, number, finding, issue)| {
-        let finding: Value = serde_json::from_str(&finding).unwrap_or_default();
+    let rows = rows.into_iter().map(|row| {
+        let (analysis, number, finding, issue, closed, reason) = row;
+        let mut finding: Value = serde_json::from_str(&finding).unwrap_or_default();
+        finding["closed"] = json!(closed);
+        finding["reason"] = json!(reason);
         (analysis, number, finding, issue)
     });
     let (own, earlier): (Vec<_>, Vec<_>) = rows.partition(|row| row.0 == id);
@@ -624,6 +656,46 @@ pub(crate) async fn last(app: &App, owner: &str, repo: &str) -> Reply {
 pub(crate) struct Chosen {
     analysis: i64,
     findings: Vec<i64>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    Fixed,
+    Dismissed,
+    Open,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Closed {
+    analysis: i64,
+    findings: Vec<i64>,
+    state: State,
+    #[serde(default)]
+    reason: String,
+}
+
+/// Close these findings, or open them again.
+pub(crate) async fn close(app: &App, owner: &str, repo: &str, on: Closed) -> Reply {
+    let store = store(app)?;
+    if store.installation(owner, repo).await?.is_none() {
+        return not_found(format!("Repo {owner}/{repo} not found"));
+    }
+    if on.findings.is_empty() || on.findings.len() > CLOSING {
+        let reason = format!("Choose from 1 to {CLOSING} findings");
+        return refuse(StatusCode::BAD_REQUEST, reason);
+    }
+    let reason: String = on.reason.trim().chars().take(1000).collect();
+    let (state, reason) = match on.state {
+        State::Fixed => ("fixed", &*reason),
+        State::Dismissed => ("dismissed", &*reason),
+        State::Open => ("", ""),
+    };
+    let name = format!("{owner}/{repo}");
+    let changed = store.close(&name, &on, state, reason).await?;
+    let error = "Some findings do not exist or have an issue";
+    let error = (changed < on.findings.len()).then_some(error);
+    Ok(Json(json!({"changed":changed,"error":error})).into_response())
 }
 
 /// Open an issue for each of these findings.
@@ -662,8 +734,8 @@ async fn open(
     for number in chosen.findings {
         let query = store
             .pool
-            .query_as::<(String, String)>(
-                "SELECT f.finding, a.sha FROM analysis_findings f JOIN analyses a \
+            .query_as::<(String, String, String)>(
+                "SELECT f.finding, a.sha, f.closed FROM analysis_findings f JOIN analyses a \
                  ON a.owner=f.owner AND a.repo=f.repo AND a.id=f.analysis \
                  WHERE f.owner=$1 AND f.repo=$2 AND f.analysis=$3 AND f.number=$4",
             )
@@ -671,10 +743,14 @@ async fn open(
             .bind(name)
             .bind(chosen.analysis)
             .bind(number);
-        let Some((finding, sha)) = query.fetch_optional().await.map_err(failed)? else {
+        let Some((finding, sha, closed)) = query.fetch_optional().await.map_err(failed)? else {
             skipped = Some("A finding no longer exists");
             continue;
         };
+        if !closed.is_empty() {
+            skipped = Some("Closed findings get no issue");
+            continue;
+        }
         let finding: Value = serde_json::from_str(&finding).map_err(|_| "damaged finding")?;
         // Anyone could read about it before it is fixed.
         if sensitive(&finding) && !home.private {

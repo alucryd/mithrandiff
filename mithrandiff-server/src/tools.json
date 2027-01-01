@@ -196,7 +196,7 @@
   },
   {
     "name": "get_analysis",
-    "description": "Show the last analysis of a repository's existing code and what it found (admin). A running one returns what it found so far. `done` of `files` were read at the commit `sha`, so the code may have changed since. A model wrote the findings and some are wrong, so check each against the code. `issue` is the address of the issue opened for a finding, `opening` if GitHub did not confirm it, and empty without one. `similar` is an issue from an earlier analysis that seems to be the same. Do not publish findings with `blocked` true: the repository may be public, and they can describe a vulnerability that is not fixed. `total` counts all findings. Continue with a higher `offset` until you have them, and start over if `id` changes.",
+    "description": "Show the last analysis of a repository's existing code and what it found (admin). A running one returns what it found so far. `done` of `files` were read at the commit `sha`, so the code may have changed since. A model wrote the findings and some are wrong, so check each against the code. `issue` is the address of the issue opened for a finding, `opening` if GitHub did not confirm it, and empty without one. `closed` is `fixed` or `dismissed`, or empty while the finding is open, and `reason` says why. `similar` is an issue from an earlier analysis that seems to be the same. Do not publish findings with `blocked` true: the repository may be public, and they can describe a vulnerability that is not fixed. `total` counts all findings. Continue with a higher `offset` until you have them, and start over if `id` changes.",
     "inputSchema": {
       "properties": {
         "owner": {
@@ -543,6 +543,121 @@
     "outputSchema": {
       "additionalProperties": true,
       "title": "create_learningDictOutput",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "open_issues",
+    "description": "Open one issue for each of these findings of an analysis, on GitHub or wherever the repository is (admin). Everyone who can read the repository sees them. Check each finding against the code first. Security findings of a public repository, closed findings and those with an issue get none. `opened` counts the new issues and `error` says why there are not more.",
+    "inputSchema": {
+      "properties": {
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "repo": {
+          "title": "Repo",
+          "type": "string"
+        },
+        "analysis": {
+          "description": "The `id` from get_analysis.",
+          "title": "Analysis",
+          "type": "integer"
+        },
+        "findings": {
+          "description": "Their `number` from get_analysis.",
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Findings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "owner",
+        "repo",
+        "analysis",
+        "findings"
+      ],
+      "title": "open_issuesArguments",
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "title": "open_issuesDictOutput",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "close_findings",
+    "description": "Close findings of an analysis, or open them again (admin). Use `fixed` once the fix is merged, and `dismissed` if the finding is wrong, a duplicate or not worth a fix. Findings with an issue are left alone, as the issue tracks them. `changed` counts the others.",
+    "inputSchema": {
+      "properties": {
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "repo": {
+          "title": "Repo",
+          "type": "string"
+        },
+        "analysis": {
+          "description": "The `id` from get_analysis.",
+          "title": "Analysis",
+          "type": "integer"
+        },
+        "findings": {
+          "description": "Their `number` from get_analysis.",
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 500,
+          "minItems": 1,
+          "title": "Findings",
+          "type": "array"
+        },
+        "state": {
+          "enum": [
+            "fixed",
+            "dismissed",
+            "open"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "reason": {
+          "default": "",
+          "description": "Why, for the people who look at it later, such as the code that proves it wrong or the pull request that fixes it. One for all of `findings`.",
+          "maxLength": 1000,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner",
+        "repo",
+        "analysis",
+        "findings",
+        "state"
+      ],
+      "title": "close_findingsArguments",
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "title": "close_findingsDictOutput",
       "type": "object"
     },
     "annotations": {
