@@ -26,7 +26,8 @@ use std::{
 use tokio::sync::{Mutex, mpsc};
 use tower::ServiceExt;
 
-/// Python's list, `list_vulnerabilities` and `list_findings`. `test_dashboard.py` compares them.
+/// Python's list, `list_vulnerabilities`, `list_findings` and `get_analysis`.
+/// `test_dashboard.py` compares them.
 static TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("tools.json")).expect("valid embedded tools")
 });
@@ -162,6 +163,14 @@ enum Tool {
         repo: String,
         #[serde(default = "twenty")]
         reviews: u32,
+    },
+    GetAnalysis {
+        owner: String,
+        repo: String,
+        #[serde(default)]
+        offset: u32,
+        #[serde(default = "twenty")]
+        limit: u32,
     },
     ListVulnerabilities {
         owner: Option<String>,
@@ -409,6 +418,27 @@ impl Caller<'_> {
                 url.query_pairs_mut()
                     .append_pair("limit", &reviews.to_string());
                 self.get(url).await
+            }
+            Tool::GetAnalysis {
+                owner,
+                repo,
+                offset,
+                limit,
+            } => {
+                within("limit", limit, 1..=200)?;
+                let url = path("/api/repos", &owner, &repo, &["analysis"])?;
+                let mut last = self.get(url).await?;
+                let Some(findings) = last["findings"].as_array_mut() else {
+                    return Err(
+                        "This repository has no analysis yet. An admin starts one in the dashboard"
+                            .into(),
+                    );
+                };
+                let total = findings.len();
+                findings.drain(..total.min(offset as usize));
+                findings.truncate(limit as usize);
+                last["total"] = json!(total);
+                Ok(last)
             }
             Tool::ListVulnerabilities {
                 owner,

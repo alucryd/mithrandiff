@@ -1364,7 +1364,7 @@ def test_mcp_answers_like_python(mithrandiff, serve, history, clean, pages, monk
 
         listed = (await session.list_tools()).tools
         # Python does not have these.
-        ours = ("list_vulnerabilities", "list_findings")
+        ours = ("list_vulnerabilities", "list_findings", "get_analysis")
         listed = [tool for tool in listed if tool.name not in ours]
         for tool in listed:
             if tool.name == "review_learning":  # Rejected and off are the same here.

@@ -4,6 +4,7 @@ import json
 import sqlite3
 import time
 
+import httpx
 import pytest
 
 from conftest import upgrade
@@ -160,6 +161,56 @@ def test_analysis_and_issues(server):
         assert similar == {"src/a.rs": "https://github.com/demo/repo/issues/1", "docs/d.rs": None}
 
 
+def agent(sim, client):
+    """Call `get_analysis` with a key of whoever is signed in."""
+    new = {"name": "a", "current_password": PASSWORD, "access": "read-only"}
+    key = client.post("/api/auth/mcp-keys", json=new).json()["key"]
+
+    def ask(**arguments):
+        call = {"name": "get_analysis", "arguments": {"owner": "demo", "repo": "repo"} | arguments}
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}
+        headers = {"Authorization": f"Bearer {key}"}
+        answer = httpx.post(f"http://{sim.host}/mcp", json=body, headers=headers).json()
+        result = answer["result"]
+        return result["content"][0]["text"] if result["isError"] else result["structuredContent"]
+
+    return ask
+
+
+def test_agents_can_read_an_analysis(server):
+    start, execute = server
+    with start(mcp="read-only") as sim, rust_client(sim)() as admin:
+        sign_in(admin)
+        execute(REPOSITORY.format("false"))
+        ask = agent(sim, admin)
+        assert "no analysis yet" in ask() and "404" in ask(repo="gone")
+        # Each is a batch of its own.
+        sim.files = {f"{name}.rs": "one\n" + "x = 1\n" * 13_000 for name in "ab"}
+        assert admin.post(API, json={}).status_code == 200
+        answer(
+            sim.call(),
+            finding("a.rs", "Panics"),
+            finding("a.rs", "Injection", 2, category="security", quote="x = 1"),
+        )
+        waiting = sim.call()
+        # While it runs, the same as the dashboard shows.
+        last = ask()
+        assert (last["status"], last["done"], last["total"]) == ("running", 1, 2)
+        assert last == {**admin.get(API).json(), "total": 2}
+        assert [f["blocked"] for f in last["findings"]] == [False, True]
+        answer(waiting, finding("b.rs", "Leaks"))
+        ended(admin)
+
+        def titles(**arguments):
+            last = ask(**arguments)
+            assert last["total"] == 3
+            return [f["title"] for f in last["findings"]]
+
+        assert titles(limit=2) == ["Panics", "Injection"]
+        assert titles(limit=2, offset=2) == ["Leaks"] and titles(offset=9) == []
+        assert "from 1 to 200" in ask(limit=0)
+
+
 def test_analysis_keeps_what_it_found(server):
     start, execute = server
     with start() as sim, rust_client(sim)() as admin:
@@ -226,8 +277,10 @@ def test_only_admins_analyze(serve, database, pages):  # noqa: F811
     app.register_repo("demo", "repo", 17)
     app.create_user("ann", PASSWORD)
     try:
-        with serve(database=url, pages=pages, publish=True) as sim, rust_client(sim)() as ann:
+        options = {"database": url, "pages": pages, "publish": True, "mcp": "read-only"}
+        with serve(**options) as sim, rust_client(sim)() as ann:
             sign_in(ann, "ann")
+            assert "403" in agent(sim, ann)()
             for method, path in [
                 ("GET", API),
                 ("GET", f"{API}-estimate"),
