@@ -448,7 +448,11 @@ pub(super) fn finding(package: &Package, advisories: &[Value]) -> Option<Comment
             count - MAX_ADVISORIES
         );
     }
-    if let Some(fixed) = advisories.iter().map(fixes).find(|f| !f.is_empty()) {
+    // If they differ, one fix leaves others open. The list names them all.
+    let mut known = advisories.iter().map(fixes).filter(|f| !f.is_empty());
+    if let Some(fixed) = known.next()
+        && known.all(|other| other == fixed)
+    {
         body += &format!("\n\nUpgrade to {} or later.", fixed.join(", "));
     }
     (count > 0).then(|| Comment {
@@ -473,4 +477,32 @@ pub(super) fn finding(package: &Package, advisories: &[Value]) -> Option<Comment
         found_by: "scan",
         self_check: String::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_names_an_upgrade_that_fixes_everything() {
+        let package = Package {
+            ecosystem: "npm",
+            name: "left".into(),
+            version: "1.0.0".into(),
+            path: "package.json".into(),
+            line: 1,
+            range: false,
+        };
+        let advisory = |fixed: &str| serde_json::json!({"id":"A","affected":[{"ranges":[{"events":[{"fixed":fixed}]}]}]});
+        for (fixes, advice) in [
+            (&["1.0.1"][..], true),
+            (&["1.0.1", "1.0.1"], true),
+            (&["1.0.1", "2.0.0"], false),
+        ] {
+            let advisories: Vec<_> = fixes.iter().map(|f| advisory(f)).collect();
+            let body = finding(&package, &advisories).unwrap().body;
+            assert_eq!(body.contains("Upgrade to 1.0.1"), advice, "{fixes:?}");
+            assert!(body.contains("fixed in 1.0.1"));
+        }
+    }
 }

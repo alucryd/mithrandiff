@@ -372,6 +372,21 @@ async fn add_custom(
 ) -> Reply {
     admin(&user)?;
     let store = store(&app)?;
+    // Adding a link again changes its reason, as with the overrides.
+    let known = store
+        .pool
+        .query_scalar::<Value>(sql!(
+            "UPDATE custom_edges AS c SET reason=$3 WHERE source_repo=$1 AND target_repo=$2 \
+         RETURNING ",
+            object,
+            custom_fields!()
+        ))
+        .bind(text(&link.source_repo))
+        .bind(text(&link.target_repo))
+        .bind(text(&link.reason));
+    if let Some(known) = read(known.fetch_optional()).await? {
+        return Ok(Json(known).into_response());
+    }
     let row = store
         .pool
         .query_scalar::<Value>(sql!(

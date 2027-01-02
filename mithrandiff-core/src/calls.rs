@@ -646,6 +646,10 @@ fn rust(file: &Source, crates: &Crates) -> Option<Found> {
                 test |= code.text(item).replace(' ', "") == "#[cfg(test)]";
                 continue;
             }
+            // It can stand between the attribute and its item.
+            if matches!(kind, "line_comment" | "block_comment") {
+                continue;
+            }
             if std::mem::take(&mut test) {
                 continue;
             }
@@ -847,6 +851,8 @@ mod tests {
                 }
             }
             #[cfg(test)]
+            // A comment.
+            /* Another. */
             mod tests { use super::*; fn t() { crate::no::no(); } }
         "#;
         assert_eq!(

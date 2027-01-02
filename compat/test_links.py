@@ -201,6 +201,13 @@ def test_only_admins_edit_links(org, both):
     for method, path, body in (edits[1], edits[3]):
         assert same(method, path, **body) == (200, {"ok": True})
     assert [e["kind"] for e in same("GET", URL)[1]["edges"]] == ["external_ref"]
+    # Unlike in Python, adding a link again only changes its reason.
+    first, again = (
+        both("POST", f"{URL}/custom", json=custom | {"reason": reason})[0][1]
+        for reason in ("old", "new")
+    )
+    assert again["id"] == first["id"] and again["reason"] == "new"
+    assert len(both("GET", f"{URL}/custom")[0][1]) == 1
 
 
 def test_blast_radius_matches_python(org, both):

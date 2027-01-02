@@ -33,6 +33,15 @@ fn package(kind: &'static str, name: &str, version: &str, dev: bool) -> Package 
     }
 }
 
+/// An address instead of a version, as in `name @ https://...`, can hold private names.
+fn pip(name: &str, version: &str, dev: bool) -> Package {
+    let address = version.starts_with('@');
+    Package {
+        scan: !address,
+        ..package("pip", name, if address { "" } else { version }, dev)
+    }
+}
+
 /// Name to version, in sections that may be for development.
 fn declared(data: &Value, kind: &'static str, sections: &[(&str, bool)]) -> Vec<Package> {
     sections
@@ -67,7 +76,9 @@ fn requirements(path: &str, content: &str) -> Vec<Package> {
     static SPEC: LazyLock<Regex> =
         LazyLock::new(|| regex(r"^([A-Za-z0-9][A-Za-z0-9\-_.]*)\s*([=<>!~]=?|===)?\s*([^;#\s]*)"));
     let path = path.to_lowercase();
-    let dev = path.contains("dev") || path.contains("test");
+    let dev = path
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| ["dev", "develop", "development", "test", "tests", "testing"].contains(&word));
     content
         .lines()
         .map(str::trim)
@@ -80,7 +91,7 @@ fn requirements(path: &str, content: &str) -> Vec<Package> {
                 "" => String::new(),
                 version => format!("{operator}{version}"),
             };
-            Some(package("pip", &found[1], &version, dev))
+            Some(pip(&found[1], &version, dev))
         })
         .collect()
 }
@@ -97,7 +108,7 @@ fn pyproject(data: &Value) -> Vec<Package> {
         found.extend(
             specs
                 .filter_map(|spec| python(spec.as_str()?))
-                .map(|p| package("pip", &p.name, &p.requirement, dev)),
+                .map(|p| pip(&p.name, &p.requirement, dev)),
         );
     }
     let poetry = &data["tool"]["poetry"];
@@ -309,4 +320,28 @@ pub fn packages(path: &str, content: &str) -> Vec<Package> {
     }
     kept.reverse();
     kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requirements_know_addresses_and_development_files() {
+        let text = "a @ https://corp.test/a.whl\nb==1.0\n";
+        let found = packages("devops/requirements.txt", text);
+        let found: Vec<_> = found.iter().map(|p| (&*p.version, p.scan, p.dev)).collect();
+        assert_eq!(found, [("", false, false), ("==1.0", true, false)]);
+        for (path, dev) in [
+            ("latest/requirements.txt", false),
+            ("tests/requirements.txt", true),
+            ("requirements-dev.txt", true),
+            ("requirements_test.txt", true),
+        ] {
+            assert_eq!(packages(path, "b==1.0")[0].dev, dev, "{path}");
+        }
+        let text = "[project]\ndependencies = ['a @ git+https://corp.test/a']";
+        let found = packages("pyproject.toml", text);
+        assert_eq!((&*found[0].version, found[0].scan), ("", false));
+    }
 }

@@ -279,8 +279,8 @@ pub fn folders(
             files: files.len(),
             described: files
                 .iter()
-                .take(30)
                 .filter(|(_, summary)| !summary.is_empty())
+                .take(30)
                 .map(|(path, summary)| {
                     let name = path.rsplit('/').next().unwrap_or(path);
                     format!("- {name}: {summary}")
@@ -439,6 +439,16 @@ mod tests {
         let scope = Scope::new(&["old/*".into()]).unwrap();
         assert!(scope.contains("src/main/resources/map.dwl"));
         assert!(!scope.contains("old/map.dwl"));
+    }
+
+    #[test]
+    fn files_without_a_summary_do_not_hide_the_others() {
+        let mut files: BTreeMap<_, _> = (0..40)
+            .map(|n| (format!("a/{n:02}.rs"), String::new()))
+            .collect();
+        files.insert("a/last.rs".into(), "Adds totals".into());
+        let found = folders(&files, None);
+        assert_eq!(found[0][0].described, ["- last.rs: Adds totals"]);
     }
 
     #[test]

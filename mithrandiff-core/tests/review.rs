@@ -277,6 +277,8 @@ fn security_pass_reads_relevant_files_after_the_review() {
     let plan = paths(&[
         "README.md",
         "api/login_test.py",
+        "tests/login.rs",
+        "api/test_login.py",
         "web/dist/x.js",
         "api/login.py",
     ]);

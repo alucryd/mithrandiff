@@ -557,7 +557,8 @@ after its manifests changed. The dashboard's vulnerability pages show the result
   `MITHRANDIFF_VULN_POLL_INTERVAL=0` to turn scans off, or to another number of seconds.
   `review.osv_scan` only controls [the lookup in reviews](#vulnerability-lookup).
 - The version in a lockfile counts, not the range in the manifest. Without a lockfile, Mithrandiff
-  looks up the version in the range, which can report a vulnerability you do not have.
+  looks up the version in the range, which can report a vulnerability you do not have. An
+  exact version in a manifest also counts if the lockfile belongs to another folder.
 - Alerts disappear when the version is no longer used or OSV.dev no longer lists it. If a
   lookup fails, they stay and stderr says that the scan is incomplete.
 - Several lockfiles in one repository all count. Python reads one of them outside npm, so
