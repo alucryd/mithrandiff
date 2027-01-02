@@ -2,7 +2,10 @@
 
 import json
 import random
+import time
+from concurrent.futures import ThreadPoolExecutor
 
+import psycopg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -83,6 +86,7 @@ def both(serve, org, pages):  # noqa: F811
             return answers
 
         ask("GET", URL, "admin")
+        ask.rust = rust
         yield ask
 
 
@@ -201,6 +205,45 @@ def test_only_admins_edit_links(org, both):
     for method, path, body in (edits[1], edits[3]):
         assert same(method, path, **body) == (200, {"ok": True})
     assert [e["kind"] for e in same("GET", URL)[1]["edges"]] == ["external_ref"]
+    # Unlike in Python, adding a link again only changes its reason.
+    first, again = (
+        both("POST", f"{URL}/custom", json=custom | {"reason": reason})[0][1]
+        for reason in ("old", "new")
+    )
+    assert again["id"] == first["id"] and again["reason"] == "new"
+    assert len(both("GET", f"{URL}/custom")[0][1]) == 1
+
+
+def test_a_link_is_kept_once(org, both):
+    app = org[1]
+    link = {"source_repo": "acme/web", "target_repo": "acme/api", "reason": "new"}
+    insert = (
+        "INSERT INTO custom_edges (source_repo, target_repo, reason, created_at) "
+        "VALUES ('acme/web', 'acme/api', '{}', 1)"
+    )
+    for reason in ("old", "older"):
+        app._exec(insert.format(reason))
+
+    def kept():
+        return [row["reason"] for row in both("GET", f"{URL}/custom")[0][1]]
+
+    def add(_):
+        return rust.post(f"{URL}/custom", json=link).status_code
+
+    rust = both.rust
+    assert len(kept()) == 2
+    assert add(0) == 200 and kept() == ["new"]
+    app._exec("DELETE FROM custom_edges")
+    with ThreadPoolExecutor(8) as threads:
+        # Another request is adding the same link.
+        with psycopg.connect(org[0]) as other:
+            other.execute(insert.format("other"))
+            waiting = threads.submit(add, 0)
+            time.sleep(0.5)
+            assert not waiting.done()
+        assert waiting.result() == 200 and kept() == ["new"]
+        assert set(threads.map(add, range(40))) == {200}
+    assert kept() == ["new"]
 
 
 def test_blast_radius_matches_python(org, both):

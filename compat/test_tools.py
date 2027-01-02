@@ -437,6 +437,21 @@ def test_endpoint_without_tools(serve, status):  # noqa: F811
             assert sim.result()["result"]["findings"] == 1
 
 
+def test_fallback_without_tools(serve):  # noqa: F811
+    llm = {"fallback_model": "vendor/spare", "max_retries": 1}
+    with serve(llm=llm, review={"agentic_tools": True, "walkthrough": False}) as sim:
+        sim.expected_error = "reviews without tools"
+        sim.webhook(1)
+        sim.call().reply("", status=504)
+        call = sim.call()
+        assert call.body["model"] == "spare" and call.body["tools"]
+        refuse(call, "tool use is not supported", 404)
+        call = sim.call()
+        assert "tools" not in call.body
+        call.reply()
+        assert sim.result()["result"]["findings"] == 1
+
+
 def test_one_refused_conversation_does_not_end_tools(serve):  # noqa: F811
     """Some servers reject the invalid arguments the model itself wrote."""
     rules = {"agentic_tools": True, "walkthrough": False}

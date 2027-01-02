@@ -40,7 +40,7 @@ pub(crate) struct Texts {
     second_look: String,
     skip_extensions: Vec<String>,
     skip_folders: Vec<String>,
-    tests: Vec<String>,
+    pub(super) tests: Vec<String>,
     /// Words that say nothing about which file holds a match.
     common: Vec<String>,
 }
@@ -145,7 +145,9 @@ pub fn window(path: &str, content: &str, args: &Value) -> String {
         }
     }
     let end = first + shown.len() - 1;
-    let note = if end < last || long {
+    let note = if long && end == total {
+        format!("\n... [truncated: line {end} is too long to show in full]")
+    } else if end < last || long {
         format!(
             "\n... [truncated: window capped at line {end} of {total}; call read_file with start_line={} to continue]",
             end + 1
@@ -645,5 +647,18 @@ mod tests {
         let found = named.read(files, 2);
         assert!(found.starts_with("`a.rs` lines 2-4, `Open.open`:"));
         assert!(found.contains("x… [line cut]\n") && found.ends_with("[3 files were not read]"));
+    }
+
+    #[test]
+    fn a_cut_last_line_does_not_send_the_model_past_the_end() {
+        let long = "x".repeat(WINDOW + 1);
+        let shown = window(
+            "a",
+            &format!("one\n{long}"),
+            &serde_json::json!({"start_line":2}),
+        );
+        assert!(shown.contains("line 2 is too long") && !shown.contains("start_line"));
+        let shown = window("a", &format!("{long}\ntwo"), &serde_json::json!({}));
+        assert!(shown.contains("start_line=2"));
     }
 }

@@ -169,9 +169,13 @@ pub(super) fn code(
     count: impl Fn(&str) -> usize,
 ) -> Vec<Vec<File>> {
     let relevant = |file: &&File| {
-        let path = file.path.to_lowercase();
+        // With a slash, so that a folder at the root counts too.
+        let path = format!("/{}", file.path.to_lowercase());
+        let name = path.rsplit('/').next().unwrap_or_default();
         !DATA.security_skip.iter().any(|s| path.contains(s))
             && !DATA.security_tests.iter().any(|s| path.ends_with(s))
+            && !DATA.tools.tests.iter().any(|s| path.contains(s))
+            && !(name.starts_with("test_") && name.ends_with(".py"))
     };
     let mut kept: Vec<_> = files.iter().filter(relevant).cloned().collect();
     if kept.is_empty() && always {

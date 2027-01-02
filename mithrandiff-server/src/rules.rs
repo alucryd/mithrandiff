@@ -352,12 +352,16 @@ fn joined(technologies: &BTreeSet<String>) -> Checked<String> {
     Ok(names.join(","))
 }
 
+fn empty() -> Failure {
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    Failure(status, "detail", "The rule is empty".into())
+}
+
 impl Rule {
     /// The owner to store it under.
     async fn key(&self, store: &Store) -> Checked<String> {
         if self.title.trim().is_empty() && self.content.trim().is_empty() {
-            let status = StatusCode::UNPROCESSABLE_ENTITY;
-            return Err(Failure(status, "detail", "The rule is empty".into()));
+            return Err(empty());
         }
         if self.owner.is_empty() && self.repo.is_empty() {
             return Ok(String::new());
@@ -644,6 +648,9 @@ async fn post_learning(
         _ => {}
     }
     let Body(body) = body?;
+    if body.rule_text.trim().is_empty() {
+        return Err(empty());
+    }
     let Some((owner, repo)) = path.rsplit_once('/') else {
         return not_found(format!("Repo {path} not found"));
     };

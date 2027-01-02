@@ -378,8 +378,11 @@ pub fn symbols<'a>(source: &'a str, language: &str) -> Vec<Symbol<'a>> {
             continue;
         };
         let name = captures.name("name").map_or("", |m| m.as_str());
-        // Every Java method belongs to a type, so anything else is a statement.
-        if language == "java" && !inside && owner.is_empty() {
+        // Every Java method belongs to a type, so anything else is a statement. So is
+        // what starts with a keyword, such as `return total(x);`.
+        let word = lines[at].split_whitespace().next().unwrap_or_default();
+        let statement = ["return", "throw", "assert", "yield", "new", "else"].contains(&word);
+        if language == "java" && !inside && (owner.is_empty() || statement) {
             at += 1;
             continue;
         }
@@ -413,6 +416,14 @@ pub fn symbols<'a>(source: &'a str, language: &str) -> Vec<Symbol<'a>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn java_statements_are_no_methods() {
+        let source = "class Cart {\n  int total(int x) {\n    return sum(x);\n  }\n  return sum(x);\n  throw make(x);\n  else if (x) {\n  List<Item> items() {\n  }\n}\n";
+        let found = symbols(source, "java");
+        let names: Vec<_> = found.iter().map(|s| s.name).collect();
+        assert_eq!(names, ["Cart", "total", "items"]);
+    }
 
     #[test]
     fn parameters_are_not_the_body() {

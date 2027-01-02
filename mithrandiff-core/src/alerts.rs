@@ -2,7 +2,7 @@
 //! to keep of its answers.
 use crate::review::{
     is_lockfile,
-    packages::{NPM_VERSION, fixes, link, lowest, rating},
+    packages::{EXACT, NPM_VERSION, fixes, link, lowest, rating},
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -27,6 +27,16 @@ impl Listed {
     fn key(&self) -> Key {
         let (owner, repo) = (self.owner.clone(), self.repo.clone());
         (owner, repo, self.kind.clone(), self.name.to_lowercase())
+    }
+
+    /// Whether it names one version, and not a range that a lockfile settles.
+    fn exact(&self) -> bool {
+        match &*self.kind {
+            "npm" | "composer" => NPM_VERSION.is_match(&self.version),
+            "rust" => EXACT.is_match(&self.version),
+            "pip" => self.version.starts_with("==") && !self.version.contains(['*', ',']),
+            _ => false,
+        }
     }
 
     fn folder(&self) -> &str {
@@ -83,18 +93,15 @@ pub fn installed(mut listed: Vec<Listed>) -> (Vec<Listed>, Vec<Listed>) {
             let inside = package.folder().strip_prefix(&**folder);
             folder.is_empty() || inside.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         };
-        let exact = package.kind == "npm" && NPM_VERSION.is_match(&package.version);
+        let exact = package.exact();
         let resolved = folders.is_some_and(|folders| !exact || folders.iter().any(covers));
         if resolved || !package.scan {
             skipped.push(package);
             continue;
         }
         let same = found.entry(key).or_default();
-        let new = same.iter().all(|p| p.version != package.version);
-        if same.is_empty() || folders.is_some() && new {
+        if same.iter().all(|p| p.version != package.version) {
             same.push(package);
-        } else if new {
-            skipped.push(package);
         }
     }
     (found.into_values().flatten().collect(), skipped)
@@ -146,8 +153,20 @@ mod tests {
             listed("b/Cargo.toml", "own", "=1.0.0", true),
             listed("b/Cargo.lock", "own", "1.0.0", false),
             listed("c/Cargo.toml", "tag", "github:corp/secret", true),
+            // The lockfile of another project does not settle an exact version.
+            listed("a/Cargo.lock", "time", "0.1.0", true),
+            listed("a/Cargo.toml", "time", "=0.1.1", true),
+            listed("b/Cargo.toml", "time", "=0.3.0", true),
+            // Each project without a lockfile counts.
+            listed("a/Cargo.toml", "url", "=1.0.0", true),
+            listed("b/Cargo.toml", "url", "=2.0.0", true),
+            listed("c/Cargo.toml", "url", "=2.0.0", true),
         ]);
         let asked: Vec<_> = used.iter().filter_map(Listed::query).collect();
-        assert_eq!(asked, [("crates.io", "1.0.1"), ("crates.io", "1.0.2")]);
+        let versions = asked.iter().map(|(_, version)| *version);
+        assert_eq!(
+            versions.collect::<Vec<_>>(),
+            ["1.0.1", "1.0.2", "0.1.0", "0.3.0", "1.0.0", "2.0.0"]
+        );
     }
 }

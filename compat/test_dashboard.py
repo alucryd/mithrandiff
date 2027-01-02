@@ -1059,6 +1059,13 @@ def test_one_list_of_rules(serve, history, clean, pages):  # noqa: F811
                 call(admin, method, path, body, 404)
 
 
+def test_learnings_need_a_text(serve, history, clean, pages):  # noqa: F811
+    with serve(database=history[0], pages=pages) as sim, rust_client(sim)() as admin:
+        sign_in(admin)
+        empty = admin.post("/api/learned-rules/demo/repo", json={"rule_text": " "})
+        assert (empty.status_code, empty.json()) == (422, {"detail": "The rule is empty"})
+
+
 def test_scope_of_a_repository(serve, history, clean, pages):  # noqa: F811
     url, _ = history
     clean[1].create_user("ann", PASSWORD)

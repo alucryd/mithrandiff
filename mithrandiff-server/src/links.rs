@@ -1,6 +1,6 @@
 //! Links between repositories: the Relationships page, the blast radius, and
 //! what a review says about other repositories.
-use crate::db::sql;
+use crate::db::{Transaction, sql};
 use crate::{
     Shared,
     dashboard::{App, Body, Failure, Reply, done, store},
@@ -372,19 +372,53 @@ async fn add_custom(
 ) -> Reply {
     admin(&user)?;
     let store = store(&app)?;
-    let row = store
-        .pool
-        .query_scalar::<Value>(sql!(
-            "INSERT INTO custom_edges AS c (source_repo, target_repo, reason, created_at) \
-         VALUES ($1, $2, $3, $4) RETURNING ",
-            object,
-            custom_fields!()
-        ))
-        .bind(text(&link.source_repo))
-        .bind(text(&link.target_repo))
-        .bind(text(&link.reason))
-        .bind(now()?);
-    Ok(Json(read(row.fetch_one()).await?).into_response())
+    let at = now()?;
+    // One read, as each waits its turn and would keep the connection meanwhile.
+    let save = async {
+        let mut tx = store.pool.begin().await?;
+        // The table has no unique key, so take turns.
+        if matches!(tx, Transaction::Pg(_)) {
+            let lock = "LOCK TABLE custom_edges IN SHARE ROW EXCLUSIVE MODE";
+            tx.query(lock).execute().await?;
+        }
+        // Copies from before adding a link again changed its reason.
+        let copies = tx
+            .query(
+                "DELETE FROM custom_edges WHERE source_repo=$1 AND target_repo=$2 AND id > \
+             (SELECT min(id) FROM custom_edges WHERE source_repo=$1 AND target_repo=$2)",
+            )
+            .bind(text(&link.source_repo))
+            .bind(text(&link.target_repo));
+        copies.execute().await?;
+        let known = tx
+            .query_scalar::<Value>(sql!(
+                "UPDATE custom_edges AS c SET reason=$3 WHERE source_repo=$1 AND target_repo=$2 \
+         RETURNING ",
+                object,
+                custom_fields!()
+            ))
+            .bind(text(&link.source_repo))
+            .bind(text(&link.target_repo))
+            .bind(text(&link.reason));
+        let mut saved = known.fetch_optional().await?;
+        if saved.is_none() {
+            let row = tx
+                .query_scalar::<Value>(sql!(
+                    "INSERT INTO custom_edges AS c (source_repo, target_repo, reason, created_at) \
+             VALUES ($1, $2, $3, $4) RETURNING ",
+                    object,
+                    custom_fields!()
+                ))
+                .bind(text(&link.source_repo))
+                .bind(text(&link.target_repo))
+                .bind(text(&link.reason))
+                .bind(at);
+            saved = Some(row.fetch_one().await?);
+        }
+        tx.commit().await?;
+        Ok(saved)
+    };
+    Ok(Json(read(save).await?).into_response())
 }
 
 async fn remove_custom(

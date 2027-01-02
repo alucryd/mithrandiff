@@ -1159,7 +1159,7 @@ impl Model {
         let reply = other.turn_once(messages, turns, call, usage).await;
         reply.map_err(|e| Refusal {
             reason: format!("{}, fallback: {}", first.reason, e.reason),
-            definitive: false,
+            definitive: e.definitive,
             cut_off: first.cut_off || e.cut_off,
         })
     }
@@ -1370,6 +1370,8 @@ impl Model {
                                 usage.using(self.name(), effort);
                             }
                             if raise {
+                                // Also for a request that is built again later.
+                                base[field] = json!(larger);
                                 body[field] = json!(larger);
                             }
                             if less || raise {

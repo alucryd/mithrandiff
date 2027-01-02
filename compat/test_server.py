@@ -2059,6 +2059,20 @@ def test_cut_off_thinking_gets_more_room_and_less_thinking(serve):
         assert sim.result()["result"]["status"] == "completed"
 
 
+def test_more_room_survives_a_refused_thinking_level(serve):
+    with serve(llm={"max_tokens": 2048, "max_retries": 1}) as sim:
+        sim.expected_error = "refused thinking mode"
+        sim.webhook(1)
+        sim.call().reply("{", finish="length")
+        call = sim.call()
+        assert call.body["max_tokens"] == 16384
+        call.response.put((400, {"error": {"message": "reasoning is not supported"}}))
+        call = sim.call()
+        assert call.body["max_tokens"] == 16384 and "reasoning_effort" not in call.body
+        call.reply()
+        assert sim.result()["result"]["status"] == "completed"
+
+
 CHECKED = {"self_critique": True}
 
 
