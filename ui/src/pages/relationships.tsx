@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/card"
 import { RelationshipGraph } from "@/components/dashboard/relationship-graph"
 import { api } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 
@@ -30,40 +31,45 @@ export function RelationshipsPage() {
   // only admins may change them (the API rejects other users' writes with 403).
   const { user } = useAuth()
   const canEdit = !!user?.is_admin
-  const { data, loading, error } = useAsync(api.getRelationships, [])
-  const { data: repos } = useAsync(api.listRepos, [])
   const [refreshKey, setRefreshKey] = useState(0)
+  const {
+    data: displayData,
+    loading,
+    error,
+  } = useAsync(api.getRelationships, [refreshKey])
+  const { data: repos } = useAsync(api.listRepos, [])
+  const [changeError, setChangeError] = useState<string | null>(null)
   const [showAddEdge, setShowAddEdge] = useState(false)
   const [newEdge, setNewEdge] = useState({ source: "", target: "", reason: "" })
-
-  const { data: freshData } = useAsync(
-    () => api.getRelationships(),
-    [refreshKey],
-  )
-  const displayData = freshData ?? data
 
   const repoFileCounts: Record<string, number> = {}
   repos?.forEach((r) => {
     repoFileCounts[`${r.owner}/${r.repo}`] = r.file_count
   })
 
-  const confirmEdge = async (source: string, target: string) => {
-    await api.setOverride(source, target, "confirmed")
-    setRefreshKey((k) => k + 1)
+  const change = async (action: () => Promise<unknown>) => {
+    setChangeError(null)
+    try {
+      await action()
+      setRefreshKey((k) => k + 1)
+    } catch (e) {
+      setChangeError(parseDetail(e))
+    }
   }
 
-  const denyEdge = async (source: string, target: string) => {
-    await api.setOverride(source, target, "denied")
-    setRefreshKey((k) => k + 1)
-  }
+  const confirmEdge = (source: string, target: string) =>
+    change(() => api.setOverride(source, target, "confirmed"))
 
-  const addCustomEdge = async () => {
-    if (!newEdge.source || !newEdge.target) return
-    await api.addCustomEdge(newEdge.source, newEdge.target, newEdge.reason)
-    setNewEdge({ source: "", target: "", reason: "" })
-    setShowAddEdge(false)
-    setRefreshKey((k) => k + 1)
-  }
+  const denyEdge = (source: string, target: string) =>
+    change(() => api.setOverride(source, target, "denied"))
+
+  const addCustomEdge = () =>
+    change(async () => {
+      if (!newEdge.source || !newEdge.target) return
+      await api.addCustomEdge(newEdge.source, newEdge.target, newEdge.reason)
+      setNewEdge({ source: "", target: "", reason: "" })
+      setShowAddEdge(false)
+    })
 
   const allRepoNames = repos?.map((r) => `${r.owner}/${r.repo}`) ?? []
 
@@ -79,7 +85,7 @@ export function RelationshipsPage() {
         </p>
       </div>
 
-      {loading && (
+      {loading && !displayData && (
         <p className="text-sm text-muted-foreground">Loading...</p>
       )}
       {error && <p className="text-sm text-destructive">{error}</p>}
@@ -142,6 +148,11 @@ export function RelationshipsPage() {
               </div>
             </CardHeader>
             <CardContent>
+              {changeError && (
+                <p role="alert" className="mb-4 text-sm break-words text-destructive">
+                  {changeError}
+                </p>
+              )}
               {showAddEdge && (
                 <div className="mb-6 space-y-3 rounded-lg border p-4">
                   <div className="grid grid-cols-2 gap-3">

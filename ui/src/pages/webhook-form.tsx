@@ -15,24 +15,9 @@ import { ConfirmButton } from "@/components/ui/confirm-button"
 import { Input } from "@/components/ui/input"
 import { api } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
+import { parseDetail } from "@/lib/api/http"
 
 type EventOption = { value: string; label: string; description: string }
-
-// The API returns `{detail: "..."}` for errors; postJson/putJson wrap the body
-// as `API error NNN: <body>`. Strip the prefix and recover the detail string.
-function parseDetail(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e)
-  try {
-    const parsed = JSON.parse(raw.replace(/^API error \d+: /, ""))
-    if (parsed?.detail)
-      return typeof parsed.detail === "string"
-        ? parsed.detail
-        : JSON.stringify(parsed.detail)
-  } catch {
-    /* ignore */
-  }
-  return raw
-}
 
 export function WebhookFormPage() {
   const { user } = useAuth()
@@ -134,6 +119,8 @@ export function WebhookFormPage() {
     setTesting(true)
     try {
       setTestResult(await api.testWebhook(id))
+    } catch (e) {
+      setTestResult({ ok: false, detail: parseDetail(e) })
     } finally {
       setTesting(false)
     }

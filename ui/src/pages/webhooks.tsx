@@ -26,6 +26,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { api } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync } from "@/lib/hooks"
 
@@ -51,7 +52,10 @@ export function WebhooksPage() {
   const navigate = useNavigate()
   const [refreshKey, setRefreshKey] = useState(0)
   const [deleteError, setDeleteError] = useState<string | null>(null)
-  const { data, loading } = useAsync(() => api.getWebhooks(), [refreshKey])
+  const { data, loading, error } = useAsync(
+    () => api.getWebhooks(),
+    [refreshKey],
+  )
   const webhooks: Webhook[] = data?.webhooks ?? []
   const events: EventOption[] = data?.available_events ?? []
 
@@ -73,7 +77,7 @@ export function WebhooksPage() {
       setRefreshKey((k) => k + 1)
     } catch (e) {
       setDeleteError(
-        `Failed to delete webhook: ${e instanceof Error ? e.message : String(e)}`
+        `Failed to delete webhook: ${parseDetail(e)}`
       )
     }
   }
@@ -100,6 +104,10 @@ export function WebhooksPage() {
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading…
         </div>
+      ) : error ? (
+        <p role="alert" className="text-sm break-words text-destructive">
+          Could not load the webhooks: {error}
+        </p>
       ) : webhooks.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center gap-4 py-16 text-center">

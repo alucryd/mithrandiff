@@ -5,6 +5,19 @@
 // In dev, set VITE_API_URL=http://localhost:8100 in ui/.env.local.
 export const API_BASE = import.meta.env.VITE_API_URL || ""
 
+/** What the server says went wrong. Accounts use `error`, the rest `detail`. */
+export function parseDetail(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e)
+  try {
+    const parsed = JSON.parse(raw.replace(/^API error \d+: /, ""))
+    const detail = parsed?.error || parsed?.detail
+    if (detail) return typeof detail === "string" ? detail : JSON.stringify(detail)
+  } catch {
+    /* ignore */
+  }
+  return raw
+}
+
 export async function fetchJson<T>(path: string): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, { credentials: "include" })
   if (!res.ok) {

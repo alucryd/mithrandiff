@@ -49,6 +49,7 @@ import {
 } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/sonner"
 import { api, technologyLabel, type RuleModel } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
@@ -212,7 +213,7 @@ export function RulesPage() {
       })
       .catch((e) =>
         toast.error("Action failed", {
-          description: e instanceof Error ? e.message : String(e),
+          description: parseDetail(e),
         }),
       )
 
@@ -266,7 +267,7 @@ export function RulesPage() {
       toast.success(`Deleted ${count}`)
     } catch (e) {
       toast.error(`Deleted ${count} of ${off.length}`, {
-        description: e instanceof Error ? e.message : String(e),
+        description: parseDetail(e),
       })
     }
     refresh()

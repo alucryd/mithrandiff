@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/tooltip"
 import { UserAvatar } from "@/components/ui/user-avatar"
 import { api } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 
@@ -45,7 +46,10 @@ export function UsersPage() {
   const navigate = useNavigate()
   const [refreshKey, setRefreshKey] = useState(0)
   const [deleteError, setDeleteError] = useState<string | null>(null)
-  const { data: users, loading } = useAsync(() => api.listUsers(), [refreshKey])
+  const { data: users, loading, error } = useAsync(
+    () => api.listUsers(),
+    [refreshKey],
+  )
 
   if (!currentUser?.is_admin) {
     return (
@@ -62,7 +66,7 @@ export function UsersPage() {
       setRefreshKey((k) => k + 1)
     } catch (e) {
       setDeleteError(
-        `Failed to delete user: ${e instanceof Error ? e.message : String(e)}`
+        `Failed to delete user: ${parseDetail(e)}`
       )
     }
   }
@@ -85,6 +89,10 @@ export function UsersPage() {
 
       {loading ? (
         <div className="text-sm text-muted-foreground">Loading…</div>
+      ) : error ? (
+        <p role="alert" className="text-sm break-words text-destructive">
+          Could not load the users: {error}
+        </p>
       ) : !users || users.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center gap-4 py-16 text-center">

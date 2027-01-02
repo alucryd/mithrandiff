@@ -8,12 +8,12 @@ import { ConfirmButton } from "@/components/ui/confirm-button"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/sonner"
 import { api, type Analysis, type AnalysisEstimate, type AnalysisFinding } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 
 const REFRESH_MS = 4000
 // The server opens no more at once.
 const MOST = 50
 
-const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 const STATUS: Record<Analysis["status"], string> = {
   running: "Running",
@@ -42,7 +42,7 @@ export function RepoAnalysis({ owner, repo }: { owner: string; repo: string }) {
         if (found?.status === "running") timer = setTimeout(load, REFRESH_MS)
       } catch (e) {
         if (closed) return
-        setError(reason(e))
+        setError(parseDetail(e))
         timer = setTimeout(load, REFRESH_MS)
       }
     }
@@ -94,7 +94,7 @@ function StartForm({
     try {
       await work()
     } catch (e) {
-      toast.error(title, { description: reason(e) })
+      toast.error(title, { description: parseDetail(e) })
     } finally {
       setBusy(false)
     }
@@ -166,7 +166,7 @@ function Progress({ owner, repo, last }: { owner: string; repo: string; last: An
       await api.cancelAnalysis(owner, repo)
     } catch (e) {
       setStopping(false)
-      toast.error("Couldn't cancel the analysis", { description: reason(e) })
+      toast.error("Couldn't cancel the analysis", { description: parseDetail(e) })
     }
   }
   return (
@@ -231,7 +231,7 @@ function Findings({
       if (opened) toast.success(`Opened ${opened} ${opened === 1 ? "issue" : "issues"}`)
       if (error) toast.error("Some issues were not opened", { description: error })
     } catch (e) {
-      toast.error("Couldn't open the issues", { description: reason(e) })
+      toast.error("Couldn't open the issues", { description: parseDetail(e) })
     }
     setChosen([])
     onChanged()
@@ -247,7 +247,7 @@ function Findings({
       )
       if (error) toast.error("Some findings were not changed", { description: error })
     } catch (e) {
-      toast.error("Couldn't change the findings", { description: reason(e) })
+      toast.error("Couldn't change the findings", { description: parseDetail(e) })
     }
     setChosen([])
     onChanged()

@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { api, type PackageSearchHit } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useDocumentTitle } from "@/lib/hooks"
 
 const KIND_LABELS: Record<string, string> = {
@@ -69,7 +70,7 @@ export function PackagesPage() {
         })
         setHits(results)
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Search failed")
+        setError(parseDetail(err))
         setHits([])
       } finally {
         setLoading(false)

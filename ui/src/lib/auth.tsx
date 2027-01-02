@@ -32,19 +32,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const login = async (username: string, password: string): Promise<string | null> => {
-    const res = await fetch(`${API_BASE}/api/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ username, password }),
-    })
-    const data = await res.json()
-    if (res.ok && data.user) {
-      setUser(data.user)
-      applyTheme(data.user.theme)
-      return null
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ username, password }),
+      })
+      // A proxy can answer with a page of its own.
+      const data = await res.json().catch(() => null)
+      if (res.ok && data?.user) {
+        setUser(data.user)
+        applyTheme(data.user.theme)
+        return null
+      }
+      return data?.error || `Login failed (HTTP ${res.status})`
+    } catch {
+      return "Could not reach the server"
     }
-    return data.error || "Login failed"
   }
 
   const logout = async () => {

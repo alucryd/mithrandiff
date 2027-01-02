@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react"
 
+import { parseDetail } from "@/lib/api/http"
+
 const sameDeps = (a: unknown[], b: unknown[]) =>
   a.length === b.length && a.every((value, i) => Object.is(value, b[i]))
 
@@ -24,7 +26,7 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []) {
         if (!cancelled) setData(result)
       })
       .catch((err) => {
-        if (!cancelled) setError(err.message)
+        if (!cancelled) setError(parseDetail(err))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)

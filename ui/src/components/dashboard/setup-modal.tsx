@@ -12,12 +12,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { toast } from "@/components/ui/sonner"
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { api, type RepoListItem } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 
 function formatCost(usd: number): string {
   if (usd === 0) return "$0"
@@ -42,6 +44,7 @@ export function SetupModal({
   } | null>(null)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -80,34 +83,38 @@ export function SetupModal({
     interval = setInterval(load, 2000)
     return () => {
       cancelled = true
+      setError(null)
       if (interval) clearInterval(interval)
     }
   }, [open, onComplete])
 
-  const handleStart = async () => {
+  // All repos in a single request — multiple parallel calls would race against
+  // the backend indexer, which reads the whole repos table after each call.
+  const submit = async (enabled: boolean) => {
     setSubmitting(true)
-    await api.completeSetup(
-      repos.map((r) => ({
-        owner: r.owner,
-        repo: r.repo,
-        platform: r.platform,
-        enabled: true,
-      })),
-      "full",
-    )
-    onComplete()
-  }
-
-  const handleSkip = () => {
-    // Mark all repos as skipped in a single request — multiple parallel calls
-    // would race against the backend indexer, which reads the whole repos
-    // table after each call.
-    api
-      .completeSetup(
-        repos.map((r) => ({ owner: r.owner, repo: r.repo, platform: r.platform, enabled: false })),
+    setError(null)
+    try {
+      await api.completeSetup(
+        repos.map((r) => ({
+          owner: r.owner,
+          repo: r.repo,
+          platform: r.platform,
+          enabled,
+        })),
         "full",
       )
-      .finally(() => onComplete())
+      onComplete()
+    } catch (e) {
+      if (enabled) {
+        setError(parseDetail(e))
+      } else {
+        // Skipping is the only way out of the dialog, so it always closes.
+        toast.error("Couldn't skip the setup", { description: parseDetail(e) })
+        onComplete()
+      }
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const orgName = repos.length > 0 ? repos[0].owner : "your organization"
@@ -244,11 +251,17 @@ export function SetupModal({
           </>
         )}
 
+        {error && (
+          <p role="alert" className="text-sm break-words text-destructive">
+            {error}
+          </p>
+        )}
+
         <DialogFooter className="gap-2">
-          <Button variant="ghost" onClick={handleSkip} disabled={submitting}>
+          <Button variant="ghost" onClick={() => submit(false)} disabled={submitting}>
             Skip for now
           </Button>
-          <Button onClick={handleStart} disabled={submitting || repos.length === 0 || loading}>
+          <Button onClick={() => submit(true)} disabled={submitting || repos.length === 0 || loading}>
             {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Start Indexing
           </Button>

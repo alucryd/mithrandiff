@@ -21,20 +21,7 @@ import { useDocumentTitle } from "@/lib/hooks"
 import { api, technologyLabel } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { splitRepoKey } from "@/lib/repo-key"
-
-function parseDetail(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e)
-  try {
-    const parsed = JSON.parse(raw.replace(/^API error \d+: /, ""))
-    if (parsed?.detail)
-      return typeof parsed.detail === "string"
-        ? parsed.detail
-        : JSON.stringify(parsed.detail)
-  } catch {
-    /* ignore */
-  }
-  return raw
-}
+import { parseDetail } from "@/lib/api/http"
 
 const ALL_REPOS = "__all__"
 
