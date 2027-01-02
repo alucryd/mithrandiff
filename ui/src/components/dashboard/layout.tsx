@@ -18,14 +18,13 @@ import {
   Users2,
 } from "lucide-react"
 import { useEffect, useState } from "react"
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router"
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router"
 
 import { useTheme } from "@/components/theme-provider"
 import { api } from "@/lib/api"
+import { putJson } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync } from "@/lib/hooks"
-
-const API_BASE = import.meta.env.VITE_API_URL || ""
 
 import {
   Breadcrumb,
@@ -182,8 +181,8 @@ function AppBreadcrumb() {
               {i === parts.length - 1 ? (
                 <BreadcrumbPage>{label(part, i)}</BreadcrumbPage>
               ) : (
-                <BreadcrumbLink href={hrefFor(i)}>
-                  {label(part, i)}
+                <BreadcrumbLink asChild>
+                  <Link to={hrefFor(i)}>{label(part, i)}</Link>
                 </BreadcrumbLink>
               )}
             </BreadcrumbItem>
@@ -213,11 +212,9 @@ export function DashboardLayout() {
   // the endpoint) — the chrome stays clean instead of showing "unknown".
   const [version, setVersion] = useState<string | null>(null)
   useEffect(() => {
-    fetch(`${API_BASE}/api/version`, { credentials: "include" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data?.version) setVersion(data.version)
-      })
+    api
+      .getVersion()
+      .then((data) => setVersion(data.version))
       .catch(() => {})
   }, [])
 
@@ -345,12 +342,7 @@ function UserMenu() {
     const newTheme = isDark ? "light" : "dark"
     setTheme(newTheme)
     // Persist to the user profile in the DB.
-    fetch(`${API_BASE}/api/auth/theme`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ theme: newTheme }),
-    }).catch(() => {})
+    putJson("/api/auth/theme", { theme: newTheme }).catch(() => {})
   }
 
   return (

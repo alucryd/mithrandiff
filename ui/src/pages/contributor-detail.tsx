@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/table"
 import { api } from "@/lib/api"
 import { useAsync } from "@/lib/hooks"
+import { fmtDuration } from "@/lib/time"
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
@@ -27,16 +28,6 @@ function Stat({ label, value }: { label: string; value: string | number }) {
       </CardContent>
     </Card>
   )
-}
-
-function fmtDuration(secs: number | null): string {
-  if (secs == null) return "—"
-  if (secs < 60) return "<1m"
-  const mins = Math.floor(secs / 60)
-  if (mins < 60) return `${mins}m`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h`
-  return `${Math.floor(hours / 24)}d`
 }
 
 export function ContributorDetailPage() {

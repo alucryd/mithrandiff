@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/table"
 import { api, type OrgVulnerabilityModel } from "@/lib/api"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
+import { compareVersions } from "@/lib/versions"
 
 const SEVERITY_LABELS: Record<string, string> = {
   critical: "Critical",
@@ -45,30 +46,6 @@ const SEVERITY_RANK: Record<string, number> = {
   moderate: 2,
   low: 1,
   unknown: 0,
-}
-
-// Compare two version strings numerically when each segment parses as an int,
-// falling back to lexicographic for non-numeric segments (e.g. `4.12.18-rc.1`).
-// Returns >0 if a > b, <0 if a < b, 0 if equal. Empty strings sort lowest.
-function compareVersions(a: string, b: string): number {
-  if (!a && !b) return 0
-  if (!a) return -1
-  if (!b) return 1
-  const partsA = a.split(/[.\-+]/)
-  const partsB = b.split(/[.\-+]/)
-  const len = Math.max(partsA.length, partsB.length)
-  for (let i = 0; i < len; i++) {
-    const pa = partsA[i] ?? ""
-    const pb = partsB[i] ?? ""
-    const na = Number(pa)
-    const nb = Number(pb)
-    if (!Number.isNaN(na) && !Number.isNaN(nb)) {
-      if (na !== nb) return na - nb
-    } else {
-      if (pa !== pb) return pa < pb ? -1 : 1
-    }
-  }
-  return 0
 }
 
 interface VulnGroup {

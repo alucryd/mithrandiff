@@ -25,6 +25,14 @@ export type ReviewSettings = {
   limits: Record<SettingSection, { fields: Record<string, SettingLimits> }>
 }
 
+export type CostEstimate = {
+  estimated_usd: number
+  input_tokens: number
+  output_tokens: number
+  model: string
+  file_count: number
+}
+
 // Model selection, cost estimate, and admin review-config overrides.
 export const settingsApi = {
   getModels: () =>
@@ -97,13 +105,7 @@ export const settingsApi = {
     }),
 
   getCostEstimate: () =>
-    fetchJson<{
-      estimated_usd: number
-      input_tokens: number
-      output_tokens: number
-      model: string
-      file_count: number
-    }>("/api/indexing/estimate"),
+    fetchJson<CostEstimate>("/api/indexing/estimate"),
 
   getGlobalSettings: () => fetchJson<ReviewSettings>("/api/admin/settings"),
 

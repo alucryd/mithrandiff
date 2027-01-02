@@ -14,10 +14,9 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { ConfirmButton } from "@/components/ui/confirm-button"
 import { Input } from "@/components/ui/input"
 import { api } from "@/lib/api"
+import type { EventOption } from "@/lib/api/webhooks"
 import { useAuth } from "@/lib/auth-context"
 import { parseDetail } from "@/lib/api/http"
-
-type EventOption = { value: string; label: string; description: string }
 
 export function WebhookFormPage() {
   const { user } = useAuth()

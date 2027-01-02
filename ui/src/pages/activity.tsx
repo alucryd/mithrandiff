@@ -56,6 +56,7 @@ import {
 } from "@/lib/api"
 import { filterWebhookSkips } from "@/lib/webhook-skips"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
+import { relativeTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 const VIEWS = ["Reviewed PRs", "Skipped webhooks"] as const
@@ -159,7 +160,7 @@ function groupByPR(events: ActivityEventModel[]): PRGroup[] {
       repo: latest.repo,
       pr_number: latest.pr_number,
       pr_title: latest.pr_title,
-      pr_url: latest.pr_url,
+      pr_url: reviews.find((r) => r.pr_url)?.pr_url ?? "",
       author_username: latest.author_username,
       author_avatar_url: latest.author_avatar_url,
       reviews,
@@ -225,18 +226,6 @@ function formatChartDate(d: string) {
   }
   const parts = d.split("-")
   return `${parseInt(parts[1])}/${parseInt(parts[2])}`
-}
-
-function relativeTime(epochSeconds: number) {
-  const seconds = Math.floor(Date.now() / 1000 - epochSeconds)
-  if (seconds < 60) return "just now"
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  if (days < 30) return `${days}d ago`
-  return new Date(epochSeconds * 1000).toLocaleDateString()
 }
 
 function formatTimestamp(epochSeconds: number) {

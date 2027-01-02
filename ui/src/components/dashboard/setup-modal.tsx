@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/tooltip"
 import { api, type RepoListItem } from "@/lib/api"
 import { parseDetail } from "@/lib/api/http"
+import type { CostEstimate } from "@/lib/api/settings"
 
 function formatCost(usd: number): string {
   if (usd === 0) return "$0"
@@ -36,12 +37,7 @@ export function SetupModal({
 }) {
   const [repos, setRepos] = useState<RepoListItem[]>([])
   const [indexingModel, setIndexingModel] = useState("")
-  const [estimate, setEstimate] = useState<{
-    estimated_usd: number
-    file_count: number
-    input_tokens: number
-    output_tokens: number
-  } | null>(null)
+  const [estimate, setEstimate] = useState<CostEstimate | null>(null)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)

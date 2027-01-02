@@ -1,18 +1,22 @@
 import { deleteJson, fetchJson, postJson, putJson } from "./http"
 
+export type Webhook = {
+  id: string
+  name: string
+  url_masked: string
+  events: string[]
+  enabled: boolean
+  format: string
+}
+
+export type EventOption = { value: string; label: string; description: string }
+
 // Admin webhook management: list/create/update/delete plus a test-fire.
 export const webhooksApi = {
   getWebhooks: () =>
     fetchJson<{
-      webhooks: {
-        id: string
-        name: string
-        url_masked: string
-        events: string[]
-        enabled: boolean
-        format: string
-      }[]
-      available_events: { value: string; label: string; description: string }[]
+      webhooks: Webhook[]
+      available_events: EventOption[]
     }>("/api/admin/webhooks"),
 
   // Full webhook incl. the unmasked URL — for populating the edit form.

@@ -18,56 +18,33 @@ export function parseDetail(e: unknown): string {
   return raw
 }
 
-export async function fetchJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { credentials: "include" })
+async function request(method: string, path: string, body?: unknown) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method,
+    credentials: "include",
+    ...(body !== undefined && {
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  })
   if (!res.ok) {
+    // The session ended.
     if (res.status === 401) window.location.href = "/login"
     throw new Error(`API error ${res.status}: ${await res.text()}`)
   }
-  return res.json() as Promise<T>
+  return res
 }
 
-export async function postJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`)
-  return res.json() as Promise<T>
-}
+const json =
+  (method: string) =>
+  async <T>(path: string, body?: unknown): Promise<T> =>
+    (await request(method, path, body)).json()
 
-export async function putJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`)
-  return res.json() as Promise<T>
-}
+export const fetchJson = <T>(path: string) => json("GET")<T>(path)
+export const postJson = json("POST")
+export const putJson = json("PUT")
+export const patchJson = json("PATCH")
 
 export async function deleteJson(path: string): Promise<void> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: "DELETE",
-    credentials: "include",
-  })
-  if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`)
-}
-
-export async function patchJson<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: "PATCH",
-    credentials: "include",
-    ...(body !== undefined
-      ? {
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }
-      : {}),
-  })
-  if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`)
-  return res.json() as Promise<T>
+  await request("DELETE", path)
 }

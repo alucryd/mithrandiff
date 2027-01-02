@@ -24,21 +24,7 @@ import { api } from "@/lib/api"
 import { parseDetail } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
-
-// Epoch seconds → "Just now" / "5m ago" / "3h ago" / "2d ago" / a date.
-// 0 (never logged in) → "Never".
-function lastSeen(ts: number): string {
-  if (!ts) return "Never"
-  const diff = Date.now() / 1000 - ts
-  if (diff < 60) return "Just now"
-  const mins = Math.floor(diff / 60)
-  if (mins < 60) return `${mins}m ago`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return `${hrs}h ago`
-  const days = Math.floor(hrs / 24)
-  if (days < 30) return `${days}d ago`
-  return new Date(ts * 1000).toLocaleDateString()
-}
+import { relativeTime } from "@/lib/time"
 
 export function UsersPage() {
   useDocumentTitle("Users")
@@ -150,7 +136,7 @@ export function UsersPage() {
                     )}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
-                    {lastSeen(u.last_login_at)}
+                    {relativeTime(u.last_login_at, "Never")}
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">

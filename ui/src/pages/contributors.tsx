@@ -21,6 +21,7 @@ import { useAuth } from "@/lib/auth-context"
 import { api, type ReviewerStat } from "@/lib/api"
 import { parseDetail } from "@/lib/api/http"
 import { useAsync } from "@/lib/hooks"
+import { fmtDuration } from "@/lib/time"
 
 // ── formatting helpers ──
 
@@ -36,21 +37,6 @@ function HeaderTip({ label, tip }: { label: string; tip: string }) {
       <TooltipContent>{tip}</TooltipContent>
     </Tooltip>
   )
-}
-
-function fmtDuration(secs: number | null): string {
-  if (secs == null) return "—"
-  if (secs < 60) return "<1m"
-  const mins = Math.floor(secs / 60)
-  if (mins < 60) return `${mins}m`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) {
-    const m = mins % 60
-    return m ? `${hours}h ${m}m` : `${hours}h`
-  }
-  const days = Math.floor(hours / 24)
-  const h = hours % 24
-  return h ? `${days}d ${h}h` : `${days}d`
 }
 
 /** Lower duration = better, so a decrease is green. */
