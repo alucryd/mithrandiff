@@ -56,7 +56,7 @@ import {
 } from "@/lib/api"
 import { filterWebhookSkips } from "@/lib/webhook-skips"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
-import { relativeTime } from "@/lib/time"
+import { dateTime, relativeTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 const VIEWS = ["Reviewed PRs", "Skipped webhooks"] as const
@@ -226,10 +226,6 @@ function formatChartDate(d: string) {
   }
   const parts = d.split("-")
   return `${parseInt(parts[1])}/${parseInt(parts[2])}`
-}
-
-function formatTimestamp(epochSeconds: number) {
-  return new Date(epochSeconds * 1000).toLocaleString()
 }
 
 function plural(n: number, word: string) {
@@ -1130,7 +1126,7 @@ function RunEntry({ run }: { run: ReviewRunModel }) {
         </span>
         <span
           className="shrink-0 text-xs text-muted-foreground"
-          title={formatTimestamp(run.created_at)}
+          title={dateTime(run.created_at)}
         >
           {relativeTime(run.created_at)}
         </span>
@@ -1159,7 +1155,7 @@ function ReviewEntry({
         </div>
         <span
           className="shrink-0 text-xs text-muted-foreground"
-          title={formatTimestamp(review.created_at)}
+          title={dateTime(review.created_at)}
         >
           {relativeTime(review.created_at)}
         </span>
@@ -1288,7 +1284,7 @@ function ReplyEntry({ reply }: { reply: PRReplyModel }) {
         </div>
         <span
           className="shrink-0 text-xs text-muted-foreground"
-          title={formatTimestamp(reply.created_at)}
+          title={dateTime(reply.created_at)}
         >
           {relativeTime(reply.created_at)}
         </span>

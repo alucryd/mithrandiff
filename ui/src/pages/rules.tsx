@@ -52,7 +52,7 @@ import { api, technologyLabel, type RuleModel } from "@/lib/api"
 import { parseDetail } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
-import { relativeTime } from "@/lib/time"
+import { dateTime, relativeTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 const ALL_REPOS = "__all__"
@@ -101,11 +101,6 @@ function AddedBy({ rule }: { rule: RuleModel }) {
       <span className="truncate text-xs text-muted-foreground">Mithrandiff</span>
     </span>
   )
-}
-
-function formatDate(epochSeconds: number) {
-  if (!epochSeconds) return "—"
-  return new Date(epochSeconds * 1000).toLocaleString()
 }
 
 export function RulesPage() {
@@ -515,7 +510,7 @@ export function RulesPage() {
                   value={SIGNAL_LABEL[selected.source] ?? selected.source}
                 />
                 <Meta label="Samples" value={String(selected.sample_count)} />
-                <Meta label="Updated" value={formatDate(selected.updated_at)} />
+                <Meta label="Updated" value={dateTime(selected.updated_at)} />
                 <div>
                   <dt className="text-xs text-muted-foreground">Added by</dt>
                   <dd className="mt-1">
@@ -673,7 +668,7 @@ function RulesTable({
                 </TableCell>
                 <TableCell
                   className="align-top whitespace-nowrap text-xs text-muted-foreground"
-                  title={formatDate(r.updated_at)}
+                  title={dateTime(r.updated_at)}
                 >
                   {relativeTime(r.updated_at)}
                 </TableCell>

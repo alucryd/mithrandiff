@@ -14,6 +14,11 @@ export function fmtDuration(secs: number | null): string {
   return h ? `${days}d ${h}h` : `${days}d`
 }
 
+/** Epoch seconds as date and time. */
+export function dateTime(epochSeconds: number): string {
+  return epochSeconds ? new Date(epochSeconds * 1000).toLocaleString() : "—"
+}
+
 /** Epoch seconds as "just now", "5m ago", "2d ago" or a date. 0 is `never`. */
 export function relativeTime(epochSeconds: number, never = "—"): string {
   if (!epochSeconds) return never
