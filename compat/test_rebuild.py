@@ -122,12 +122,16 @@ def rows(app, name):
     }
 
 
+def clear(app):
+    for table in TABLES.keys() - {"repos", "index_runs"}:
+        app._exec(f"DELETE FROM {table}")
+
+
 @pytest.mark.parametrize("seed", range(4))
 def test_pushes_lead_to_the_same_index_as_a_rebuild(serve, repo, seed):  # noqa: F811
     url, app, _ = repo
     rng = random.Random(seed)
-    for table in TABLES.keys() - {"repos", "index_runs"}:
-        app._exec(f"DELETE FROM {table}")
+    clear(app)
     options = {"index": {"max_file_size": 5000}, "llm": {"max_retries": 1}}
     with serve(publish=True, database=url, **options) as sim:
         filled = set()
@@ -154,8 +158,7 @@ def test_pushes_lead_to_the_same_index_as_a_rebuild(serve, repo, seed):  # noqa:
 
 def test_links_of_rust_files_come_from_their_code(serve, repo):  # noqa: F811
     url, app, _ = repo
-    for table in TABLES.keys() - {"repos", "index_runs"}:
-        app._exec(f"DELETE FROM {table}")
+    clear(app)
     long = f"// {'x' * 700}\n"
     with serve(publish=True, database=url) as sim:
         sim.files.clear()
@@ -182,8 +185,7 @@ def test_links_of_rust_files_come_from_their_code(serve, repo):  # noqa: F811
 
 def test_links_of_scripts_come_from_their_code(serve, repo):  # noqa: F811
     url, app, _ = repo
-    for table in TABLES.keys() - {"repos", "index_runs"}:
-        app._exec(f"DELETE FROM {table}")
+    clear(app)
     with serve(publish=True, database=url) as sim:
         sim.files.clear()
         sim.files["ui/src/lib/cart.ts"] = "export const total = () => 1\n"

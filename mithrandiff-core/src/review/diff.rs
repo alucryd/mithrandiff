@@ -70,6 +70,23 @@ impl File {
         }
     }
 
+    /// The added lines with their numbers. Expects hunks as they are in the diff.
+    pub fn new_lines(&self) -> Vec<(u64, &str)> {
+        let mut found = vec![];
+        for hunk in &self.hunks {
+            let mut number = hunk.start;
+            for line in hunk.text.lines() {
+                if let Some(text) = line.strip_prefix('+') {
+                    found.push((number, text));
+                }
+                if !line.starts_with(['@', '-', '\\']) {
+                    number += 1;
+                }
+            }
+        }
+        found
+    }
+
     pub fn changes(&self) -> usize {
         self.added + self.removed
     }

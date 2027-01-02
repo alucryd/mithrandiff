@@ -93,8 +93,6 @@ def test_python_reads_a_rust_review(serve, database):  # noqa: F811
     assert (comment.review_id, comment.path, comment.line) == (event.id, "src/cart.rs", 9)
     assert comment.body == "A NUL  inside"
     # The same finding stored by Python has the same severity representation.
-    from mira.models import Severity
-
     index.add_review_comments(event.id, 901, "", [{"severity": Severity.BLOCKER.value}])
     assert comment.severity == index.list_review_comments(901)[0].severity
 
@@ -361,9 +359,7 @@ def test_python_learns_from_rejected_findings(serve, database):  # noqa: F811
             sim.inline(30, "@miracodeai reject", root)
         sim.inline(30, "@miracodeai that\x00 is wrong", 102)
         sim.call().reply(json.dumps({"intent": "Disagreement", "reply": "Got it."}))
-        deadline = time.monotonic() + 4
-        while len(index.list_feedback()) < 3 and time.monotonic() < deadline:
-            time.sleep(0.02)
+        wait_for(lambda: len(index.list_feedback()) >= 3)
     events = index.list_feedback()
     assert sorted(e.comment_title for e in events) == ["one", "three", "two"]
     for e in events:

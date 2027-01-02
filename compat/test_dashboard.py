@@ -58,10 +58,11 @@ def clean(database):
     app.set_user_theme(1, "dark")
 
 
-def python_client(app):
+def python_client(app, *routers):
     server = FastAPI()
     server.add_middleware(AuthMiddleware, db=app)
-    server.include_router(create_auth_router(app))
+    for router in (create_auth_router(app), *routers):
+        server.include_router(router)
     return lambda: TestClient(server)
 
 
@@ -427,11 +428,7 @@ def history(clean, monkeypatch, tmp_path):
             store.replace_vulnerabilities_for_package(f"p-{severity}", "npm", "1", found)
     app.record_webhook_skip(WebhookSkip(now, "github", "a/b", 3, "pull_request", "author", "bot"))
     app.record_webhook_skip(WebhookSkip(now - 5, "gitlab", "a/b", None, "push", "branch", "x"))
-    server = FastAPI()
-    server.add_middleware(AuthMiddleware, db=app)
-    server.include_router(create_auth_router(app))
-    server.include_router(api.router)
-    yield url, lambda: TestClient(server)
+    yield url, python_client(app, api.router)
     clear()
 
 

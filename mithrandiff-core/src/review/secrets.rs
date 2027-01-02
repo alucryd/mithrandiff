@@ -44,28 +44,12 @@ fn entropy(text: &str) -> f64 {
         .sum::<f64>()
 }
 
-fn added(file: &File) -> Vec<(u64, &str)> {
-    let mut found = vec![];
-    for hunk in &file.hunks {
-        let mut number = hunk.start;
-        for line in hunk.text.lines() {
-            if let Some(text) = line.strip_prefix('+') {
-                found.push((number, text));
-            }
-            if !line.starts_with(['@', '-', '\\']) {
-                number += 1;
-            }
-        }
-    }
-    found
-}
-
 /// Expects hunks as they are in the diff, before nearby ones are merged.
 /// Reports each kind of credential once per file and never quotes it.
 pub(super) fn scan(files: &[File]) -> Vec<Comment> {
     let mut comments = vec![];
     for file in files {
-        let lines = added(file);
+        let lines = file.new_lines();
         let hits = PATTERNS.iter().enumerate().filter_map(|(i, pattern)| {
             // Only the last pattern matches by name rather than by key format.
             let by_name = i + 1 == PATTERNS.len();

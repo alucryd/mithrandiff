@@ -187,19 +187,6 @@ This team wrote or approved these rules. Follow them when reviewing code — the
 {% endif %}
 
 
-{% if file_history %}
-## File History — Why Does This Code Exist?
-
-Recent commits that touched the files in this PR. Use this context **before** suggesting that code be deleted, simplified, or refactored. If a commit message explains *why* a piece of code exists (a fix for a bug, a deliberate workaround, a performance tweak), call that out in your comment instead of suggesting blind removal. Cite the relevant commit SHA when you do.
-
-{% for entry in file_history %}
-### `{{ entry.path }}`
-{% for c in entry.commits %}
-- `{{ c.sha }}` — {{ c.message }}{{ ' *(by ' ~ c.author ~ ')*' if c.author else '' }}
-{% endfor %}
-
-{% endfor %}
-{% endif %}
 
 {% if footguns %}
 ## Common Footguns to Watch For

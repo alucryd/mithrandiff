@@ -689,10 +689,7 @@ async fn switch_learning(
     let Some(path) = path.strip_suffix("/active") else {
         return Err(missing().await);
     };
-    admin(&user)?;
-    let (_, learning) = Learning::at(&app, path).await?;
-    learning.set(body.active).await?;
-    done()
+    decide(&app, &user, path, body.active).await
 }
 
 pub(crate) fn routes() -> Router<App> {

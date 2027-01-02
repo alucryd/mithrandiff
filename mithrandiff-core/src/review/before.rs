@@ -32,13 +32,13 @@ impl Originals {
 }
 
 /// None if the diff does not belong to this content.
-fn undo(file: &File, now: &str) -> Option<String> {
+pub(super) fn undo(file: &File, now: &str) -> Option<String> {
     let mut rest = now.split_inclusive('\n');
     let mut at = 0;
     let mut before = String::new();
     for hunk in &file.hunks {
         // A hunk that leaves no lines names the one before it.
-        let first = hunk.start - u64::from(hunk.length > 0);
+        let first = hunk.start.checked_sub(u64::from(hunk.length > 0))?;
         while at < first {
             before += rest.next()?;
             at += 1;

@@ -21,6 +21,17 @@ macro_rules! image {
         )
     };
 }
+macro_rules! badge {
+    ($name:literal, $alt:literal) => {
+        concat!(
+            "<img src=\"",
+            image!($name),
+            "\" align=\"top\" alt=\"",
+            $alt,
+            "\">"
+        )
+    };
+}
 /// Goes before a heading.
 pub(crate) const MARK: &str = concat!(
     "<img src=\"",
@@ -45,41 +56,25 @@ const SEVERITIES: [(Severity, &str, &str, &str); 4] = [
     (
         Severity::Blocker,
         "blocker",
-        concat!(
-            "<img src=\"",
-            image!("blocker"),
-            "\" align=\"top\" alt=\"Blocker\">"
-        ),
+        badge!("blocker", "Blocker"),
         "🛑 Blocker — must fix before merge",
     ),
     (
         Severity::Warning,
         "warning",
-        concat!(
-            "<img src=\"",
-            image!("warning"),
-            "\" align=\"top\" alt=\"Warning\">"
-        ),
+        badge!("warning", "Warning"),
         "⚠️ Warning",
     ),
     (
         Severity::Suggestion,
         "suggestion",
-        concat!(
-            "<img src=\"",
-            image!("suggestion"),
-            "\" align=\"top\" alt=\"Suggestion\">"
-        ),
+        badge!("suggestion", "Suggestion"),
         "💡 Suggestion",
     ),
     (
         Severity::Nitpick,
         "nitpick",
-        concat!(
-            "<img src=\"",
-            image!("nitpick"),
-            "\" align=\"top\" alt=\"Nitpick\">"
-        ),
+        badge!("nitpick", "Nitpick"),
         "💬 Nitpick",
     ),
 ];
