@@ -20,6 +20,9 @@ def code(name, size=1):
     return f"# {name}\n" + BIG * size
 
 
+SETTINGS = ("indexing_model", "indexing_temperature", "indexing_thinking_mode")
+
+
 @pytest.fixture
 def repo(database):
     url, app, _ = database
@@ -34,7 +37,7 @@ def repo(database):
     ):
         app._exec(f"DELETE FROM {table}")
     app._exec("DELETE FROM repos")
-    app._exec("DELETE FROM settings WHERE key IN ('indexing_model', 'indexing_temperature')")
+    app._exec(f"DELETE FROM settings WHERE key IN {SETTINGS}")
     app.register_repo("demo", "repo", 17)
     app.set_repo_status("demo", "repo", "ready", files_indexed=0)
     index = PgIndexStore("demo", "repo", url)
@@ -51,7 +54,7 @@ def repo(database):
     index._commit()
     yield url, app, index
     app._exec("DELETE FROM repos")
-    app._exec("DELETE FROM settings WHERE key IN ('indexing_model', 'indexing_temperature')")
+    app._exec(f"DELETE FROM settings WHERE key IN {SETTINGS}")
 
 
 def push(sim, *commits, ref="main", sender="dev", forced=False):

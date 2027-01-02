@@ -42,11 +42,16 @@ export function DashboardPage() {
   useDocumentTitle("Dashboard")
   const [period, setPeriod] = useState<"day" | "week" | "month">("day")
 
-  const { data: stats, loading: statsLoading } = useAsync(() => api.getOrgStats(), [])
-  const { data: timeseries, loading: timeseriesLoading } = useAsync(
+  const { data: stats, loading: statsLoading, error: statsError } = useAsync(
+    () => api.getOrgStats(),
+    [],
+  )
+  const { data: series, loading: timeseriesLoading, error: seriesError } = useAsync(
     () => api.getTimeseries(period),
     [period],
   )
+  // After a failure it still holds the previous period.
+  const timeseries = seriesError ? null : series
   // Vulnerability widget — populated by the OSV poller. Swallow errors so a
   // missing endpoint or transient failure just hides the card.
   const { data: vulnSummary } = useAsync(
@@ -127,120 +132,126 @@ export function DashboardPage() {
       )}
 
       {/* Stat cards */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>PRs Reviewed</CardDescription>
-            <CardTitle className="text-4xl tabular-nums">
-              {statsLoading ? <Skeleton className="h-9 w-16" /> : (rs?.total_reviews ?? 0)}
-            </CardTitle>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-sm">
-            {statsLoading ? (
-              <>
-                <Skeleton className="h-4 w-40" />
-                <Skeleton className="h-4 w-28" />
-              </>
-            ) : rs && rs.total_reviews > 0 ? (
-              <>
-                <div className="font-medium">
-                  Avg {rs.avg_comments_per_pr.toFixed(1)} comments per PR
-                </div>
-                <div className="text-muted-foreground">
-                  {rs.total_files_reviewed} files scanned
-                </div>
-              </>
-            ) : (
-              <div className="text-muted-foreground">No reviews yet</div>
-            )}
-          </CardFooter>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Issues Found</CardDescription>
-            <CardTitle className="text-4xl tabular-nums">
-              {statsLoading ? <Skeleton className="h-9 w-16" /> : (rs?.total_comments ?? 0)}
-            </CardTitle>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-sm">
-            {statsLoading ? (
-              <>
-                <Skeleton className="h-4 w-44" />
-                <Skeleton className="h-4 w-28" />
-              </>
-            ) : (
-              <>
-                <div className="font-medium">
-                  {rs?.total_blockers ?? 0} blockers, {rs?.total_warnings ?? 0}{" "}
-                  warnings
-                </div>
-                <div className="text-muted-foreground">
-                  {rs?.total_suggestions ?? 0} suggestions
-                </div>
-              </>
-            )}
-          </CardFooter>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Avg Review Time</CardDescription>
-            <CardTitle className="text-4xl tabular-nums">
+      {statsError ? (
+        <p role="alert" className="text-sm text-destructive">
+          Could not load the statistics: {statsError}
+        </p>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription>PRs Reviewed</CardDescription>
+              <CardTitle className="text-4xl tabular-nums">
+                {statsLoading ? <Skeleton className="h-9 w-16" /> : (rs?.total_reviews ?? 0)}
+              </CardTitle>
+            </CardHeader>
+            <CardFooter className="flex-col items-start gap-1 text-sm">
               {statsLoading ? (
-                <Skeleton className="h-9 w-20" />
-              ) : rs && rs.avg_duration_ms > 0 ? (
-                `${(rs.avg_duration_ms / 1000).toFixed(1)}s`
+                <>
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-4 w-28" />
+                </>
+              ) : rs && rs.total_reviews > 0 ? (
+                <>
+                  <div className="font-medium">
+                    Avg {rs.avg_comments_per_pr.toFixed(1)} comments per PR
+                  </div>
+                  <div className="text-muted-foreground">
+                    {rs.total_files_reviewed} files scanned
+                  </div>
+                </>
               ) : (
-                "—"
+                <div className="text-muted-foreground">No reviews yet</div>
               )}
-            </CardTitle>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-sm">
-            {statsLoading ? (
-              <>
-                <Skeleton className="h-4 w-36" />
-                <Skeleton className="h-4 w-32" />
-              </>
-            ) : (
-              <>
-                <div className="font-medium">
-                  {rs ? fmt(rs.total_lines_changed) : "0"} lines reviewed
-                </div>
-                <div className="text-muted-foreground">
-                  {rs ? fmt(rs.total_tokens) : "0"} tokens used
-                </div>
-              </>
-            )}
-          </CardFooter>
-        </Card>
+            </CardFooter>
+          </Card>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Repositories</CardDescription>
-            <CardTitle className="text-4xl tabular-nums">
-              {statsLoading ? <Skeleton className="h-9 w-12" /> : (stats?.total_repos ?? 0)}
-            </CardTitle>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-sm">
-            {statsLoading ? (
-              <>
-                <Skeleton className="h-4 w-32" />
-                <Skeleton className="h-4 w-40" />
-              </>
-            ) : (
-              <>
-                <div className="font-medium">
-                  {stats?.total_files ?? 0} files indexed
-                </div>
-                <div className="text-muted-foreground">
-                  {stats?.total_edges ?? 0} repository relationships
-                </div>
-              </>
-            )}
-          </CardFooter>
-        </Card>
-      </div>
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription>Issues Found</CardDescription>
+              <CardTitle className="text-4xl tabular-nums">
+                {statsLoading ? <Skeleton className="h-9 w-16" /> : (rs?.total_comments ?? 0)}
+              </CardTitle>
+            </CardHeader>
+            <CardFooter className="flex-col items-start gap-1 text-sm">
+              {statsLoading ? (
+                <>
+                  <Skeleton className="h-4 w-44" />
+                  <Skeleton className="h-4 w-28" />
+                </>
+              ) : (
+                <>
+                  <div className="font-medium">
+                    {rs?.total_blockers ?? 0} blockers, {rs?.total_warnings ?? 0}{" "}
+                    warnings
+                  </div>
+                  <div className="text-muted-foreground">
+                    {rs?.total_suggestions ?? 0} suggestions
+                  </div>
+                </>
+              )}
+            </CardFooter>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription>Avg Review Time</CardDescription>
+              <CardTitle className="text-4xl tabular-nums">
+                {statsLoading ? (
+                  <Skeleton className="h-9 w-20" />
+                ) : rs && rs.avg_duration_ms > 0 ? (
+                  `${(rs.avg_duration_ms / 1000).toFixed(1)}s`
+                ) : (
+                  "—"
+                )}
+              </CardTitle>
+            </CardHeader>
+            <CardFooter className="flex-col items-start gap-1 text-sm">
+              {statsLoading ? (
+                <>
+                  <Skeleton className="h-4 w-36" />
+                  <Skeleton className="h-4 w-32" />
+                </>
+              ) : (
+                <>
+                  <div className="font-medium">
+                    {rs ? fmt(rs.total_lines_changed) : "0"} lines reviewed
+                  </div>
+                  <div className="text-muted-foreground">
+                    {rs ? fmt(rs.total_tokens) : "0"} tokens used
+                  </div>
+                </>
+              )}
+            </CardFooter>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription>Repositories</CardDescription>
+              <CardTitle className="text-4xl tabular-nums">
+                {statsLoading ? <Skeleton className="h-9 w-12" /> : (stats?.total_repos ?? 0)}
+              </CardTitle>
+            </CardHeader>
+            <CardFooter className="flex-col items-start gap-1 text-sm">
+              {statsLoading ? (
+                <>
+                  <Skeleton className="h-4 w-32" />
+                  <Skeleton className="h-4 w-40" />
+                </>
+              ) : (
+                <>
+                  <div className="font-medium">
+                    {stats?.total_files ?? 0} files indexed
+                  </div>
+                  <div className="text-muted-foreground">
+                    {stats?.total_edges ?? 0} repository relationships
+                  </div>
+                </>
+              )}
+            </CardFooter>
+          </Card>
+        </div>
+      )}
 
       {/* Security alerts — populated by the OSV poller. */}
       {vulnSummary && (
@@ -282,7 +293,7 @@ export function DashboardPage() {
             ) : timeseries && timeseries.length > 0 ? (
               <LinesChart key={period} data={timeseries} useBars={period !== "day"} />
             ) : (
-              <Empty />
+              <Empty failed={!!seriesError} />
             )}
           </CardContent>
         </Card>
@@ -298,7 +309,7 @@ export function DashboardPage() {
             ) : timeseries && timeseries.length > 0 ? (
               <ReviewsChart key={period} data={timeseries} useBars={period !== "day"} />
             ) : (
-              <Empty />
+              <Empty failed={!!seriesError} />
             )}
           </CardContent>
         </Card>
@@ -314,7 +325,7 @@ export function DashboardPage() {
             ) : timeseries && timeseries.length > 0 ? (
               <TokensChart key={period} data={timeseries} useBars={period !== "day"} />
             ) : (
-              <Empty />
+              <Empty failed={!!seriesError} />
             )}
           </CardContent>
         </Card>
@@ -331,7 +342,7 @@ export function DashboardPage() {
             ) : timeseries && timeseries.length > 0 ? (
               <SeverityStackedBar key={period} data={timeseries} />
             ) : (
-              <Empty />
+              <Empty failed={!!seriesError} />
             )}
           </CardContent>
         </Card>
@@ -364,10 +375,10 @@ function fmt(n: number): string {
   return String(n)
 }
 
-function Empty() {
+function Empty({ failed }: { failed: boolean }) {
   return (
     <div className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">
-      No data yet
+      {failed ? "Could not load the data" : "No data yet"}
     </div>
   )
 }
@@ -646,6 +657,7 @@ function SecurityAlertsCard({
     { label: "High", count: summary.high, cls: "text-orange-300" },
     { label: "Moderate", count: summary.moderate, cls: "text-yellow-300" },
     { label: "Low", count: summary.low, cls: "text-zinc-300" },
+    { label: "Unknown", count: summary.unknown, cls: "text-zinc-400" },
   ]
 
   return (

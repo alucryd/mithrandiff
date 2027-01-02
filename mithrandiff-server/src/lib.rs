@@ -299,6 +299,7 @@ async fn prepare(
         && let Some(store) = &store
     {
         store.migrate().await?;
+        dashboard::wrap_old_hashes(store).await?;
         // A webhook-only SQLite server can start without dashboard credentials.
         if matches!(store.pool, db::Pool::Pg(_))
             || options.admin_password.is_some()
@@ -427,6 +428,8 @@ async fn listen(mut options: Options) -> Result<()> {
     let dispatcher = tokio::spawn(dispatch::serve(shared, rx, shutdown));
     // Cancel reviews as soon as shutdown starts. Waiting for HTTP to drain first
     // would let one stalled client keep checks open until the process is killed.
+    // Signing in needs the address of the client.
+    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     let server = axum::serve(listener, app).with_graceful_shutdown(async {
         shutdown_signal().await;
         let _ = stop.send(());

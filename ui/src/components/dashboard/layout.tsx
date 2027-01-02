@@ -155,7 +155,12 @@ function AppBreadcrumb() {
       if (part === "new") return "New"
       return webhookName || "Webhook"
     }
-    return PAGE_LABELS[part] || decodeURIComponent(part)
+    if (PAGE_LABELS[part]) return PAGE_LABELS[part]
+    try {
+      return decodeURIComponent(part)
+    } catch {
+      return part // Not every address is valid, such as one that ends in "%".
+    }
   }
 
   // /repos/{owner...}/{repo} doesn't have a real owner-only route, so the

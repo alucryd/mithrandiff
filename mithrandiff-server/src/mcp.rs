@@ -821,6 +821,9 @@ async fn sign_in(remote: &Remote, name: String, password: String) -> Answer<Stri
     if status == 401 {
         return Err("Mithrandiff HTTP 401: Check Mithrandiff credentials".into());
     }
+    if status == 429 {
+        return Err("Mithrandiff HTTP 429: Too many failed sign-ins. Try again later".into());
+    }
     let cookies = response.headers().get_all(header::SET_COOKIE);
     cookies
         .iter()
