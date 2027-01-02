@@ -395,7 +395,7 @@ export function ActivityPage() {
     setRefreshKey((k) => k + 1)
   }
 
-  const { data: timeseries, loading: chartLoading } = useAsync(
+  const { data: timeseries, loading: chartLoading, error: chartError } = useAsync(
     () => (skipped ? Promise.resolve(null) : api.getTimeseries(period)),
     [skipped, period, refreshKey],
   )
@@ -577,6 +577,10 @@ export function ActivityPage() {
         <CardContent className="pt-6">
           {chartLoading && !timeseries ? (
             <Skeleton className="h-[160px] w-full" />
+          ) : chartError ? (
+            <p role="alert" className="flex h-[160px] items-center justify-center text-sm break-words text-destructive">
+              Could not load the chart: {chartError}
+            </p>
           ) : timeseries && timeseries.length > 0 ? (
             <ChartContainer config={chartConfig} className="h-[160px] w-full">
               <AreaChart data={timeseries} margin={{ left: 4, right: 4, top: 4 }}>

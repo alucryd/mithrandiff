@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { api } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 
 export function UninstallModal({
   installationId,
@@ -23,18 +24,18 @@ export function UninstallModal({
 }) {
   const [submitting, setSubmitting] = useState(false)
 
-  const handleKeep = async () => {
-    setSubmitting(true)
-    await api.keepUninstallData(installationId)
-    setSubmitting(false)
-    onDone()
-  }
+  const [error, setError] = useState<string | null>(null)
 
-  const handleDelete = async () => {
+  const submit = async (action: (id: number) => Promise<unknown>) => {
     setSubmitting(true)
-    await api.deleteUninstallData(installationId)
-    setSubmitting(false)
-    onDone()
+    setError(null)
+    try {
+      await action(installationId)
+      onDone()
+    } catch (e) {
+      setError(parseDetail(e))
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -71,16 +72,22 @@ export function UninstallModal({
           </div>
         </div>
 
+        {error && (
+          <p role="alert" className="text-sm break-words text-destructive">
+            {error}
+          </p>
+        )}
+
         <DialogFooter className="gap-2">
           <Button
             variant="destructive"
-            onClick={handleDelete}
+            onClick={() => submit(api.deleteUninstallData)}
             disabled={submitting}
           >
             {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Delete everything
           </Button>
-          <Button onClick={handleKeep} disabled={submitting}>
+          <Button onClick={() => submit(api.keepUninstallData)} disabled={submitting}>
             Keep data
           </Button>
         </DialogFooter>

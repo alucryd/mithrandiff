@@ -12,6 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { api } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useDocumentTitle } from "@/lib/hooks"
 
 export function SetupPage() {
@@ -19,6 +20,7 @@ export function SetupPage() {
   const navigate = useNavigate()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   // "" = inherit from deployment config — an untouched save must not
   // convert mithrandiff.yaml-sourced models into dashboard overrides.
   const [indexingModel, setIndexingModel] = useState("")
@@ -29,27 +31,46 @@ export function SetupPage() {
   const [reviewOptions, setReviewOptions] = useState<ModelOption[]>([])
 
   useEffect(() => {
-    api.getModels().then((data) => {
-      setIndexingModel(data.indexing_source === "config" ? "" : data.indexing_model)
-      setReviewModel(data.review_source === "config" ? "" : data.review_model)
-      setConfigIndexingModel(data.config_indexing_model)
-      setConfigReviewModel(data.config_review_model)
-      setIndexingOptions(data.indexing_options)
-      setReviewOptions(data.review_options)
-      setLoading(false)
-    })
+    api
+      .getModels()
+      .then((data) => {
+        setIndexingModel(data.indexing_source === "config" ? "" : data.indexing_model)
+        setReviewModel(data.review_source === "config" ? "" : data.review_model)
+        setConfigIndexingModel(data.config_indexing_model)
+        setConfigReviewModel(data.config_review_model)
+        setIndexingOptions(data.indexing_options)
+        setReviewOptions(data.review_options)
+        setLoading(false)
+      })
+      .catch((e) => setError(parseDetail(e)))
   }, [])
 
   const handleSave = async () => {
     setSaving(true)
-    await api.saveModels(indexingModel, reviewModel, "")
-    navigate("/")
+    setError(null)
+    try {
+      await api.saveModels(indexingModel, reviewModel, "")
+      navigate("/")
+    } catch (e) {
+      setError(parseDetail(e))
+      setSaving(false)
+    }
   }
 
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        {error ? (
+          // Saving without the current models could replace them.
+          <div className="space-y-3 p-4 text-center">
+            <p role="alert" className="text-sm break-words text-destructive">
+              Could not load the models: {error}
+            </p>
+            <Button onClick={() => window.location.reload()}>Try again</Button>
+          </div>
+        ) : (
+          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        )}
       </div>
     )
   }
@@ -105,6 +126,12 @@ export function SetupPage() {
       <p className="w-fit rounded-md bg-card/95 px-3 py-1 text-center text-xs text-muted-foreground">
         You can change these later in Settings
       </p>
+
+      {error && (
+        <p role="alert" className="rounded-md bg-card/95 px-3 py-1 text-sm break-words text-destructive">
+          {error}
+        </p>
+      )}
 
       <Button className="flex w-full" size="lg" onClick={handleSave} disabled={saving}>
         {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

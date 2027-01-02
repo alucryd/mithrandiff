@@ -163,6 +163,14 @@ function RepoDetailPageContent({
     }
   }
 
+  // Shows the result for a moment. Not if the user has moved on by then.
+  const [indexed, setIndexed] = useState("")
+  useEffect(() => {
+    if (indexed !== `${owner}/${repo}`) return
+    const timer = setTimeout(() => window.location.reload(), 1000)
+    return () => clearTimeout(timer)
+  }, [indexed, owner, repo])
+
   // Poll indexing status continuously so the UI reflects jobs started from
   // anywhere (this page, the setup modal, a webhook-driven backfill, etc.).
   useEffect(() => {
@@ -185,7 +193,7 @@ function RepoDetailPageContent({
           if (indexing) {
             setIndexing(false)
             setCancelling(false)
-            setTimeout(() => window.location.reload(), 1000)
+            setIndexed(`${owner}/${repo}`)
           }
         } else if (job && job.status === "failed") {
           setIndexStatus(`Failed: ${job.error}`)

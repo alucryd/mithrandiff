@@ -14,27 +14,41 @@ import {
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api, type RepoListItem } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useDocumentTitle } from "@/lib/hooks"
 
 export function ReposPage() {
   useDocumentTitle("Repositories")
   const [repos, setRepos] = useState<RepoListItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [searchParams] = useSearchParams()
   // Seed the filter from `?owner=` so breadcrumb links can pre-filter the list.
   const [search, setSearch] = useState(searchParams.get("owner") ?? "")
 
-  // Initial load + poll while any repo is indexing
+  const hasIndexing = repos.some((r) => r.status === "indexing")
+
+  // Poll fast while indexing, slow otherwise, as it can start from anywhere.
   useEffect(() => {
-    const load = () => {
-      api.listRepos().then(setRepos).finally(() => setLoading(false))
+    let cancelled = false
+    const load = async () => {
+      try {
+        const found = await api.listRepos()
+        if (cancelled) return
+        setRepos(found)
+        setError(null)
+      } catch (e) {
+        if (!cancelled) setError(parseDetail(e))
+      }
+      if (!cancelled) setLoading(false)
     }
     load()
-    const interval = setInterval(load, 5000)
-    return () => clearInterval(interval)
-  }, [])
-
-  const hasIndexing = repos.some((r) => r.status === "indexing")
+    const interval = setInterval(load, hasIndexing ? 5000 : 30000)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [hasIndexing])
 
   const filtered = repos.filter(
     (r) =>
@@ -73,6 +87,12 @@ export function ReposPage() {
           className="pl-9"
         />
       </div>
+
+      {error && (
+        <p role="alert" className="text-sm break-words text-destructive">
+          Could not load the repositories: {error}
+        </p>
+      )}
 
       <Card>
         <CardHeader>
@@ -138,9 +158,11 @@ export function ReposPage() {
               })}
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground">
-              No repositories found.
-            </p>
+            (repos.length > 0 || !error) && (
+              <p className="text-sm text-muted-foreground">
+                No repositories found.
+              </p>
+            )
           )}
         </CardContent>
       </Card>

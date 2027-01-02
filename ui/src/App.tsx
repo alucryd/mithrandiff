@@ -90,10 +90,10 @@ function AppShell() {
   const { user } = useAuth()
   const [showInstallPopup, setShowInstallPopup] = useState(false)
   const closeInstallPopup = useCallback(() => setShowInstallPopup(false), [])
-  const [pendingUninstall, setPendingUninstall] = useState<{
-    installation_id: number
-    owner: string
-  } | null>(null)
+  const [uninstalls, setUninstalls] = useState<
+    { installation_id: number; owner: string }[]
+  >([])
+  const pendingUninstall = uninstalls.at(0)
 
   // Check initial state + subscribe to SSE
   useEffect(() => {
@@ -127,11 +127,9 @@ function AppShell() {
           if (!cancelled && canIndex) setShowInstallPopup(true)
         }
 
-        // Show uninstall popup if any pending uninstalls
-        const uninstalls = await api.listPendingUninstalls()
-        if (!cancelled && uninstalls.length > 0) {
-          setPendingUninstall(uninstalls[0])
-        }
+        // Show an uninstall popup for each pending uninstall, one at a time
+        const pending = await api.listPendingUninstalls()
+        if (!cancelled) setUninstalls(pending)
       } catch {
         // ignore
       }
@@ -155,10 +153,10 @@ function AppShell() {
     eventSource.addEventListener("uninstall_pending", (e) => {
       try {
         const data = JSON.parse((e as MessageEvent).data)
-        setPendingUninstall({
-          installation_id: data.installation_id,
-          owner: data.owner,
-        })
+        setUninstalls((all) => [
+          ...all.filter((u) => u.installation_id !== data.installation_id),
+          { installation_id: data.installation_id, owner: data.owner },
+        ])
       } catch {
         // ignore
       }
@@ -175,9 +173,10 @@ function AppShell() {
       {/* Uninstall popup takes priority */}
       {pendingUninstall && (
         <UninstallModal
+          key={pendingUninstall.installation_id}
           installationId={pendingUninstall.installation_id}
           owner={pendingUninstall.owner}
-          onDone={() => setPendingUninstall(null)}
+          onDone={() => setUninstalls((all) => all.slice(1))}
         />
       )}
       <SetupModal
