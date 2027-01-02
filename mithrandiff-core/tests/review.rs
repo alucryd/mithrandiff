@@ -466,6 +466,9 @@ fn only_new_package_versions_are_looked_up() {
     let requirements = |old, new| added("requirements.txt", &[old], &[new], &["b==1.0"]);
     assert_eq!(requirements("a==1.0", "a==1.1"), ["PyPI a 1.1"]);
     assert!(requirements("a==1.0", "a==1.0  # pinned").is_empty());
+    for address in ["a @ https://corp.test/a.whl", "a@git+https://corp.test/a"] {
+        assert!(requirements("a==1.0", address).is_empty());
+    }
 }
 
 #[test]

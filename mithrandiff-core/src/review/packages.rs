@@ -287,6 +287,8 @@ pub(super) fn added(files: &[File], contents: &[(String, String)]) -> Vec<Packag
                 .find_map(|text| lines.iter().find(|(_, line)| mentions(line, text)));
             if let Some(&(line, _)) = line
                 && !version.is_empty()
+                // An address instead of a version, which can hold private names.
+                && !version.starts_with('@')
                 && !known.contains(&(package.name.clone(), package.requirement.clone()))
                 && seen.insert((package.ecosystem, package.name.clone(), version.clone()))
             {
