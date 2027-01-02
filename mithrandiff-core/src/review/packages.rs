@@ -1,5 +1,5 @@
 //! Packages a pull request adds or updates, and advisories about them.
-use super::{Comment, diff::File};
+use super::{Comment, before::undo, diff::File};
 use crate::confidence::Severity;
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -100,24 +100,25 @@ pub(crate) fn python(spec: &str) -> Option<Declared> {
     })
 }
 
-fn pyproject(data: &Value) -> Vec<Declared> {
+/// The packages in a pyproject.toml, with the name of their group if they are in one.
+pub(crate) fn pyproject(data: &Value) -> Vec<(Option<&str>, Declared)> {
     let project = &data["project"];
-    let groups = entries(project, "optional-dependencies").map(|(_, group)| group);
-    let mut found: Vec<_> = std::iter::once(&project["dependencies"])
-        .chain(groups)
-        .filter_map(Value::as_array)
-        .flatten()
-        .filter_map(|spec| python(spec.as_str()?))
-        .collect();
+    let groups = entries(project, "optional-dependencies").map(|(name, g)| (Some(&**name), g));
+    let mut found = vec![];
+    for (group, specs) in std::iter::once((None, &project["dependencies"])).chain(groups) {
+        let specs = specs.as_array().into_iter().flatten();
+        found.extend(specs.filter_map(|spec| Some((group, python(spec.as_str()?)?))));
+    }
     let poetry = &data["tool"]["poetry"];
-    let groups = entries(poetry, "group").map(|(_, group)| group);
-    for table in std::iter::once(poetry).chain(groups) {
+    let groups = entries(poetry, "group").map(|(name, g)| (Some(&**name), g));
+    for (group, table) in std::iter::once((None, poetry)).chain(groups) {
         for (name, spec) in entries(table, "dependencies").filter(|(name, _)| *name != "python") {
-            found.push(Declared {
+            let package = Declared {
                 ecosystem: "PyPI",
                 name: name.clone(),
                 requirement: requirement(spec).into(),
-            });
+            };
+            found.push((group, package));
         }
     }
     found
@@ -129,46 +130,51 @@ pub(crate) fn requirement(spec: &Value) -> &str {
     version.unwrap_or_default().trim()
 }
 
-fn cargo(data: &Value) -> Vec<Declared> {
+/// Every dependency in a Cargo.toml: its section, the crate and the specification.
+pub(crate) fn crates(data: &Value) -> impl Iterator<Item = (&'static str, &str, &Value)> {
     let targets = entries(data, "target").map(|(_, table)| table);
-    [data, &data["workspace"]]
-        .into_iter()
-        .chain(targets)
-        .flat_map(|table| {
-            ["dependencies", "dev-dependencies", "build-dependencies"]
-                .into_iter()
-                .flat_map(|section| entries(table, section))
-        })
-        .filter(|(_, spec)| {
+    let tables = [data, &data["workspace"]].into_iter().chain(targets);
+    tables.flat_map(|table| {
+        ["dependencies", "dev-dependencies", "build-dependencies"]
+            .into_iter()
+            .flat_map(|section| {
+                entries(table, section).map(move |(name, spec)| {
+                    (section, spec["package"].as_str().unwrap_or(name), spec)
+                })
+            })
+    })
+}
+
+fn cargo(data: &Value) -> Vec<Declared> {
+    crates(data)
+        .filter(|(_, _, spec)| {
             // Crates hosted elsewhere are not the ones on crates.io.
             let elsewhere = ["path", "git", "registry", "registry-index"];
             EXACT.is_match(requirement(spec)) && !elsewhere.iter().any(|k| spec.get(k).is_some())
         })
-        .map(|(name, spec)| Declared {
+        .map(|(_, name, spec)| Declared {
             ecosystem: "crates.io",
-            name: spec["package"].as_str().unwrap_or(name).into(),
+            name: name.into(),
             requirement: requirement(spec).into(),
         })
         .collect()
 }
 
-fn go(content: &str) -> Vec<Declared> {
+/// The name and version of each module in a go.mod, and whether it is indirect.
+pub(crate) fn modules(content: &str) -> Vec<(&str, &str, bool)> {
     let mut found = vec![];
     let mut block = false;
     for line in content.lines() {
-        let line = line.split("//").next().unwrap_or_default().trim();
-        if line.starts_with("require (") {
+        let (spec, comment) = line.split_once("//").unwrap_or((line, ""));
+        let spec = spec.trim();
+        if spec.starts_with("require (") {
             block = true;
-        } else if line == ")" {
+        } else if spec == ")" {
             block = false;
-        } else if let Some(spec) = line.strip_prefix("require ").or(block.then_some(line))
+        } else if let Some(spec) = spec.strip_prefix("require ").or(block.then_some(spec))
             && let [name, version] = spec.split_whitespace().collect::<Vec<_>>()[..]
         {
-            found.push(Declared {
-                ecosystem: "Go",
-                name: name.into(),
-                requirement: version.into(),
-            });
+            found.push((name, version, comment.contains("indirect")));
         }
     }
     found
@@ -193,9 +199,16 @@ fn declared(path: &str, content: &str) -> Option<Vec<Declared>> {
     Some(match name {
         "package.json" => npm(&data()?),
         "composer.json" => composer(&data()?),
-        "pyproject.toml" => pyproject(&data()?),
+        "pyproject.toml" => pyproject(&data()?).into_iter().map(|(_, p)| p).collect(),
         "Cargo.toml" => cargo(&data()?),
-        "go.mod" => go(content),
+        "go.mod" => modules(content)
+            .into_iter()
+            .map(|(name, version, _)| Declared {
+                ecosystem: "Go",
+                name: name.into(),
+                requirement: version.into(),
+            })
+            .collect(),
         name if name.starts_with("requirements") && name.ends_with(".txt") => content
             .lines()
             .map(str::trim)
@@ -204,44 +217,6 @@ fn declared(path: &str, content: &str) -> Option<Vec<Declared>> {
             .collect(),
         _ => return None,
     })
-}
-
-/// The file before the change, and its added lines. None if the diff does not
-/// belong to this content.
-fn before<'a>(file: &'a File, content: &'a str) -> Option<(String, Vec<(u64, &'a str)>)> {
-    let lines: Vec<_> = content.lines().collect();
-    let mut old = vec![];
-    let mut added = vec![];
-    let mut next = 0;
-    for hunk in &file.hunks {
-        // A hunk that only removes lines names the line before it.
-        let start = usize::try_from(hunk.start).ok()?;
-        let start = if hunk.length == 0 {
-            start
-        } else {
-            start.checked_sub(1)?
-        };
-        old.extend_from_slice(lines.get(next..start)?);
-        next = start;
-        for line in hunk.text.lines().filter(|s| !s.starts_with(['@', '\\'])) {
-            if let Some(removed) = line.strip_prefix('-') {
-                old.push(removed);
-                continue;
-            }
-            let text = line.get(1..).unwrap_or_default();
-            if lines.get(next) != Some(&text) {
-                return None;
-            }
-            next += 1;
-            if line.starts_with('+') {
-                added.push((next as u64, text));
-            } else {
-                old.push(text);
-            }
-        }
-    }
-    old.extend_from_slice(lines.get(next..)?);
-    Some((old.join("\n"), added))
 }
 
 /// Whether a line has this name or version, and not merely as part of another.
@@ -270,10 +245,10 @@ pub(super) fn added(files: &[File], contents: &[(String, String)]) -> Vec<Packag
         let Some(file) = files.iter().find(|f| f.path == *path) else {
             continue;
         };
-        let (Some(new), Some((old, lines))) = (declared(path, content), before(file, content))
-        else {
+        let (Some(new), Some(old)) = (declared(path, content), undo(file, content)) else {
             continue;
         };
+        let lines = file.new_lines();
         let known: HashSet<_> = declared(path, &old)
             .unwrap_or_default()
             .into_iter()

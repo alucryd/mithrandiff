@@ -1,7 +1,7 @@
 //! Every package a repository's manifests and lockfiles name.
 use crate::review::{
     is_manifest,
-    packages::{EXACT, NPM_NAME, entries, parsed, python, regex, requirement},
+    packages::{self, EXACT, NPM_NAME, crates, entries, modules, parsed, regex, requirement},
 };
 use regex::Regex;
 use serde::Serialize;
@@ -100,49 +100,29 @@ fn pyproject(data: &Value) -> Vec<Package> {
     let dev = |group: &str| {
         ["dev", "test", "testing", "lint", "docs"].contains(&group.to_lowercase().as_str())
     };
-    let project = &data["project"];
-    let groups = entries(project, "optional-dependencies").map(|(name, g)| (g, dev(name)));
-    let mut found = vec![];
-    for (group, dev) in std::iter::once((&project["dependencies"], false)).chain(groups) {
-        let specs = group.as_array().into_iter().flatten();
-        found.extend(
-            specs
-                .filter_map(|spec| python(spec.as_str()?))
-                .map(|p| pip(&p.name, &p.requirement, dev)),
-        );
-    }
-    let poetry = &data["tool"]["poetry"];
-    let groups = entries(poetry, "group").map(|(name, g)| (g, dev(name)));
-    for (table, dev) in std::iter::once((poetry, false)).chain(groups) {
-        let specs = entries(table, "dependencies").filter(|(name, _)| *name != "python");
-        found.extend(specs.map(|(name, spec)| package("pip", name, requirement(spec), dev)));
-    }
-    found
+    packages::pyproject(data)
+        .into_iter()
+        .map(|(group, p)| pip(&p.name, &p.requirement, group.is_some_and(dev)))
+        .collect()
 }
 
 fn cargo(data: &Value) -> Vec<Package> {
-    let targets = entries(data, "target").map(|(_, table)| table);
-    let mut found = vec![];
-    for table in [data, &data["workspace"]].into_iter().chain(targets) {
-        for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
-            for (name, spec) in entries(table, section) {
-                // The workspace root has the version of a crate it shares.
-                let shared = spec["workspace"] == true;
-                if !(spec.is_string() || spec.is_object()) || shared || spec.get("path").is_some() {
-                    continue;
-                }
-                let name = spec["package"].as_str().unwrap_or(name);
-                let version = requirement(spec);
-                let mut elsewhere = ["git", "registry", "registry-index"].iter();
-                found.push(Package {
-                    // A range also accepts releases that fixed a problem.
-                    scan: EXACT.is_match(version) && !elsewhere.any(|k| spec.get(k).is_some()),
-                    ..package("rust", name, version, section == "dev-dependencies")
-                });
+    crates(data)
+        .filter(|(_, _, spec)| {
+            // The workspace root has the version of a crate it shares.
+            let shared = spec["workspace"] == true;
+            (spec.is_string() || spec.is_object()) && !shared && spec.get("path").is_none()
+        })
+        .map(|(section, name, spec)| {
+            let version = requirement(spec);
+            let mut elsewhere = ["git", "registry", "registry-index"].iter();
+            Package {
+                // A range also accepts releases that fixed a problem.
+                scan: EXACT.is_match(version) && !elsewhere.any(|k| spec.get(k).is_some()),
+                ..package("rust", name, version, section == "dev-dependencies")
             }
-        }
-    }
-    found
+        })
+        .collect()
 }
 
 fn cargo_lock(data: &Value) -> Vec<Package> {
@@ -161,25 +141,6 @@ fn cargo_lock(data: &Value) -> Vec<Package> {
             })
         })
         .collect()
-}
-
-fn go(content: &str) -> Vec<Package> {
-    let mut found = vec![];
-    let mut block = false;
-    for line in content.lines().map(str::trim) {
-        let (spec, comment) = line.split_once("//").unwrap_or((line, ""));
-        let spec = spec.trim();
-        if spec.starts_with("require (") {
-            block = true;
-        } else if spec == ")" {
-            block = false;
-        } else if let Some(spec) = spec.strip_prefix("require ").or(block.then_some(spec))
-            && let [name, version] = spec.split_whitespace().collect::<Vec<_>>()[..]
-        {
-            found.push(package("go", name, version, comment.contains("indirect")));
-        }
-    }
-    found
 }
 
 fn docker(content: &str) -> Vec<Package> {
@@ -297,7 +258,10 @@ pub fn packages(path: &str, content: &str) -> Vec<Package> {
         "pyproject.toml" => pyproject(&data),
         "Cargo.toml" => cargo(&data),
         "Cargo.lock" => cargo_lock(&data),
-        "go.mod" => go(content),
+        "go.mod" => modules(content)
+            .into_iter()
+            .map(|(name, version, indirect)| package("go", name, version, indirect))
+            .collect(),
         name if name.ends_with(".txt") => requirements(path, content),
         _ => docker(content),
     };

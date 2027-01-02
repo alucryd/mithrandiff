@@ -2076,20 +2076,24 @@ def test_more_room_survives_a_refused_thinking_level(serve):
 CHECKED = {"self_critique": True}
 
 
+class Recorder:
+    """Keeps what Python asks a model."""
+
+    def __init__(self):
+        self.prompts = []
+
+    async def complete(self, messages, **_):
+        self.prompts.append(messages)
+        return ""
+
+    complete_with_tools = complete
+
+
 def python_check(comments, diff, rules=(), custom=()):
     """The prompt Python grades these findings with."""
-    prompts = []
-
-    class Recorder:
-        async def complete_with_tools(self, messages, **_):
-            prompts.extend(messages)
-
-    asyncio.run(
-        self_critique(
-            Recorder(), comments, rules, custom, Recorder(), diff_files=parse_diff(diff).files
-        )
-    )
-    return prompts[0]["content"]
+    llm = Recorder()
+    asyncio.run(self_critique(llm, comments, rules, custom, llm, diff_files=parse_diff(diff).files))
+    return llm.prompts[0][0]["content"]
 
 
 def test_the_review_knows_what_ci_checks(serve):
@@ -2610,13 +2614,6 @@ def test_summary_covers_the_posted_findings(serve):
         sim.call().reply()
         call = sim.call()
 
-        prompts = []
-
-        class Python:
-            async def complete(self, messages, **_):
-                prompts.append(messages)
-                return ""
-
         found = json.loads(REPLY)["comments"][0]
         comment = ReviewComment(
             path=found["path"],
@@ -2628,13 +2625,13 @@ def test_summary_covers_the_posted_findings(serve):
             body="",
             confidence=1,
         )
-        llm = Python()
+        llm = Recorder()
         asyncio.run(
             regenerate_summary(
                 llm, [comment], [], "Test PR", "Synthetic description", "", llm, "Be brief."
             )
         )
-        assert call.body["messages"] == renamed(prompts[0])
+        assert call.body["messages"] == renamed(llm.prompts[0])
         assert call.body["temperature"] == 0 and "response_format" not in call.body
         call.reply("<think>private-canary</think>Totals are wrong.")
         assert sim.result()["result"]["delivery"] == "delivered"
@@ -2797,22 +2794,15 @@ def test_release_notes_in_the_description_like_python(serve, mode):
         sim.call().reply(json.dumps(described))
         call = sim.call()
 
-        prompts = []
-
-        class Python:
-            async def complete(self, messages, **_):
-                prompts.append(messages)
-                return ""
-
         entries = [
             WalkthroughFileEntry("src/cart.rs", FileChangeType.ADDED, "Computes totals.", "Cart"),
             WalkthroughFileEntry("b.rs", FileChangeType.MODIFIED, "", "Cart"),
         ]
         python = WalkthroughResult(summary="Updates.", file_changes=entries)
-        llm = Python()
+        llm = Recorder()
         title, author = "Test PR", "Mine.\n\nAfter."
         asyncio.run(generate_pr_summary(llm, python, title, author, llm, "Be brief."))
-        assert call.body["messages"] == renamed(prompts[0])
+        assert call.body["messages"] == renamed(llm.prompts[0])
 
         # The author edits the description while the review runs.
         sim.description = old = old.replace("Mine.", "Edited.")

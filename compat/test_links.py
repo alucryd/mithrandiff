@@ -7,14 +7,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from mira.dashboard.auth import AuthMiddleware, create_auth_router
 from mira.index.store import ExternalRef, FileSummary, IndexStore, SymbolInfo
 from mira.models import WalkthroughResult
 from test_context import QUIET
-from test_dashboard import clean, pages, rust_client, sign_in  # noqa: F401
+from test_dashboard import clean, pages, python_client, rust_client, sign_in  # noqa: F401
 from test_server import serve, walkthrough  # noqa: F401
 
 URL = "/api/relationships"
@@ -50,11 +47,7 @@ def org(clean, tmp_path, monkeypatch):  # noqa: F811
             store.upsert_summary(FileSummary(path, "", summary, **known))
         store._commit()
 
-    server = FastAPI()
-    server.add_middleware(AuthMiddleware, db=app)
-    server.include_router(create_auth_router(app))
-    server.include_router(api.router)
-    yield url, app, add, lambda: TestClient(server)
+    yield url, app, add, python_client(app, api.router)
     for table in ("repos", "files", "symbols", "symbol_refs", "external_refs"):
         app._exec(f"DELETE FROM {table}")
     app._exec("TRUNCATE relationship_overrides, custom_edges RESTART IDENTITY")

@@ -6,13 +6,10 @@ from contextlib import contextmanager
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from mira.dashboard.auth import AuthMiddleware, create_auth_router
 from mira.index.pg_store import PgIndexStore
 from mira.security import osv, poller
-from test_dashboard import clean, pages, rust_client, sign_in  # noqa: F401
+from test_dashboard import clean, pages, python_client, rust_client, sign_in  # noqa: F401
 from test_push import push
 from test_server import serve  # noqa: F401
 
@@ -208,17 +205,13 @@ def both(serve, org, pages, monkeypatch):  # noqa: F811
     from mira.dashboard import api
 
     monkeypatch.setattr(api, "_app_db", app)
-    server = FastAPI()
-    server.add_middleware(AuthMiddleware, db=app)
-    server.include_router(create_auth_router(app))
-    server.include_router(api.router)
 
     @contextmanager
     def connect():
         with (
             serve(database=url, pages=pages) as sim,
             rust_client(sim)() as rust,
-            TestClient(server) as python,
+            python_client(app, api.router)() as python,
         ):
             for path in ("/api/vulnerabilities", "/api/packages/search"):
                 assert rust.get(path).status_code == 401
