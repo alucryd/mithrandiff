@@ -669,6 +669,28 @@ impl Store {
             .map_err(failed)
     }
 
+    /// The users whose password has no slow hash. Those have a `$`.
+    pub async fn old_hashes(&self) -> Result<Vec<(i32, String)>> {
+        self.pool
+            .query_as("SELECT id, password_hash FROM users WHERE password_hash NOT LIKE '%$%'")
+            .fetch_all()
+            .await
+            .map_err(failed)
+    }
+
+    /// Unless the password changed in the meantime.
+    pub async fn replace_hash(&self, user: i32, old: &str, new: &str) -> Result<()> {
+        self.pool
+            .query("UPDATE users SET password_hash=$3 WHERE id=$1 AND password_hash=$2")
+            .bind(user)
+            .bind(old)
+            .bind(new)
+            .execute()
+            .await
+            .map(|_| ())
+            .map_err(failed)
+    }
+
     pub async fn set_theme(&self, user: i32, theme: &str) -> Result<()> {
         self.pool
             .query("UPDATE users SET theme=$2 WHERE id=$1")

@@ -6,7 +6,7 @@ use crate::{
 };
 use axum::{
     Extension, Json, Router,
-    extract::{FromRequest, Path, Request, State, rejection::JsonRejection},
+    extract::{ConnectInfo, FromRequest, Path, Request, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header},
     middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
@@ -15,7 +15,12 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv6Addr, SocketAddr},
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
+};
 use subtle::ConstantTimeEq;
 use tokio::sync::Semaphore;
 
@@ -27,8 +32,47 @@ const ROUNDS: u32 = 600_000;
 /// Checked when the user does not exist, so that this takes as long.
 const NOBODY: &str = "pbkdf2$600000$00$00";
 
+/// Before the hash of an old hash. Early Python versions stored a plain SHA-256.
+const WRAPPED: &str = "sha256-";
+
 /// Each password takes a CPU core for a moment, and anyone can try to sign in.
 static HASHING: Semaphore = Semaphore::const_new(2);
+
+/// Wrong passwords that one address may send within `PAUSE`.
+const TRIES: u32 = 10;
+const PAUSE: Duration = Duration::from_secs(15 * 60);
+/// How many, and since when. By address and not by user, as anyone could lock out
+/// the admin otherwise.
+type Tries = HashMap<IpAddr, (u32, Instant)>;
+static TRIED: LazyLock<Mutex<Tries>> = LazyLock::new(Mutex::default);
+
+/// Whether this address may try another password. Counts it as wrong until it turns
+/// out right, so that many at once count too.
+fn may_try(tried: &mut Tries, from: IpAddr, now: Instant) -> bool {
+    tried.retain(|_, (_, since)| now.duration_since(*since) < PAUSE);
+    let (count, _) = tried.entry(from).or_insert((0, now));
+    let may = *count < TRIES;
+    *count += u32::from(may);
+    may
+}
+
+/// Who sent a request, also behind a proxy. One IPv6 client has a whole /64.
+/// shortcut: believes the header from any private address. Let admins name their
+/// proxies if clients there cannot be trusted.
+fn sender(peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
+    let peer = peer.ip().to_canonical();
+    let near = match peer {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_loopback(),
+    };
+    // The proxy adds the last one. The client can make up those before it.
+    let told = headers.get_all("x-forwarded-for").iter().next_back();
+    let told = told.and_then(|v| v.to_str().ok()?.rsplit(',').next()?.trim().parse().ok());
+    match told.filter(|_| near).unwrap_or(peer).to_canonical() {
+        IpAddr::V6(ip) => Ipv6Addr::from_bits(ip.to_bits() >> 64 << 64).into(),
+        ip => ip,
+    }
+}
 
 pub(crate) type App = Arc<Shared>;
 pub(crate) type Reply = std::result::Result<Response, Failure>;
@@ -94,20 +138,18 @@ fn derive(password: &str, salt: &[u8], rounds: u32) -> String {
 }
 
 fn matches(password: &str, stored: &str) -> bool {
+    if let Some(stored) = stored.strip_prefix(WRAPPED) {
+        let old = Sha256::digest(format!("mira_salt_v1:{password}"));
+        return matches(&hex::encode(old), stored);
+    }
     let parts: Vec<_> = stored.split('$').collect();
-    let (found, expected) = match parts[..] {
-        ["pbkdf2", rounds, salt, expected] => {
-            let (Ok(rounds), Ok(salt)) = (rounds.parse(), hex::decode(salt)) else {
-                return false;
-            };
-            (derive(password, &salt, rounds), expected)
-        }
-        // Python replaces these at the next sign-in, and so do we.
-        _ => (
-            hex::encode(Sha256::digest(format!("mira_salt_v1:{password}"))),
-            stored,
-        ),
+    let ["pbkdf2", rounds, salt, expected] = parts[..] else {
+        return false;
     };
+    let (Ok(rounds), Ok(salt)) = (rounds.parse(), hex::decode(salt)) else {
+        return false;
+    };
+    let found = derive(password, &salt, rounds);
     found.as_bytes().ct_eq(expected.as_bytes()).into()
 }
 
@@ -132,6 +174,16 @@ async fn hash(password: String) -> Result<String> {
         )
     })
     .await
+}
+
+/// Protects the old hashes of users who have not signed in since. Signing in
+/// replaces them.
+pub(crate) async fn wrap_old_hashes(store: &Store) -> Result<()> {
+    for (user, old) in store.old_hashes().await? {
+        let new = format!("{WRAPPED}{}", hash(old.clone()).await?);
+        store.replace_hash(user, &old, &new).await?;
+    }
+    Ok(())
 }
 
 /// A database without an admin gets one.
@@ -211,11 +263,24 @@ struct Login {
     password: String,
 }
 
-async fn login(State(app): State<App>, headers: HeaderMap, Body(body): Body<Login>) -> Reply {
+async fn login(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Body(body): Body<Login>,
+) -> Reply {
     let store = store(&app)?;
+    let from = sender(peer, &headers);
+    if !may_try(&mut TRIED.lock().unwrap(), from, Instant::now()) {
+        let reason = "Too many failed sign-ins. Try again in 15 minutes";
+        return refuse(StatusCode::TOO_MANY_REQUESTS, reason);
+    }
     let Some(user) = authenticate(store, &body.username, body.password).await? else {
         return refuse(StatusCode::UNAUTHORIZED, "Invalid credentials");
     };
+    if let Some((count, _)) = TRIED.lock().unwrap().get_mut(&from) {
+        *count = count.saturating_sub(1);
+    }
     let token = random::<32>()?;
     store.sign_in(user.id, &token, WEEK).await?;
     // A proxy that ends HTTPS says so here. A client that lies about it only
@@ -539,6 +604,35 @@ mod tests {
         assert_eq!(token(&headers), Some("old"));
         headers.append(header::COOKIE, "mithrandiff_session=t=1".parse().unwrap());
         assert_eq!(token(&headers), Some("t=1"));
+    }
+
+    #[test]
+    fn an_address_gets_a_few_wrong_passwords() {
+        let (mut tried, now) = (Tries::new(), Instant::now());
+        let [a, b] = ["192.0.2.1", "192.0.2.2"].map(|ip| ip.parse().unwrap());
+        assert!((0..TRIES).all(|_| may_try(&mut tried, a, now)));
+        assert!(!may_try(&mut tried, a, now));
+        assert!(may_try(&mut tried, b, now));
+        assert!(may_try(&mut tried, a, now + PAUSE));
+        assert_eq!(tried.len(), 1);
+    }
+
+    #[test]
+    fn finds_the_sender_behind_a_proxy() {
+        for (peer, told, expected) in [
+            ("192.0.2.1:1", "", "192.0.2.1"),
+            ("192.0.2.1:1", "192.0.2.9", "192.0.2.1"),
+            ("10.0.0.1:1", "", "10.0.0.1"),
+            ("10.0.0.1:1", "odd", "10.0.0.1"),
+            ("10.0.0.1:1", "192.0.2.8, 192.0.2.9", "192.0.2.9"),
+            ("[::ffff:127.0.0.1]:1", "::ffff:192.0.2.9", "192.0.2.9"),
+            ("[::1]:1", "2001:db8:1:2:3:4:5:6", "2001:db8:1:2::"),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-forwarded-for", told.parse().unwrap());
+            let found = sender(peer.parse().unwrap(), &headers);
+            assert_eq!(found.to_string(), expected, "{peer} {told}");
+        }
     }
 
     #[test]

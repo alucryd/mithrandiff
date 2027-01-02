@@ -689,6 +689,9 @@ target/release/mithrandiff serve --config /path/to/mithrandiff.yaml
 - Signing in, sessions, themes, password changes, user management and MCP keys work
   and share Python's rows. Someone signed in to one server is signed in to the other
   if both use the same host name.
+- At startup, Mithrandiff protects the weak password hashes of early Python versions.
+  **Python and older Mithrandiff versions refuse those users' passwords** until they
+  sign in here once.
 - The overview, the activity page, the list of repositories and each repository's
   details read the database.
 - Settings, models, rules and branch policies can be changed by admins. Anyone signed
@@ -718,6 +721,10 @@ target/release/mithrandiff serve --config /path/to/mithrandiff.yaml
 - Signing in and everything people change in the dashboard write to the database
   even without `--publish`.
 - Behind HTTPS, have the proxy set `X-Forwarded-Proto` so the cookie is `Secure`.
+- After 10 failed sign-ins within 15 minutes, an address has to wait for the rest of that
+  time. **Have the proxy set `X-Forwarded-For`**, or all its clients share one limit.
+  Mithrandiff takes the last address in it, and only from a proxy with a private address.
+  A restart forgets the count.
 
 ## Connect coding agents over MCP
 

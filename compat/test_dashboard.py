@@ -193,13 +193,18 @@ def test_sessions_passwords_and_keys_work_in_both(serve, clean, pages):  # noqa:
     with serve(database=url, pages=pages) as sim:
         rust, python = rust_client(sim)(), python_client(app)()
         with rust, python:
+            # Protected at the start, before anyone signs in.
+            ((wrapped,),) = app._rows("SELECT password_hash FROM users WHERE id = 1")
+            assert wrapped.startswith("sha256-pbkdf2$") and legacy not in wrapped
+            assert sign_in(rust, password="wrong").status_code == 401
+            assert sign_in(rust, password=legacy).status_code == 401
             first = sign_in(rust)
             # Without HTTPS a Secure cookie would never come back.
             assert "Secure" not in first.headers["set-cookie"]
             python.cookies.set("mira_session", rust.cookies["mithrandiff_session"])
             assert python.get("/api/auth/me").json()["username"] == "admin"
             # The old hash was replaced by one Python accepts.
-            assert app._rows("SELECT password_hash FROM users WHERE id = 1")[0][0] != legacy
+            assert app._rows("SELECT password_hash FROM users WHERE id = 1")[0][0] != wrapped
             assert app.authenticate("admin", PASSWORD)
             body = {"name": "k", "current_password": PASSWORD, "access": "read-write"}
             key = rust.post("/api/auth/mcp-keys", json=body).json()["key"]
@@ -215,6 +220,18 @@ def test_sessions_passwords_and_keys_work_in_both(serve, clean, pages):  # noqa:
 
             app._exec("UPDATE sessions SET expires_at = NOW() - INTERVAL '1 second'")
             assert rust.get("/api/auth/me").json() == {"error": "Session expired"}
+
+
+def test_wrong_passwords_are_limited(serve, clean, pages):  # noqa: F811
+    with serve(database=clean[0], pages=pages) as sim, rust_client(sim)() as client:
+        near, far = ({"X-Forwarded-For": f"192.0.2.{n}"} for n in (1, 2))
+        # Right ones do not count.
+        codes = [sign_in(client, **near).status_code for _ in range(2)]
+        codes += [sign_in(client, password="wrong", **near).status_code for _ in range(10)]
+        assert codes == [200] * 2 + [401] * 10
+        refused = sign_in(client, **near)
+        assert refused.status_code == 429 and "15 minutes" in refused.json()["error"]
+        assert sign_in(client, **far).status_code == 200
 
 
 def test_pages_and_unknown_paths(serve, clean, pages):  # noqa: F811
