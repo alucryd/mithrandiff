@@ -233,6 +233,20 @@ def test_wrong_passwords_are_limited(serve, clean, pages):  # noqa: F811
         assert refused.status_code == 429 and "15 minutes" in refused.json()["error"]
         assert sign_in(client, **far).status_code == 200
 
+        # Someone signed in cannot guess the password elsewhere, with one shared limit.
+        def change(password):
+            body = {"current_password": password, "new_password": PASSWORD}
+            return client.post("/api/auth/change-password", json=body, headers=far).status_code
+
+        def key(password):
+            body = {"name": "k", "current_password": password}
+            return client.post("/api/auth/mcp-keys", json=body, headers=far).status_code
+
+        assert [change(PASSWORD), key(PASSWORD)] == [200, 201]
+        assert [f("wrong") for f in (change, key) * 5] == [400, 403] * 5
+        assert [change(PASSWORD), key(PASSWORD)] == [429] * 2
+        assert sign_in(client, **far).status_code == 429
+
 
 def test_pages_and_unknown_paths(serve, clean, pages):  # noqa: F811
     url, app = clean
