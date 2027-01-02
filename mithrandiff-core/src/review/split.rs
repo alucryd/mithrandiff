@@ -9,7 +9,7 @@ fn tokens(text: &str) -> usize {
 }
 
 /// The first old and new line of a hunk header.
-fn starts(header: &str) -> Option<(u64, u64)> {
+pub(super) fn starts(header: &str) -> Option<(u64, u64)> {
     let (old, new) = header.strip_prefix("@@ -")?.split_once(" +")?;
     let first = |s: &str| s.split([',', ' ']).next()?.parse().ok();
     Some((first(old)?, first(new)?))

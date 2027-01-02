@@ -138,6 +138,20 @@ fn later_rounds_tighten_filters_and_keep_high_confidence_bugs() {
 }
 
 #[test]
+fn null_fields_do_not_cost_the_findings() {
+    let plan = Plan::prepare(&patch("a.rs"), single_pass(), |_| 1).unwrap();
+    let reply = r#"{"summary":null,"key_issues":null,"comments":[{"path":"a.rs","line":1,"severity":"blocker","confidence":0.9,"title":"one","body":"B"}]}"#;
+    let outcome = plan.finish(vec![Some(reply.into())], None).unwrap();
+    assert_eq!((outcome.failed_chunks, outcome.comments.len()), (0, 1));
+}
+
+#[test]
+fn counts_changed_lines_without_the_names_of_files() {
+    let diff = patch("a.sql").replace("-before", "--- before");
+    assert_eq!(mithrandiff_core::review::lines_changed(&diff), 2);
+}
+
+#[test]
 fn reject_truncated_hunks_and_invalid_limits() {
     assert!(
         Plan::prepare(
@@ -201,15 +215,21 @@ fn self_check_keeps_only_supported_findings() {
             r#"[{"evidence":"proven"},{"keep":true},{"evidence":"unsupported","keep":true}]"#,
             &all[..2],
         ),
-        // Without an index, a missing verdict makes the order unreliable.
-        (r#"[{"evidence":"proven"},{"evidence":"proven"}]"#, &[]),
     ] {
         let (result, titles, summary) = graded(&format!(r#"{{"verdicts":{verdicts}}}"#));
         assert!(result.is_ok());
         assert_eq!(titles, kept, "{verdicts}");
-        assert_eq!(summary == "No issues found.", kept.is_empty());
+        assert_eq!(summary, "Three problems.");
     }
-    for unusable in ["", "[]", "{}", r#"{"verdicts":[]}"#, r#"{"verdicts":"x"}"#] {
+    for unusable in [
+        "",
+        "[]",
+        "{}",
+        r#"{"verdicts":[]}"#,
+        r#"{"verdicts":"x"}"#,
+        // Without an index, a missing verdict makes the order unreliable.
+        r#"{"verdicts":[{"evidence":"unsupported"},{"evidence":"unsupported"}]}"#,
+    ] {
         let (result, titles, summary) = graded(unusable);
         assert!(result.is_err());
         assert_eq!(titles, all);

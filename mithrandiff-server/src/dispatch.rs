@@ -22,7 +22,9 @@ use crate::{
     webhook::Trigger,
 };
 use mithrandiff_core::{
-    review::{Earlier, Plan, Since, cap, release_notes, summarize, without_thoughts},
+    review::{
+        Earlier, Plan, Since, cap, lines_changed, release_notes, summarize, without_thoughts,
+    },
     scheduler::{Action, Event, PullRequest, RunId, Scheduler},
     technology::{Projects, has_projects},
 };
@@ -851,6 +853,22 @@ pub(crate) fn matching(
     rules.collect()
 }
 
+/// The open threads, or None after three failures. Without them, every finding that
+/// is still open would be posted again.
+async fn open_threads(target: &Target<'_>) -> Option<Vec<Thread>> {
+    for wait in [1, 3, 0] {
+        match target.threads().await {
+            Ok(threads) => return Some(threads),
+            Err(_) if wait > 0 => tokio::time::sleep(Duration::from_secs(wait)).await,
+            Err(reason) => eprintln!(
+                "Mithrandiff open threads not read for {}#{}: {reason}",
+                target.pr.repo, target.pr.number
+            ),
+        }
+    }
+    None
+}
+
 async fn analyze(
     shared: &Shared,
     settings: &Settings,
@@ -1011,7 +1029,7 @@ async fn analyze(
         && outcome.failed_chunks == outcome.total_chunks
         && outcome.comments.is_empty();
     let threads = if !skipped && !all_failed && (shared.publish || settings.walkthrough) {
-        target.threads().await.ok()
+        open_threads(target).await
     } else {
         Some(vec![])
     };
@@ -1127,7 +1145,7 @@ async fn analyze(
                 reviewed_paths: outcome.reviewed_paths.clone(),
                 skipped_paths: outcome.skipped_paths.clone(),
                 failed_paths: outcome.failed_paths.clone(),
-                lines_changed: diff.lines().filter(|l| l.starts_with(['+', '-'])).count(),
+                lines_changed: lines_changed(&diff),
                 tokens: report.usage.tokens(),
                 duration: started.elapsed(),
                 dropped: review.dropped(&report),

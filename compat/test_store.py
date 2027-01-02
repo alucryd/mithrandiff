@@ -79,7 +79,9 @@ def test_python_reads_a_rust_review(serve, database):  # noqa: F811
     assert (event.author, event.author_avatar_url) == ("author", "https://example.com/a.png")
     assert (event.comments_posted, event.blockers, event.warnings) == (1, 1, 0)
     assert (event.files_reviewed, event.tokens_used) == (1, 90)
-    assert event.lines_changed == sum(x.startswith(("+", "-")) for x in DIFF.splitlines())
+    # Unlike Python, without the two lines that name a file.
+    changed = [x for x in DIFF.splitlines() if x.startswith(("+", "-"))]
+    assert event.lines_changed == len(changed) - 2 * DIFF.count("\n+++ ") > 0
     assert json.loads(event.reviewed_paths) == ["src/cart.rs"]
     outcome = ReviewOutcome.from_json(event.outcome_json)
     assert (outcome.retained, outcome.delivered, outcome.status) == (1, 1, "complete")
