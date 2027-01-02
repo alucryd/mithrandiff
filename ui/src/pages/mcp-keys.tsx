@@ -53,10 +53,13 @@ export function McpKeysPage() {
       setDays("never")
       setRevision((r) => r + 1)
     } catch (e) {
+      const error = e instanceof Error ? e.message : ""
       setMessage(
-        e instanceof Error && e.message.startsWith("API error 403")
+        error.startsWith("API error 403")
           ? "Check your current password and permissions."
-          : "Could not create the key. Check the name and try again."
+          : error.startsWith("API error 429")
+            ? "Too many wrong passwords. Try again in 15 minutes."
+            : "Could not create the key. Check the name and try again."
       )
     } finally {
       setSaving(false)

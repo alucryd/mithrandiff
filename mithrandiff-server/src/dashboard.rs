@@ -202,7 +202,17 @@ pub(crate) async fn first_admin(store: &Store, password: Option<String>) -> Resu
     Ok(())
 }
 
-async fn authenticate(store: &Store, name: &str, password: String) -> Result<Option<User>> {
+/// The user, if this is their password. Limits how many wrong ones `from` can send.
+async fn authenticate(
+    store: &Store,
+    from: IpAddr,
+    name: &str,
+    password: String,
+) -> std::result::Result<Option<User>, Failure> {
+    if !may_try(&mut TRIED.lock().unwrap(), from, Instant::now()) {
+        let reason = "Too many wrong passwords. Try again in 15 minutes";
+        return refuse(StatusCode::TOO_MANY_REQUESTS, reason);
+    }
     let (user, stored) = match store.credentials(name).await? {
         Some((user, stored)) => (Some(user), stored),
         None => (None, NOBODY.into()),
@@ -211,6 +221,11 @@ async fn authenticate(store: &Store, name: &str, password: String) -> Result<Opt
     let given = password.clone();
     let right = compute(move || matches(&given, &stored)).await?;
     let user = user.filter(|_| right);
+    if user.is_some()
+        && let Some((count, _)) = TRIED.lock().unwrap().get_mut(&from)
+    {
+        *count = count.saturating_sub(1);
+    }
     if legacy && let Some(user) = &user {
         set_password(store, user.id, password).await?;
     }
@@ -271,16 +286,9 @@ async fn login(
 ) -> Reply {
     let store = store(&app)?;
     let from = sender(peer, &headers);
-    if !may_try(&mut TRIED.lock().unwrap(), from, Instant::now()) {
-        let reason = "Too many failed sign-ins. Try again in 15 minutes";
-        return refuse(StatusCode::TOO_MANY_REQUESTS, reason);
-    }
-    let Some(user) = authenticate(store, &body.username, body.password).await? else {
+    let Some(user) = authenticate(store, from, &body.username, body.password).await? else {
         return refuse(StatusCode::UNAUTHORIZED, "Invalid credentials");
     };
-    if let Some((count, _)) = TRIED.lock().unwrap().get_mut(&from) {
-        *count = count.saturating_sub(1);
-    }
     let token = random::<32>()?;
     store.sign_in(user.id, &token, WEEK).await?;
     // A proxy that ends HTTPS says so here. A client that lies about it only
@@ -340,6 +348,7 @@ struct Change {
 async fn change_password(
     State(app): State<App>,
     Extension(user): Extension<User>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Body(body): Body<Change>,
 ) -> Reply {
@@ -347,9 +356,14 @@ async fn change_password(
         return refuse(StatusCode::BAD_REQUEST, "New password cannot be empty");
     }
     let store = store(&app)?;
-    if authenticate(store, &user.name, body.current_password)
-        .await?
-        .is_none()
+    if authenticate(
+        store,
+        sender(peer, &headers),
+        &user.name,
+        body.current_password,
+    )
+    .await?
+    .is_none()
     {
         return refuse(StatusCode::BAD_REQUEST, "Current password is incorrect");
     }
@@ -456,6 +470,8 @@ enum Access {
 async fn create_key(
     State(app): State<App>,
     Extension(user): Extension<User>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Body(body): Body<NewKey>,
 ) -> Reply {
     if !(1..=80).contains(&body.name.chars().count())
@@ -474,9 +490,14 @@ async fn create_key(
         return fail(StatusCode::FORBIDDEN, "Admin access required");
     }
     let store = store(&app)?;
-    if authenticate(store, &user.name, body.current_password)
-        .await?
-        .is_none()
+    if authenticate(
+        store,
+        sender(peer, &headers),
+        &user.name,
+        body.current_password,
+    )
+    .await?
+    .is_none()
     {
         return fail(StatusCode::FORBIDDEN, "Current password is incorrect");
     }

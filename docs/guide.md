@@ -721,8 +721,8 @@ target/release/mithrandiff serve --config /path/to/mithrandiff.yaml
 - Signing in and everything people change in the dashboard write to the database
   even without `--publish`.
 - Behind HTTPS, have the proxy set `X-Forwarded-Proto` so the cookie is `Secure`.
-- After 10 failed sign-ins within 15 minutes, an address has to wait for the rest of that
-  time. **Have the proxy set `X-Forwarded-For`**, or all its clients share one limit.
+- After 10 wrong passwords within 15 minutes, an address has to wait for the rest of that
+  time. This covers signing in, changing a password and creating an MCP key. **Have the proxy set `X-Forwarded-For`**, or all its clients share one limit.
   Mithrandiff takes the last address in it, and only from a proxy with a private address.
   A restart forgets the count.
 
