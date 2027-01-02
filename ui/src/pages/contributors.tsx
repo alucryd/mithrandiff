@@ -19,6 +19,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { type Column, useDataTable } from "@/components/ui/use-data-table"
 import { useAuth } from "@/lib/auth-context"
 import { api, type ReviewerStat } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useAsync } from "@/lib/hooks"
 
 // ── formatting helpers ──
@@ -287,7 +288,7 @@ export function ContributorsPage() {
     try {
       await api.refreshContributors()
     } catch (err) {
-      setRefreshError(err instanceof Error ? err.message : "Refresh failed")
+      setRefreshError(parseDetail(err))
     } finally {
       setRefreshing(false)
     }

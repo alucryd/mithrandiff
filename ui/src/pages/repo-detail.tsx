@@ -24,6 +24,7 @@ import { DependenciesTable } from "@/components/dashboard/dependencies-table"
 import { RepoAnalysis } from "@/components/dashboard/repo-analysis"
 import { RepoScopeForm } from "@/components/dashboard/repo-scope"
 import { api, type BaseBranchPolicy } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 import { splitRepoKey } from "@/lib/repo-key"
@@ -157,7 +158,7 @@ function RepoDetailPageContent({
       }, 2000)
     } catch (err) {
       if (currentRepoRef.current !== savedFor) return
-      setPolicyError(err instanceof Error ? err.message : "Failed to save")
+      setPolicyError(parseDetail(err))
     } finally {
       if (currentRepoRef.current === savedFor) setSavingPolicy(false)
     }

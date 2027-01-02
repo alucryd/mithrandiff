@@ -22,6 +22,7 @@ import {
 import { useParams } from "react-router"
 
 import { api } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import type { IndexingTemperature } from "@/lib/api/settings"
 import { useAuth } from "@/lib/auth-context"
 import { useDocumentTitle } from "@/lib/hooks"
@@ -189,7 +190,7 @@ export function SettingsPage() {
       setModelsSaved(true)
       setTimeout(() => setModelsSaved(false), 2000)
     } catch (err) {
-      setModelsError(err instanceof Error ? err.message : String(err))
+      setModelsError(parseDetail(err))
     } finally {
       setSavingModels(false)
     }

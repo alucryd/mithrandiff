@@ -83,6 +83,7 @@ export function SetupModal({
     interval = setInterval(load, 2000)
     return () => {
       cancelled = true
+      setError(null)
       if (interval) clearInterval(interval)
     }
   }, [open, onComplete])

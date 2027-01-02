@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/tooltip"
 import { UserAvatar } from "@/components/ui/user-avatar"
 import { api } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 
@@ -65,7 +66,7 @@ export function UsersPage() {
       setRefreshKey((k) => k + 1)
     } catch (e) {
       setDeleteError(
-        `Failed to delete user: ${e instanceof Error ? e.message : String(e)}`
+        `Failed to delete user: ${parseDetail(e)}`
       )
     }
   }

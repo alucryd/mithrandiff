@@ -26,6 +26,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { api } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync } from "@/lib/hooks"
 
@@ -76,7 +77,7 @@ export function WebhooksPage() {
       setRefreshKey((k) => k + 1)
     } catch (e) {
       setDeleteError(
-        `Failed to delete webhook: ${e instanceof Error ? e.message : String(e)}`
+        `Failed to delete webhook: ${parseDetail(e)}`
       )
     }
   }

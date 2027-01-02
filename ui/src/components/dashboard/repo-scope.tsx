@@ -14,6 +14,7 @@ import {
 import { toast } from "@/components/ui/sonner"
 import { Textarea } from "@/components/ui/textarea"
 import { api, technologyLabel, type RepoScope } from "@/lib/api"
+import { parseDetail } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync } from "@/lib/hooks"
 
@@ -62,7 +63,7 @@ function Form({
       toast.success("Scope saved")
     } catch (e) {
       toast.error("Couldn't save the scope", {
-        description: e instanceof Error ? e.message : String(e),
+        description: parseDetail(e),
       })
     } finally {
       setSaving(false)
