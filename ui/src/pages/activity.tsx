@@ -56,6 +56,7 @@ import {
 } from "@/lib/api"
 import { filterWebhookSkips } from "@/lib/webhook-skips"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
+import { dateTime, relativeTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 const VIEWS = ["Reviewed PRs", "Skipped webhooks"] as const
@@ -159,7 +160,7 @@ function groupByPR(events: ActivityEventModel[]): PRGroup[] {
       repo: latest.repo,
       pr_number: latest.pr_number,
       pr_title: latest.pr_title,
-      pr_url: latest.pr_url,
+      pr_url: reviews.find((r) => r.pr_url)?.pr_url ?? "",
       author_username: latest.author_username,
       author_avatar_url: latest.author_avatar_url,
       reviews,
@@ -225,22 +226,6 @@ function formatChartDate(d: string) {
   }
   const parts = d.split("-")
   return `${parseInt(parts[1])}/${parseInt(parts[2])}`
-}
-
-function relativeTime(epochSeconds: number) {
-  const seconds = Math.floor(Date.now() / 1000 - epochSeconds)
-  if (seconds < 60) return "just now"
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  if (days < 30) return `${days}d ago`
-  return new Date(epochSeconds * 1000).toLocaleDateString()
-}
-
-function formatTimestamp(epochSeconds: number) {
-  return new Date(epochSeconds * 1000).toLocaleString()
 }
 
 function plural(n: number, word: string) {
@@ -1141,7 +1126,7 @@ function RunEntry({ run }: { run: ReviewRunModel }) {
         </span>
         <span
           className="shrink-0 text-xs text-muted-foreground"
-          title={formatTimestamp(run.created_at)}
+          title={dateTime(run.created_at)}
         >
           {relativeTime(run.created_at)}
         </span>
@@ -1170,7 +1155,7 @@ function ReviewEntry({
         </div>
         <span
           className="shrink-0 text-xs text-muted-foreground"
-          title={formatTimestamp(review.created_at)}
+          title={dateTime(review.created_at)}
         >
           {relativeTime(review.created_at)}
         </span>
@@ -1299,7 +1284,7 @@ function ReplyEntry({ reply }: { reply: PRReplyModel }) {
         </div>
         <span
           className="shrink-0 text-xs text-muted-foreground"
-          title={formatTimestamp(reply.created_at)}
+          title={dateTime(reply.created_at)}
         >
           {relativeTime(reply.created_at)}
         </span>

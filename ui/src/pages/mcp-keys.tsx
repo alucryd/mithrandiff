@@ -16,6 +16,7 @@ import {
 import { api } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
+import { dateTime } from "@/lib/time"
 
 function expiry(seconds: number | null) {
   if (seconds === null) return "Never expires"
@@ -196,7 +197,7 @@ export function McpKeysPage() {
                 <p className="text-sm font-medium wrap-anywhere">{key.name}</p>
                 <p className="text-xs text-muted-foreground">
                   {key.access === "read-write" ? "Read and write" : "Read only"}{" "}
-                  · Created {new Date(key.created_at * 1000).toLocaleString()} ·{" "}
+                  · Created {dateTime(key.created_at)} ·{" "}
                   {expiry(key.expires_at)}
                 </p>
               </div>

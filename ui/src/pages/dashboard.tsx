@@ -291,7 +291,7 @@ export function DashboardPage() {
             {timeseriesLoading ? (
               <ChartSkeleton />
             ) : timeseries && timeseries.length > 0 ? (
-              <LinesChart key={period} data={timeseries} useBars={period !== "day"} />
+              <TotalChart dataKey="lines_changed" key={period} data={timeseries} useBars={period !== "day"} />
             ) : (
               <Empty failed={!!seriesError} />
             )}
@@ -323,7 +323,7 @@ export function DashboardPage() {
             {timeseriesLoading ? (
               <ChartSkeleton />
             ) : timeseries && timeseries.length > 0 ? (
-              <TokensChart key={period} data={timeseries} useBars={period !== "day"} />
+              <TotalChart dataKey="tokens_used" key={period} data={timeseries} useBars={period !== "day"} />
             ) : (
               <Empty failed={!!seriesError} />
             )}
@@ -453,73 +453,43 @@ function ReviewsChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) 
   )
 }
 
-// ── Tokens chart ──
+// ── Tokens and lines charts ──
 
-const tokensConfig = {
+const totalConfig = {
   tokens_used: { label: "Tokens", color: "var(--chart-3)" },
-} satisfies ChartConfig
-
-function TokensChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) {
-  const xAxis = (
-    <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} tickFormatter={formatDate} />
-  )
-  if (useBars) {
-    return (
-      <ChartContainer config={tokensConfig} className="h-[250px] w-full">
-        <BarChart data={data}>
-          <CartesianGrid vertical={false} />
-          {xAxis}
-          <ChartTooltip content={<ChartTooltipContent />} />
-          <Bar dataKey="tokens_used" fill="var(--color-tokens_used)" radius={[4, 4, 0, 0]} />
-        </BarChart>
-      </ChartContainer>
-    )
-  }
-  return (
-    <ChartContainer config={tokensConfig} className="h-[250px] w-full">
-      <AreaChart data={data}>
-        <CartesianGrid vertical={false} />
-        {xAxis}
-        <ChartTooltip content={<ChartTooltipContent />} />
-        <Area type="monotone" dataKey="tokens_used" stroke="var(--color-tokens_used)" fill="var(--color-tokens_used)" fillOpacity={0.15} strokeWidth={2} />
-      </AreaChart>
-    </ChartContainer>
-  )
-}
-
-// ── Lines chart ──
-
-const linesConfig = {
   lines_changed: { label: "Lines", color: "var(--chart-4)" },
 } satisfies ChartConfig
 
-function LinesChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) {
+function TotalChart({
+  data,
+  useBars,
+  dataKey,
+}: {
+  data: TSPoint[]
+  useBars: boolean
+  dataKey: keyof typeof totalConfig
+}) {
+  const color = `var(--color-${dataKey})`
   const xAxis = (
     <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} tickFormatter={formatDate} />
   )
-  if (useBars) {
-    return (
-      <ChartContainer config={linesConfig} className="h-[250px] w-full">
+  return (
+    <ChartContainer config={totalConfig} className="h-[250px] w-full">
+      {useBars ? (
         <BarChart data={data}>
           <CartesianGrid vertical={false} />
           {xAxis}
           <ChartTooltip content={<ChartTooltipContent />} />
-          <Bar dataKey="lines_changed" fill="var(--color-lines_changed)" radius={[4, 4, 0, 0]} />
+          <Bar dataKey={dataKey} fill={color} radius={[4, 4, 0, 0]} />
         </BarChart>
-      </ChartContainer>
-    )
-  }
-  return (
-    <ChartContainer config={linesConfig} className="h-[250px] w-full">
-      <AreaChart data={data}>
-        <CartesianGrid vertical={false} />
-        {xAxis}
-        <ChartTooltip content={<ChartTooltipContent />} />
-        <Area type="monotone" dataKey="lines_changed" stroke="var(--color-lines_changed)" fill="var(--color-lines_changed)"
-          fillOpacity={0.15}
-          strokeWidth={2}
-        />
-      </AreaChart>
+      ) : (
+        <AreaChart data={data}>
+          <CartesianGrid vertical={false} />
+          {xAxis}
+          <ChartTooltip content={<ChartTooltipContent />} />
+          <Area type="monotone" dataKey={dataKey} stroke={color} fill={color} fillOpacity={0.15} strokeWidth={2} />
+        </AreaChart>
+      )}
     </ChartContainer>
   )
 }

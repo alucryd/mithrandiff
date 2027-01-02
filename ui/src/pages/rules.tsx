@@ -52,6 +52,7 @@ import { api, technologyLabel, type RuleModel } from "@/lib/api"
 import { parseDetail } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
+import { dateTime, relativeTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 const ALL_REPOS = "__all__"
@@ -79,18 +80,12 @@ function technologies(r: RuleModel) {
 
 // Who added a rule: the author's avatar for written rules, a Mithrandiff mark for
 // auto-synthesized ones (no single human author).
-function AddedBy({
-  rule,
-  withName = false,
-}: {
-  rule: RuleModel
-  withName?: boolean
-}) {
+function AddedBy({ rule }: { rule: RuleModel }) {
   if (rule.created_by) {
     return (
       <span className="flex items-center gap-1.5" title={`Added by ${rule.created_by}`}>
         <UserAvatar seed={rule.created_by} className="h-5 w-5" />
-        {withName && <span className="truncate text-xs">{rule.created_by}</span>}
+        <span className="truncate text-xs">{rule.created_by}</span>
       </span>
     )
   }
@@ -103,27 +98,9 @@ function AddedBy({
       <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 ring-1 ring-primary/20">
         <img src="/mithrandiff.svg" alt="Mithrandiff" className="brand-mark size-3.5" />
       </span>
-      {withName && <span className="truncate text-xs text-muted-foreground">Mithrandiff</span>}
+      <span className="truncate text-xs text-muted-foreground">Mithrandiff</span>
     </span>
   )
-}
-
-function formatDate(epochSeconds: number) {
-  if (!epochSeconds) return "—"
-  return new Date(epochSeconds * 1000).toLocaleString()
-}
-
-function relativeTime(epochSeconds: number) {
-  if (!epochSeconds) return "—"
-  const s = Math.floor(Date.now() / 1000 - epochSeconds)
-  if (s < 60) return "just now"
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m ago`
-  const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h ago`
-  const d = Math.floor(h / 24)
-  if (d < 30) return `${d}d ago`
-  return new Date(epochSeconds * 1000).toLocaleDateString()
 }
 
 export function RulesPage() {
@@ -533,11 +510,11 @@ export function RulesPage() {
                   value={SIGNAL_LABEL[selected.source] ?? selected.source}
                 />
                 <Meta label="Samples" value={String(selected.sample_count)} />
-                <Meta label="Updated" value={formatDate(selected.updated_at)} />
+                <Meta label="Updated" value={dateTime(selected.updated_at)} />
                 <div>
                   <dt className="text-xs text-muted-foreground">Added by</dt>
                   <dd className="mt-1">
-                    <AddedBy rule={selected} withName />
+                    <AddedBy rule={selected} />
                   </dd>
                 </div>
               </dl>
@@ -687,11 +664,11 @@ function RulesTable({
                   <StatusBadge rule={r} />
                 </TableCell>
                 <TableCell className="align-top">
-                  <AddedBy rule={r} withName />
+                  <AddedBy rule={r} />
                 </TableCell>
                 <TableCell
                   className="align-top whitespace-nowrap text-xs text-muted-foreground"
-                  title={formatDate(r.updated_at)}
+                  title={dateTime(r.updated_at)}
                 >
                   {relativeTime(r.updated_at)}
                 </TableCell>

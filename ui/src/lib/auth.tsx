@@ -1,8 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react"
 
+import { API_BASE } from "./api/http"
 import { AuthContext, type AuthUser } from "./auth-context"
-
-const API_BASE = import.meta.env.VITE_API_URL || ""
 
 function applyTheme(theme: string) {
   // Sync with the ThemeProvider by setting localStorage + class

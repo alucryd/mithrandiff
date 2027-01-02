@@ -6,6 +6,7 @@ import { SetupModal } from "@/components/dashboard/setup-modal"
 import { Toaster } from "@/components/ui/sonner"
 import { UninstallModal } from "@/components/dashboard/uninstall-modal"
 import { api } from "@/lib/api"
+import { API_BASE } from "@/lib/api/http"
 import { useAuth } from "@/lib/auth-context"
 import { ActivityPage } from "@/pages/activity"
 import { ContributorDetailPage } from "@/pages/contributor-detail"
@@ -29,7 +30,6 @@ import { VulnerabilitiesPage } from "@/pages/vulnerabilities"
 import { WebhookFormPage } from "@/pages/webhook-form"
 import { WebhooksPage } from "@/pages/webhooks"
 
-const API_BASE = import.meta.env.VITE_API_URL || ""
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()

@@ -42,11 +42,6 @@ export function RelationshipsPage() {
   const [showAddEdge, setShowAddEdge] = useState(false)
   const [newEdge, setNewEdge] = useState({ source: "", target: "", reason: "" })
 
-  const repoFileCounts: Record<string, number> = {}
-  repos?.forEach((r) => {
-    repoFileCounts[`${r.owner}/${r.repo}`] = r.file_count
-  })
-
   const change = async (action: () => Promise<unknown>) => {
     setChangeError(null)
     try {
@@ -109,10 +104,7 @@ export function RelationshipsPage() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <RelationshipGraph
-                data={displayData}
-                repoFileCounts={repoFileCounts}
-              />
+              <RelationshipGraph data={displayData} />
             </CardContent>
           </Card>
 

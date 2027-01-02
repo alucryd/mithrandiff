@@ -7,6 +7,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import type { WebhookSkip } from "@/lib/api"
+import { dateTime } from "@/lib/time"
 
 export function SkippedWebhooks({ rows }: { rows: WebhookSkip[] }) {
   return (
@@ -31,7 +32,7 @@ export function SkippedWebhooks({ rows }: { rows: WebhookSkip[] }) {
             className="max-lg:grid max-lg:grid-cols-[1fr_auto] max-lg:gap-1.5 max-lg:p-3 max-lg:[&>td]:p-0"
           >
             <TableCell className="pl-4 text-muted-foreground tabular-nums max-lg:col-span-2">
-              {new Date(row.created_at * 1000).toLocaleString()}
+              {dateTime(row.created_at)}
             </TableCell>
             <TableCell>
               <div className="max-w-64 font-medium wrap-anywhere whitespace-normal">

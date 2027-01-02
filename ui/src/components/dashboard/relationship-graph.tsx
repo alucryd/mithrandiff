@@ -134,6 +134,8 @@ const nodeTypes = { repo: RepoNode }
 
 function buildGraph(
   data: RelationshipsResponse,
+  /** Of all groups, as a filter must not change the color of those it keeps. */
+  groupNames: string[],
 ): { nodes: Node<RepoNodeData>[]; edges: Edge[] } {
   // Collect all repos
   const allRepos = new Set<string>()
@@ -148,7 +150,8 @@ function buildGraph(
   // Group membership
   const repoToGroup = new Map<string, string>()
   const repoToGroupIdx = new Map<string, number>()
-  data.groups.forEach((g, gi) => {
+  data.groups.forEach((g) => {
+    const gi = groupNames.indexOf(g.name)
     for (const r of g.repos) {
       repoToGroup.set(r, g.name)
       repoToGroupIdx.set(r, gi)
@@ -380,7 +383,6 @@ export function RelationshipGraph({
   data,
 }: {
   data: RelationshipsResponse
-  repoFileCounts?: Record<string, number>
 }) {
   const [groupFilter, setGroupFilter] = useState<string | null>(null)
   const [search, setSearch] = useState("")
@@ -391,8 +393,8 @@ export function RelationshipGraph({
   )
 
   const { nodes: initialNodes, edges: initialEdges } = useMemo(
-    () => buildGraph(filtered),
-    [filtered],
+    () => buildGraph(filtered, data.groups.map((g) => g.name)),
+    [filtered, data.groups],
   )
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes)

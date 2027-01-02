@@ -27,19 +27,9 @@ import {
 } from "@/components/ui/tooltip"
 import { api } from "@/lib/api"
 import { parseDetail } from "@/lib/api/http"
+import type { EventOption, Webhook } from "@/lib/api/webhooks"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync } from "@/lib/hooks"
-
-type Webhook = {
-  id: string
-  name: string
-  url_masked: string
-  events: string[]
-  enabled: boolean
-  format: string
-}
-
-type EventOption = { value: string; label: string; description: string }
 
 const FORMAT_LABEL: Record<string, string> = {
   slack: "Slack",

@@ -110,6 +110,9 @@ function RepoDetailPageContent({
     setSavingPolicy(false)
     setPolicySaved(false)
     setPolicyError("")
+    setIndexing(false)
+    setIndexStatus("")
+    setCancelling(false)
   }
   useEffect(() => {
     if (!owner || !repo) return
