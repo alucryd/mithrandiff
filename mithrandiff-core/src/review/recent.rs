@@ -1,6 +1,9 @@
 //! Tells the model what is new since the last review of a pull request, so that it
 //! spends its time there. It still sees the whole diff.
-use super::diff::{File, parse};
+use super::{
+    diff::{File, parse},
+    split::starts,
+};
 use std::collections::BTreeSet;
 
 /// What changed since a complete review.
@@ -33,10 +36,8 @@ fn changes(file: &File, gap: u64) -> Vec<Lines> {
         let mut number = hunk.start;
         for line in hunk.text.lines().skip(1) {
             // Merged hunks keep their headers.
-            if let Some(header) = line.strip_prefix("@@ ") {
-                let start = header.split_once('+').map(|(_, rest)| rest);
-                let start = start.and_then(|s| s.split([',', ' ']).next()?.parse().ok());
-                number = start.unwrap_or(number);
+            if let Some((_, start)) = starts(line) {
+                number = start;
                 continue;
             }
             let sign = line.as_bytes().first();

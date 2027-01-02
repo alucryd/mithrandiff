@@ -409,7 +409,10 @@ pub(super) fn parse(text: &str, files: &[File], pass: Pass) -> Option<Parsed> {
         #[serde(default)]
         summary: String,
     }
-    let result: Response = serde_json::from_value(review_object(text)?).ok()?;
+    let mut value = review_object(text)?;
+    // Some models write null for what they leave out.
+    value.as_object_mut()?.retain(|_, field| !field.is_null());
+    let result: Response = serde_json::from_value(value).ok()?;
     // One unusable finding must not cost the others.
     let written = result.comments.len();
     let drafts: Vec<_> = result

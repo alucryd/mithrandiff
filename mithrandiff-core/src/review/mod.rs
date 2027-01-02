@@ -306,6 +306,12 @@ pub struct Plan {
     skip_reason: Option<&'static str>,
 }
 
+/// Added and removed lines, or 0 if the diff is not valid.
+pub fn lines_changed(diff: &str) -> usize {
+    let files = diff::parse(diff).unwrap_or_default();
+    files.iter().map(diff::File::changes).sum()
+}
+
 #[derive(Default)]
 pub struct Outcome {
     pub comments: Vec<Comment>,

@@ -303,7 +303,7 @@ class Services(BaseHTTPRequestHandler):
                     sim.comments_status,
                     {"data": {"repository": {"pullRequest": {"comments": page}}}},
                 )
-            return self.send(200, sim.history)
+            return self.send(200, next(sim.broken, sim.history))
         if self.path.startswith(("/repos/", "/api/v1/repos/")):
             return self.github_write()
         if self.path == "/v1/querybatch":
@@ -391,6 +391,7 @@ class Simulation:
         self.description = "Synthetic description"
         self.comments = []
         self.comments_status = 200
+        self.broken = iter([])  # Answers before the history.
         self.history = {
             "data": {
                 "viewer": {"login": "mithrandiff[bot]"},
@@ -1092,9 +1093,13 @@ def test_repeat_finding_and_resolved_blocker(serve):
                 }
             )
         sim.webhook(1, "synchronize")
-        sim.call().reply()
+        call = sim.call()
+        # Without the open threads, the finding would be posted again.
+        sim.broken = iter([{"errors": [{"message": "busy"}]}] * 2)
+        call.reply()
         walkthrough(sim, 4)
         result = sim.result()["result"]
+        assert next(sim.broken, None) is None and result["threads_available"]
         assert result["delivery"] == "skipped" and result["conclusion"] == "success"
         assert len(sim.writes) == 7
 

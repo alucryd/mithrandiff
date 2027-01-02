@@ -288,7 +288,7 @@ impl Critic {
 
     /// Drop the findings the reply does not support, and make warnings about rare
     /// problems suggestions, as three warnings lower the score. A reply without verdicts
-    /// says nothing about them, so it changes nothing and returns an error.
+    /// on them says nothing about them, so it changes nothing and returns an error.
     pub fn apply(&self, reply: &str, outcome: &mut Outcome) -> Result<(), &'static str> {
         let data = review_object(reply).ok_or("invalid structured output")?;
         let verdicts = data["verdicts"]
@@ -299,24 +299,31 @@ impl Critic {
         let mut drafts: Vec<_> = drafts.collect();
         // Without any index, trust the order only if no verdict is missing.
         let ordered = verdicts.len() == drafts.len()
-            && verdicts
-                .iter()
-                .all(|verdict| verdict.get("index").is_none());
-        let mut kept = vec![false; drafts.len()];
-        let mut plausible = vec![false; drafts.len()];
-        let mut proven = vec![false; drafts.len()];
-        let mut rare = vec![false; drafts.len()];
-        let mut reasons = vec![String::new(); drafts.len()];
-        for (position, verdict) in verdicts.iter().enumerate() {
+            && verdicts.iter().all(|verdict| verdict["index"].is_null());
+        let index = |(position, verdict): (usize, &Value)| {
             let index = &verdict["index"];
-            let index = if ordered {
+            if ordered {
                 Some(position)
             } else {
                 index
                     .as_u64()
                     .and_then(|n| n.try_into().ok())
                     .or_else(|| index.as_str()?.trim().parse().ok())
-            };
+            }
+        };
+        let found: Vec<Option<usize>> = verdicts.iter().enumerate().map(index).collect();
+        let known = |i: &usize| *i < drafts.len();
+        // Numbered from 1, each would be about the finding before.
+        let shifted = !found.contains(&Some(0)) && found.contains(&Some(drafts.len()));
+        if shifted || !found.iter().flatten().any(known) {
+            return Err("verdicts on unknown findings");
+        }
+        let mut kept = vec![false; drafts.len()];
+        let mut plausible = vec![false; drafts.len()];
+        let mut proven = vec![false; drafts.len()];
+        let mut rare = vec![false; drafts.len()];
+        let mut reasons = vec![String::new(); drafts.len()];
+        for (index, verdict) in found.into_iter().zip(verdicts) {
             if let Some(i) = index
                 && let Some(comment) = drafts.get(i)
             {
@@ -534,6 +541,35 @@ mod tests {
         assert_eq!(titles, ["a", "c"]);
         assert_eq!(outcome.comments[0].self_check, "kept: the check failed");
         assert_eq!(outcome.dropped[0].reason, "Self-check, unsupported: R");
+    }
+
+    #[test]
+    fn verdicts_on_unknown_findings_change_nothing() {
+        let critic = Critic::new(&Config::default());
+        for (indexes, kept) in [
+            (json!([null, null]), Some(0)), // In order.
+            (json!([0, 1, 2]), Some(0)),
+            (json!([0]), Some(0)),
+            (json!([null]), None),
+            (json!(["a", "b"]), None),
+            (json!([1, 2]), None),
+            (json!([7]), None),
+        ] {
+            let verdicts = indexes.as_array().unwrap().iter();
+            let verdicts = verdicts.map(|i| json!({"index":i,"evidence":"unsupported"}));
+            let reply = json!({"verdicts":verdicts.collect::<Vec<_>>()}).to_string();
+            let mut outcome = Outcome {
+                comments: ["a", "b"]
+                    .map(|title| comment(title, "bug", Severity::Warning, false))
+                    .into(),
+                summary: "S".into(),
+                ..Outcome::default()
+            };
+            let result = critic.apply(&reply, &mut outcome);
+            assert_eq!(result.is_ok(), kept.is_some(), "{indexes}");
+            assert_eq!(outcome.comments.len(), kept.unwrap_or(2), "{indexes}");
+            assert_eq!(outcome.summary == "S", kept.is_none(), "{indexes}");
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Finds code that a patch only moved, so that the model does not review it as new.
-use super::diff::File;
+use super::{diff::File, split::starts};
 use std::collections::HashMap;
 
 /// Lines with letters or digits that a block needs. Fewer can match by chance.
@@ -37,14 +37,13 @@ fn significant(text: &str) -> bool {
 fn changed(index: usize, file: &File) -> (Vec<Line<'_>>, Vec<Line<'_>>) {
     let (mut removed, mut added) = (vec![], vec![]);
     for hunk in &file.hunks {
-        let mut lines = hunk.text.lines();
-        let header = lines.next().unwrap_or_default();
-        let old = header.strip_prefix("@@ -").and_then(|s| {
-            let digits = s.split([',', ' ']).next()?;
-            digits.parse().ok()
-        });
-        let (mut old, mut new): (u64, u64) = (old.unwrap_or_default(), hunk.start);
-        for line in lines {
+        let (mut old, mut new) = (0, 0);
+        for line in hunk.text.lines() {
+            // Nearby hunks are merged, so there can be more than one header.
+            if let Some(header) = starts(line) {
+                (old, new) = header;
+                continue;
+            }
             let entry = |number| Line {
                 file: index,
                 number,
@@ -201,6 +200,20 @@ mod tests {
         let texts: Vec<_> = files.iter().map(|f| describe(&f.moved)).collect();
         assert!(texts[0].ends_with("- Old lines 11-16 are now lines 2-7 of `new.rs`\n"));
         assert!(texts[1].ends_with("- New lines 2-7 were lines 11-16 of `old.rs`\n"));
+    }
+
+    #[test]
+    fn merged_hunks_keep_their_line_numbers() {
+        let diff = "--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n x\n-b\n+c\n@@ -9,2 +12,2 @@ fn b\n x\n-d\n+e\n";
+        let mut files = parse(diff).unwrap();
+        files[0].merge_nearby(20);
+        assert_eq!(files[0].hunks.len(), 1);
+        let (removed, added) = changed(0, &files[0]);
+        let numbers = |lines: Vec<Line>| lines.iter().map(|l| l.number).collect::<Vec<_>>();
+        assert_eq!(
+            (numbers(removed), numbers(added)),
+            (vec![2, 10], vec![2, 13])
+        );
     }
 
     #[test]
